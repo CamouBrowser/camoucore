@@ -6,7 +6,7 @@ settings:
 
 importers:
 
-  typescript/camoucore:
+  typescript:
     dependencies:
       '@jwriter20/myuri':
         specifier: 5.1.0

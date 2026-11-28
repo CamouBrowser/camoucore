@@ -2,9 +2,9 @@
 """Set every version this repository writes to one version, or check that they agree.
 
 camoucore is one package per registry, released at one version: PyPI's
-(python/camoucore/pyproject.toml) and npm's (typescript/camoucore/package.json),
+(python/pyproject.toml) and npm's (typescript/package.json),
 and each TypeScript launcher's LIBRARY_VERSION
-(typescript/camoucore/src/<launcher>/__version__.ts), which the CLI prints
+(typescript/<launcher>/src/__version__.ts), which the CLI prints
 where the Python launcher reads its installed version.
 
 Usage:
@@ -22,8 +22,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PYPROJECT = ROOT / 'python' / 'camoucore' / 'pyproject.toml'
-PACKAGE_JSON = ROOT / 'typescript' / 'camoucore' / 'package.json'
+PYPROJECT = ROOT / 'python' / 'pyproject.toml'
+PACKAGE_JSON = ROOT / 'typescript' / 'package.json'
 VERSION_RE = re.compile(r'^\d+\.\d+\.\d+(-beta\.\d+)?$')
 
 
@@ -36,9 +36,9 @@ def pep440(version: str) -> str:
 def places():
     yield PYPROJECT, re.compile(r'^version = "([^"]+)"$', re.M), pep440
     yield PACKAGE_JSON, re.compile(r'^  "version": "([^"]+)",$', re.M), str
-    version_ts = sorted(PACKAGE_JSON.parent.glob('src/*/__version__.ts'))
+    version_ts = sorted(PACKAGE_JSON.parent.glob('*/src/__version__.ts'))
     if not version_ts:
-        sys.exit(f'no src/<launcher>/__version__.ts under {PACKAGE_JSON.parent.relative_to(ROOT)}')
+        sys.exit(f'no <launcher>/src/__version__.ts under {PACKAGE_JSON.parent.relative_to(ROOT)}')
     for path in version_ts:
         yield path, re.compile(r'^export const LIBRARY_VERSION = "([^"]+)";$', re.M), str
 

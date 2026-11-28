@@ -31,5 +31,5 @@ runs:
         key: fpgen-archive-${{ steps.pin.outputs.sha256 }}
     - shell: bash
       run: >-
-        ${{ inputs.python }} "$GITHUB_WORKSPACE/python/camoucore/scripts/pin-fpgen-model.py"
+        ${{ inputs.python }} "$GITHUB_WORKSPACE/python/core/scripts/pin-fpgen-model.py"
         --archive "$GITHUB_WORKSPACE/.ci-work/fpgen-model.zip"

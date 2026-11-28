@@ -11,7 +11,7 @@
 #                    is checked
 #   python-venv-dir  a virtualenv; created when it does not exist. camoucore is
 #                    pip-installed into it (not editable).
-#   npm-target-dir   typescript/camoucore is built, packed, and the tarball
+#   npm-target-dir   typescript is built, packed, and the tarball
 #                    npm-installed here (a package.json is created when there
 #                    is none). "-" or "" skips the npm half; so does a machine
 #                    without node, with a warning, since a Python-only job has
@@ -25,8 +25,8 @@ usage() { echo "usage: $0 <launcher> <python-venv-dir> <npm-target-dir> [python-
 [ $# -ge 3 ] && [ $# -le 4 ] || usage
 launcher=$1 venv=$2 npm_dir=$3 extras=${4:-}
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-[ -n "$launcher" ] && [ -f "$repo/python/camoucore/src/camoucore/$launcher/repos.yml" ] &&
-	[ -f "$repo/typescript/camoucore/src/$launcher/index.ts" ] || usage
+[ -n "$launcher" ] && [ -f "$repo/python/$launcher/src/repos.yml" ] &&
+	[ -f "$repo/typescript/$launcher/src/index.ts" ] || usage
 [ -n "$venv" ] || usage
 suffix=${extras:+[$extras]}
 
@@ -37,7 +37,7 @@ fi
 # --force-reinstall: a venv that already holds this version (from PyPI, say)
 # would otherwise keep it.
 "$venv/bin/python" -m pip install --quiet --upgrade pip
-"$venv/bin/python" -m pip install --quiet --force-reinstall "$repo/python/camoucore$suffix"
+"$venv/bin/python" -m pip install --quiet --force-reinstall "$repo/python$suffix"
 "$venv/bin/python" -c "
 from importlib.metadata import version
 import camoucore.$launcher
@@ -69,7 +69,7 @@ trap 'rm -rf "$pack"' EXIT
 	cd "$repo"
 	# The workspace's own install; its lifecycle script builds the package.
 	"${pnpm[@]}" install --frozen-lockfile --reporter=silent
-	cd typescript/camoucore
+	cd typescript
 	"${pnpm[@]}" run --silent build >/dev/null
 	"${pnpm[@]}" pack --pack-destination "$pack" >/dev/null
 )
