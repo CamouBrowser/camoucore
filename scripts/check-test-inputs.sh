@@ -9,7 +9,7 @@
 #   scripts/check-test-inputs.sh [package-dir ...]   (default: both camoucore packages)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-[ $# -gt 0 ] || set -- typescript/camoucore python/camoucore
+[ $# -gt 0 ] || set -- typescript python
 stray=0
 for pkg in "$@"; do
 	while IFS= read -r path; do

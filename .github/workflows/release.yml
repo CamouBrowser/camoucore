@@ -46,7 +46,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           python3 scripts/set-version.py --check
-          version=$(jq -r .version typescript/camoucore/package.json)
+          version=$(jq -r .version typescript/package.json)
           [ "v$version" = "$TAG" ] || { echo "::error::$TAG does not match the package's version $version"; exit 1; }
           case "$version" in *-*) echo "npm-tag=next" ;; *) echo "npm-tag=latest" ;; esac >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -56,7 +56,7 @@ jobs:
           merge-multiple: true
       - name: Stamp each launcher's fallback pin with the browser it was tested on
         run: |
-          launchers=$(cd python/camoucore/src/camoucore && ls -d */repos.yml | cut -d/ -f1)
+          launchers=$(cd python && ls -d */src/repos.yml | cut -d/ -f1)
           [ -n "$launchers" ] || { echo "::error::no launcher found to stamp"; exit 1; }
           for launcher in $launchers; do
             f=.ci-work/tested/$launcher.json
@@ -66,11 +66,11 @@ jobs:
       - name: Build the Python package
         run: |
           python3 -m pip install -q build twine
-          python3 -m build python/camoucore --outdir python-dist
+          python3 -m build python --outdir python-dist
           python3 -m twine check --strict python-dist/*
       - name: Every launcher's stamped pin is in the wheel
         run: |
-          for launcher in $(cd python/camoucore/src/camoucore && ls -d */repos.yml | cut -d/ -f1); do
+          for launcher in $(cd python && ls -d */src/repos.yml | cut -d/ -f1); do
             unzip -p python-dist/*.whl "camoucore/$launcher/browser-pin.json" | jq -e .tag >/dev/null \
               || { echo "::error::the wheel's camoucore/$launcher/browser-pin.json is not stamped"; exit 1; }
           done
@@ -78,15 +78,15 @@ jobs:
         # The build copies the stamped pins in with the other data files.
         run: |
           mkdir npm-dist
-          cd typescript/camoucore
+          cd typescript
           pnpm run build
           pnpm pack --pack-destination "$GITHUB_WORKSPACE/npm-dist"
           ls "$GITHUB_WORKSPACE/npm-dist"
       - name: Every launcher's stamped pin is in the tarball
         run: |
-          for launcher in $(cd python/camoucore/src/camoucore && ls -d */repos.yml | cut -d/ -f1); do
-            tar -xOzf npm-dist/camoucore-*.tgz "package/dist/$launcher/data-files/browser-pin.json" | jq -e .tag >/dev/null \
-              || { echo "::error::the tarball's dist/$launcher/data-files/browser-pin.json is not stamped"; exit 1; }
+          for launcher in $(cd python && ls -d */src/repos.yml | cut -d/ -f1); do
+            tar -xOzf npm-dist/camoucore-*.tgz "package/dist/$launcher/src/data-files/browser-pin.json" | jq -e .tag >/dev/null \
+              || { echo "::error::the tarball's dist/$launcher/src/data-files/browser-pin.json is not stamped"; exit 1; }
           done
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

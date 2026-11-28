@@ -131,7 +131,7 @@ section and checks it.
 - `index.js` (and its `.d.ts`): `export * from "camoucore/camoufox";`
 - The bin `camoufox`, a file holding `import "camoucore/camoufox/cli.js";`.
   It runs the CLI, and `camoufox mcp ...` serves the browser over MCP
-  (`npx camoufox mcp`); see `typescript/camoucore/docs/mcp.md`.
+  (`npx camoufox mcp`); see `typescript/core/docs/mcp.md`.
 - `camoufox_pin/browser-pin.json`, exported at
   `"./camoufox_pin/browser-pin.json"`.
 

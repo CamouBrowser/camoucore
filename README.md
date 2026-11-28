@@ -6,10 +6,10 @@ launchers built on it, and, on npm, an MCP server.
 
 | Python | npm | What it is |
 |---|---|---|
-| `camoucore` | `camoucore` | The core: product and engine, locales, GeoIP, proxies, the fpgen model pin, virtual displays, passthrough, the defaults file, telemetry. [Its README](python/camoucore/README.md) lists the modules. |
-| `camoucore.camoufox` | `camoucore/camoufox` | The launcher for Camoufox, an anti-detect Firefox. [Its reference](python/camoucore/docs/camoufox.md) lists every launch option; [the npm one](typescript/camoucore/docs/camoufox.md) covers the TypeScript API. |
-| `camoucore.camouwolf` | `camoucore/camouwolf` | The launcher for Camouwolf, an anti-detect Chromium. [Its reference](python/camoucore/docs/camouwolf.md) covers every launch option. |
-| | `camoucore/mcp` | An MCP server that lets an agent drive a launcher's browser, run as `npx camoufox mcp`. [Its README](typescript/camoucore/docs/mcp.md) shows how. |
+| `camoucore` | `camoucore` | The core: product and engine, locales, GeoIP, proxies, the fpgen model pin, virtual displays, passthrough, the defaults file, telemetry. [Its README](python/README.md) lists the modules. |
+| `camoucore.camoufox` | `camoucore/camoufox` | The launcher for Camoufox, an anti-detect Firefox. [Its reference](python/camoufox/docs/README.md) lists every launch option; [the npm one](typescript/camoufox/docs/README.md) covers the TypeScript API. |
+| `camoucore.camouwolf` | `camoucore/camouwolf` | The launcher for Camouwolf, an anti-detect Chromium. [Its reference](python/camouwolf/docs/README.md) covers every launch option. |
+| | `camoucore/mcp` | An MCP server that lets an agent drive a launcher's browser, run as `npx camoufox mcp`. [Its README](typescript/core/docs/mcp.md) shows how. |
 
 The package is released at one version ([RELEASING.md](RELEASING.md)), tested
 against each launcher's newest browser release and stamped with it. Users
@@ -35,21 +35,21 @@ Python 3.11 or newer, Node 22.15 or newer, pnpm 10 (`corepack enable`).
 ```bash
 # Python: the package, editable; one pytest run per suite
 python3 -m venv .venv
-.venv/bin/pip install -r python/requirements-dev.txt -e 'python/camoucore[geoip]'
-cd python/camoucore
+.venv/bin/pip install -r python/requirements-dev.txt -e 'python[geoip]'
+cd python
 for suite in core camoufox camouwolf; do
-  xvfb-run -a ../../.venv/bin/python -m pytest "tests/$suite" -q
+  xvfb-run -a ../.venv/bin/python -m pytest "$suite/tests" -q
 done
-cd ../..
+cd ..
 
 # TypeScript: one pnpm workspace, one package
 pnpm install
-cd typescript/camoucore
+cd typescript
 pnpm typecheck && pnpm check && pnpm build && pnpm check:pack
-CAMOUWOLF_PYTHON=../../.venv/bin/python pnpm golden    # re-record camouwolf's committed goldens
+CAMOUWOLF_PYTHON=../.venv/bin/python pnpm golden    # re-record camouwolf's committed goldens
 # Every suite (core, camoufox, camouwolf, mcp), or one with pnpm test:<suite>.
 # camoufox records its goldens from CAMOUFOX_PYTHON on every run.
-CAMOUFOX_PYTHON=../../.venv/bin/python WAYLAND_DISPLAY= xvfb-run -a pnpm test
+CAMOUFOX_PYTHON=../.venv/bin/python WAYLAND_DISPLAY= xvfb-run -a pnpm test
 
 # The MCP server against a real browser: CAMOUCORE_MCP_LAUNCHER=camouwolf and
 # CAMOUWOLF_EXECUTABLE_PATH run its real-browser test
