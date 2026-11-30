@@ -1781,7 +1781,8 @@ def launch_options(
             answers the proxy's RFC 1929 challenge with them. They travel in
             the config's environment variables, never on the command line.
         enable_cache (Optional[bool]):
-            Keep the HTTP disk cache. Off by default.
+            Keep the HTTP cache. On by default: every real browser has one, and
+            a page sees a missing cache in what it re-fetches and revalidates.
         args (Optional[List[str]]):
             Arguments to pass to the browser. Automation markers and switches
             that change web-visible behaviour are dropped; a switch that would
@@ -2003,7 +2004,7 @@ def launch_options(
     if block_webgl:
         LeakWarning.warn(WARNINGS_DATA['block_webgl'], i_know_what_im_doing)
         args.extend(['--disable-webgl', '--disable-webgl2'])
-    if not enable_cache:
+    if enable_cache is False:
         args.append('--disk-cache-size=1')
 
     add_default_addons(addons, exclude_addons)
