@@ -1,6 +1,7 @@
 """Launching through the API, and what a context of the browser may set."""
 
 import asyncio
+import copy
 import math
 import warnings
 
@@ -176,18 +177,28 @@ def test_new_context_runs_the_browsers_own_build(browser, option):
         sync_api.NewContext(browser, **{option: 'x'})
 
 
-def test_new_context_draws_a_machine_of_its_own_on_the_browsers_screen(browser):
+def test_new_context_draws_a_machine_of_its_own_on_the_browsers_screen(browser, monkeypatch):
     launch = utils.launch_config(utils.launch_options_of(browser))
-    sync_api.NewContext(browser)
-    sync_api.NewContext(browser)
+    # Each context's draws carry its own memory, so an identity copied from the
+    # launch or another context shows. Comparing two draws would not: pinned to
+    # the browser's screen, cores and GPU, fpgen may have one machine to draw.
+    generate, memory = utils.generate_fingerprint, []
+
+    def drawn(*args, **kwargs):
+        fingerprint = copy.deepcopy(generate(*args, **kwargs))
+        fingerprint['navigator']['deviceMemory'] = memory[-1]
+        return fingerprint
+
+    monkeypatch.setattr(utils, 'generate_fingerprint', drawn)
+    for each in (4, 8):
+        memory.append(each)
+        sync_api.NewContext(browser)
 
     first_kwargs, _ = browser.contexts
     first, second = browser.identities
     assert (first['browserContextId'], second['browserContextId']) == ('ctx0', 'ctx1')
     identities = [orjson.loads(params['identity']) for params in (first, second)]
-    # Each is drawn: two draws of a whole machine do not land on one GPU and one
-    # font list and one set of client hints.
-    assert identities[0] != identities[1]
+    assert [identity['navigator.deviceMemory'] for identity in identities] == memory
     for identity in identities:
         assert coherence.validate(identity, 'lin') == []
         # One browser process has one window, screen and core count.

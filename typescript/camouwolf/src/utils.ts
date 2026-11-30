@@ -1252,27 +1252,15 @@ export async function contextIdentity(
 		contextLocale = pyTruthy(locale) ? locale : launchLanguages(fromOptions);
 	}
 	const canvasNoise = "canvas:farblingToken" in launch;
-	let contextGpu = webgl_config;
-	if (!canvasNoise) {
-		// The browser draws its canvas as its launch GPU does, unfarbled.
-		const launchGpu: [string, string] = [
-			launch["webGl:vendor"],
-			launch["webGl:renderer"],
-		];
-		const gpu = fingerprint?.gpu ?? {};
-		const drawnGpu =
-			webgl_config ?? (fingerprint ? [gpu.vendor, gpu.renderer] : launchGpu);
-		if (drawnGpu[0] !== launchGpu[0] || drawnGpu[1] !== launchGpu[1]) {
-			throw new ValueError(
-				"NewContext: the browser launched without canvas farbling, so its canvas is its " +
-					`${pyRepr(launchGpu[1])}. A context claiming another GPU needs a browser launched with canvas_noise=True.`,
-			);
-		}
-		contextGpu = fingerprint ? null : launchGpu;
-	}
+	// An unfarbled canvas is the host's, so a context claims the launch's GPU
+	// (the host's, where fpgen has it) as a launch claims the host's.
+	const launchGpu: [string, string] = [
+		launch["webGl:vendor"],
+		launch["webGl:renderer"],
+	];
 	const { languages } = await drawIdentity(config, {
 		os: targetOs,
-		webgl_config: contextGpu,
+		webgl_config,
 		geoip: Boolean(proxy),
 		proxy,
 		block_webrtc: (fromOptions.args ?? []).includes(WEBRTC_BLOCK_SWITCH),
@@ -1288,6 +1276,7 @@ export async function contextIdentity(
 		browserBinary: fromOptions.executablePath,
 		launch,
 		canvas_noise: canvasNoise,
+		hostCanvas: canvasNoise ? null : async () => launchGpu,
 	});
 	for (const key of BROWSER_KEYS) {
 		if (key in launch) config[key] = launch[key];
@@ -1797,6 +1786,15 @@ export function speaks(language: string): (value: unknown) => boolean {
 		pyStr(value[0]).split("-")[0].toLowerCase() === wanted;
 }
 
+/** Whether `err` is fpgen finding no recorded machine that fits the constraints. */
+function noRecordedMachine(err: unknown): boolean {
+	return (
+		err instanceof ValueError ||
+		err instanceof FpgenValueError ||
+		err instanceof RuntimeError
+	);
+}
+
 /**
  * Draw an fpgen Chrome fingerprint whose GPU the identity may claim.
  *
@@ -1848,12 +1846,7 @@ export async function drawFingerprint(
 		try {
 			return await drawFingerprint(hostOs, screen, window, host, language, cpu);
 		} catch (err) {
-			if (
-				err instanceof ValueError ||
-				err instanceof FpgenValueError ||
-				err instanceof RuntimeError
-			)
-				return fingerprint;
+			if (noRecordedMachine(err)) return fingerprint;
 			throw err;
 		}
 	}
@@ -2263,7 +2256,9 @@ export async function drawIdentity(
 
 	if (launch) {
 		// The window, and so the screen it sits on, is the browser's: a
-		// context's machine is drawn with the launch's screen.
+		// context's machine is drawn with the launch's screen where fpgen has
+		// one. A screen rescaled from a zoomed ratio (repairDevicePixelRatio)
+		// may be no record's, and any machine then stands under that geometry.
 		const width = launch["screen.width"];
 		const height = launch["screen.height"];
 		screen = new Screen({
@@ -2279,15 +2274,22 @@ export async function drawIdentity(
 		(fingerprint === undefined || fingerprint === null) &&
 		!("navigator.userAgent" in config)
 	) {
-		fingerprint = await drawFingerprint(
-			osOption,
-			screen ?? displayBound,
-			window,
-			webgl_config,
-			languages?.[0],
-			cpu,
-			hostCanvas,
-		);
+		const draw = (bound: Screen | null | undefined) =>
+			drawFingerprint(
+				osOption,
+				bound,
+				window,
+				webgl_config,
+				languages?.[0],
+				cpu,
+				hostCanvas,
+			);
+		try {
+			fingerprint = await draw(screen ?? displayBound);
+		} catch (err) {
+			if (!launch || !noRecordedMachine(err)) throw err;
+			fingerprint = await draw(null);
+		}
 	} else if (fingerprint !== undefined && fingerprint !== null) {
 		if (pyTruthy(webgl_config)) {
 			throw new ValueError(
