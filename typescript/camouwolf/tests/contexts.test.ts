@@ -660,48 +660,41 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		).rejects.toThrow(/canvas_noise=True/);
 	});
 
-	it("farbles another OS, an unrecorded host GPU, and a launcher-owned display", async () => {
+	it("farbles another OS only, never the host's OS", async () => {
 		utils.utilsDeps.farblingToken = () => "ab".repeat(16);
-		const farbled = async (options: Record<string, any>) => {
+		const token = async (options: Record<string, any>) => {
 			const { result, warnings: caught } = await warnings.recordWarnings(() =>
 				utils.launchOptions({ ...base(), ...options }),
 			);
-			expect(caught.some((w) => w.message.includes("farbled"))).toBe(true);
-			return configOf(result as any)["canvas:farblingToken"];
+			const value = configOf(result as any)["canvas:farblingToken"];
+			expect(caught.some((w) => w.message.includes("farbled"))).toBe(
+				value !== undefined,
+			);
+			return value;
 		};
 		utils.utilsDeps.hostGpu = async () =>
 			utils.utilsDeps.chromeGpus("linux")[0];
-		expect(await farbled({ os: "windows" })).toBe("ab".repeat(16));
+		expect(await token({ os: "windows" })).toBe("ab".repeat(16));
+		// A farbled canvas is caught client-side; a hash from another GPU needs a database.
 		utils.utilsDeps.hostGpu = async () => [
 			"Example",
 			"ANGLE (Example, unrecorded GPU)",
 		];
-		expect(await farbled({})).toBe("ab".repeat(16));
-		utils.utilsDeps.hostGpu = async () => {
-			throw new Error("probed before the display started");
-		};
-		const display = new VirtualDisplay(PRODUCT);
-		display.get = async () => ":99";
-		expect(await farbled({ headless: false, virtual_display: display })).toBe(
-			"ab".repeat(16),
-		);
-	});
-
-	it("farbles a host GPU fpgen never recorded with the constraints", async () => {
+		expect(await token({})).toBeUndefined();
 		const intel = utils.utilsDeps
 			.chromeGpus("linux")
 			.sort()
 			.find(([, r]) => r.includes("Intel")) as [string, string];
 		utils.utilsDeps.hostGpu = async () => intel;
-		const { result, warnings: caught } = await warnings.recordWarnings(() =>
-			utils.launchOptions({ ...base(), cpu: { manufacturer: "amd" } }),
-		);
-		expect(caught.some((w) => w.message.includes("farbled"))).toBe(true);
-		const config = configOf(result as any);
-		expect([config["webGl:vendor"], config["webGl:renderer"]]).not.toEqual(
-			intel,
-		);
-		expect(config["canvas:farblingToken"]).toMatch(/^[0-9a-f]{32}$/);
+		expect(await token({ cpu: { manufacturer: "amd" } })).toBeUndefined();
+		utils.utilsDeps.hostGpu = async () => {
+			throw new Error("probed before the display started");
+		};
+		const display = new VirtualDisplay(PRODUCT);
+		display.get = async () => ":99";
+		expect(
+			await token({ headless: false, virtual_display: display }),
+		).toBeUndefined();
 	});
 
 	it("canvas_noise forces farbling either way without a probe", async () => {

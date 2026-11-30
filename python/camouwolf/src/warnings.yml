@@ -73,10 +73,9 @@ x86_identity_on_arm: >-
     machine's under an x86 identity. Launch on an x86 host for an x86 identity.
 
 canvas_noise: >-
-    The identity's canvas is not this host's (another OS, or a GPU this host does not render
-    on), so canvas readback is farbled as Brave does it: per site, stable within a launch. A
-    page that knows the claimed device's exact rendering can still tell it is not that device.
-    Launch on the identity's OS with the host's GPU to draw unfarbled.
+    The identity is on another OS than this host, so canvas readback is farbled as Brave does
+    it: per site, stable within a launch. A page that draws the same thing twice and compares
+    can see the farbling. Launch on the identity's OS to draw unfarbled.
 
 per_context_identity: >-
     LEAK: {problem}. The browser has one identity per process: workers, request headers and the

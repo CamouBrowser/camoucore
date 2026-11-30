@@ -184,20 +184,21 @@ def test_on_the_hosts_os_the_identity_claims_the_hosts_gpu_and_is_not_farbled(op
 
 
 @pytest.mark.parametrize('host', [None, ('Google Inc. (Example)', 'ANGLE (Example, unrecorded GPU)')])
-def test_a_host_gpu_fpgen_never_recorded_is_farbled(options, monkeypatch, host):
+def test_on_the_hosts_os_a_gpu_fpgen_never_recorded_is_not_farbled(options, monkeypatch, host):
+    # A farbled canvas is caught client-side; a hash from another GPU needs a database.
     monkeypatch.setattr(utils, 'host_gpu', lambda *args: host)
-    with pytest.warns(LeakWarning, match='farbled'):
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', LeakWarning)
         config = config_of(options(os='linux'))
-    assert re.fullmatch('[0-9a-f]{32}', config['canvas:farblingToken'])
+    assert 'canvas:farblingToken' not in config
 
 
-def test_a_host_gpu_fpgen_never_recorded_with_the_constraints_is_farbled(options, monkeypatch):
+def test_a_host_gpu_fpgen_never_recorded_with_the_constraints_keeps_the_first_draw(options, monkeypatch):
     intel = next(gpu for gpu in sorted(chrome_gpus('linux')) if 'Intel' in gpu[1])
     monkeypatch.setattr(utils, 'host_gpu', lambda *args: intel)
-    with pytest.warns(LeakWarning, match='farbled'):
-        config = config_of(options(os='linux', cpu={'manufacturer': 'amd'}))
+    config = config_of(options(os='linux', cpu={'manufacturer': 'amd'}))
     assert (config['webGl:vendor'], config['webGl:renderer']) != intel
-    assert re.fullmatch('[0-9a-f]{32}', config['canvas:farblingToken'])
+    assert 'canvas:farblingToken' not in config
 
 
 def test_another_os_is_farbled_with_a_token_per_launch(options, monkeypatch):
@@ -214,16 +215,15 @@ def test_canvas_noise_forces_farbling_without_probing_the_host(options, monkeypa
     assert ('canvas:farblingToken' in config) is canvas_noise
 
 
-def test_a_display_the_launcher_starts_is_farbled_without_a_probe(options, monkeypatch):
+def test_a_display_the_launcher_starts_is_not_probed_or_farbled(options, monkeypatch):
     from camoucore.virtdisplay import VirtualDisplay
     from camoucore.camouwolf.product import PRODUCT
 
     display = VirtualDisplay(PRODUCT)
     monkeypatch.setattr(display, 'get', lambda: ':99')
     monkeypatch.setattr(utils, 'host_gpu', lambda *args: pytest.fail('probed before the display started'))
-    with pytest.warns(LeakWarning, match='farbled'):
-        config = config_of(options(os='linux', headless=False, virtual_display=display))
-    assert 'canvas:farblingToken' in config
+    config = config_of(options(os='linux', headless=False, virtual_display=display))
+    assert 'canvas:farblingToken' not in config
 
 
 def test_a_farbled_browsers_contexts_each_get_their_own_token(options):
