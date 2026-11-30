@@ -2102,12 +2102,11 @@ export interface LaunchOptions {
 	pin_cpu_cores?: boolean;
 	/**
 	 * Farble canvas readback as Brave does (canvas:farblingToken). Left
-	 * unset, it is on, with a warning, when the identity's canvas is not this
-	 * host's: another OS, or a GPU other than this host's. On the host's OS
-	 * the identity claims the host's GPU where fpgen recorded it, which the
-	 * launcher reads by starting the browser once. A headless="virtual" or
-	 * "virtual-gpu" display is started only after the identity is drawn, so
-	 * those launches are farbled.
+	 * unset, it is on, with a warning, only when the identity is on another
+	 * OS than this host. On the host's OS the identity claims the host's GPU
+	 * where fpgen recorded it, which the launcher reads by starting the
+	 * browser once (not for a headless="virtual" or "virtual-gpu" display,
+	 * which starts only after the draw).
 	 */
 	canvas_noise?: boolean | null;
 	/** Allow an identity on an OS this host cannot pass for. */
@@ -2175,8 +2174,8 @@ export type HostCanvas = () => Promise<readonly [string, string] | null>;
  * and core count are the launch's, which one browser process cannot vary.
  *
  * The canvas is farbled when `canvas_noise` says so or, left null, when the
- * identity's canvas is not this host's: another OS, or a GPU other than the
- * one `hostCanvas` reads.
+ * identity is on another OS than this host. `hostCanvas` reads the host's
+ * GPU, which an identity on the host's OS claims where fpgen recorded it.
  */
 export async function drawIdentity(
 	config: Config,
@@ -2404,17 +2403,12 @@ export async function drawIdentity(
 	if (pyTruthy(colors)) setDefault(config, "systemColors", { ...colors });
 
 	// ---- canvas ------------------------------------------------------------
-	// Canvas pixels are the host's rendering. On another OS, or another GPU,
-	// Brave's farbling (patch 0047) hides the host's hash instead.
+	// Canvas pixels are the host's rendering. On another OS Brave's farbling
+	// (patch 0047) hides the host's hash; on the host's OS farbling is itself
+	// the tell a page can see (ci/tribal-rules.yml: no-readback-noise).
 	let farble = canvas_noise;
 	if (farble === undefined || farble === null) {
-		const host =
-			targetOs === utilsDeps.osName() && hostCanvas ? await hostCanvas() : null;
-		farble = !(
-			host &&
-			config["webGl:vendor"] === host[0] &&
-			config["webGl:renderer"] === host[1]
-		);
+		farble = targetOs !== utilsDeps.osName();
 		if (farble)
 			LeakWarning.warn(loadWarnings().canvas_noise, i_know_what_im_doing);
 	}
@@ -2761,7 +2755,7 @@ async function buildLaunchOptions({
 			recorded: preset?.config,
 			canvas_noise,
 			// A display the launcher owns is sized to the identity, so it cannot
-			// render the probe before the draw; its canvas is farbled.
+			// render the probe before the draw.
 			hostCanvas:
 				(canvas_noise !== undefined && canvas_noise !== null) || ownedDisplay
 					? null

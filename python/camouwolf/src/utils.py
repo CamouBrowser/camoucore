@@ -1411,8 +1411,8 @@ def draw_identity(
     the core count.
 
     The canvas is farbled when `canvas_noise` says so or, left None, when the
-    identity's canvas is not this host's: another OS, or a GPU other than the
-    one `host_canvas` reads.
+    identity is on another OS than this host. `host_canvas` reads the host's
+    GPU, which an identity on the host's OS claims where fpgen recorded it.
     """
     _caller_keys = frozenset(config)
     _user_set_screen_window = is_domain_set(config, 'screen.', 'window.')
@@ -1561,11 +1561,11 @@ def draw_identity(
         config.setdefault('systemColors', dict(colors))
 
     # ---- canvas ------------------------------------------------------------
-    # Canvas pixels are the host's rendering. On another OS, or another GPU,
-    # Brave's farbling (patch 0047) hides the host's hash instead.
+    # Canvas pixels are the host's rendering. On another OS Brave's farbling
+    # (patch 0047) hides the host's hash; on the host's OS farbling is itself
+    # the tell a page can see (ci/tribal-rules.yml: no-readback-noise).
     if canvas_noise is None:
-        claimed_gpu = (config.get('webGl:vendor'), config.get('webGl:renderer'))
-        canvas_noise = not (target_os == OS_NAME and host_canvas is not None and claimed_gpu == host_canvas())
+        canvas_noise = target_os != OS_NAME
         if canvas_noise:
             LeakWarning.warn(WARNINGS_DATA['canvas_noise'], i_know_what_im_doing)
     if canvas_noise:
@@ -1814,12 +1814,11 @@ def launch_options(
             as the host's x86-64 CPU does.
         canvas_noise (Optional[bool]):
             Farble canvas readback as Brave does (canvas:farblingToken). Left
-            None, it is on, with a warning, when the identity's canvas is not
-            this host's: another OS, or a GPU other than this host's. On the
-            host's OS the identity claims the host's GPU where fpgen recorded
-            it, which the launcher reads by starting the browser once. A
-            headless='virtual' or 'virtual-gpu' display is started only after
-            the identity is drawn, so those launches are farbled.
+            None, it is on, with a warning, only when the identity is on
+            another OS than this host. On the host's OS the identity claims
+            the host's GPU where fpgen recorded it, which the launcher reads
+            by starting the browser once (not for a headless='virtual' or
+            'virtual-gpu' display, which starts only after the draw).
         allow_os_mismatch (Optional[bool]):
             Allow an identity on an OS this host cannot pass for.
         i_know_what_im_doing (Optional[bool]):
@@ -1977,7 +1976,7 @@ def launch_options(
             recorded=preset.config if preset else None,
             canvas_noise=canvas_noise,
             # A display the launcher owns is sized to the identity, so it cannot
-            # render the probe before the draw; its canvas is farbled.
+            # render the probe before the draw.
             host_canvas=None if canvas_noise is not None or owned_display else (
                 lambda: host_gpu(browser_binary, headless is True, env, args)
             ),
