@@ -528,8 +528,9 @@ def test_the_block_options_and_the_cache(options):
     assert 'imagesEnabled=false' in blink_settings(args)
     assert '--force-webrtc-ip-handling-policy=disable_non_proxied_udp' in args
     assert '--disable-webgl' in args and '--disable-webgl2' in args
-    assert '--disk-cache-size=1' in args
-    assert '--disk-cache-size=1' not in options(os='linux', enable_cache=True)['args']
+    # The cache is kept unless asked off: a page sees a browser with none.
+    assert not any(a.startswith('--disk-cache-size') for a in args)
+    assert '--disk-cache-size=1' in options(os='linux', enable_cache=False)['args']
 
 
 

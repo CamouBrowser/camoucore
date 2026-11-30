@@ -76,8 +76,8 @@
     "examples": [true]
   },
   "enable_cache": {
-    "default": false,
-    "about": "Keep the HTTP disk cache.",
+    "default": true,
+    "about": "Keep the HTTP cache. Every real browser has one, and a page sees a missing cache in what it re-fetches.",
     "examples": [true]
   },
   "canvas_noise": {
