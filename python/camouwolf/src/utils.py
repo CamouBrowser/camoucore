@@ -9,7 +9,7 @@ import platform
 import re
 import secrets
 import subprocess  # nosec
-from functools import wraps
+from functools import partial, wraps
 from importlib.metadata import version as package_version
 from os import environ
 from os.path import abspath
@@ -854,17 +854,9 @@ def context_identity(
                 config.setdefault(key, value)
         locale = locale or launch_languages(from_options)
     canvas_noise = 'canvas:farblingToken' in launch
-    if not canvas_noise:
-        # The browser draws its canvas as its launch GPU does, unfarbled.
-        launch_gpu = (launch.get('webGl:vendor'), launch.get('webGl:renderer'))
-        gpu = (fingerprint or {}).get('gpu') or {}
-        drawn_gpu = webgl_config or ((gpu.get('vendor'), gpu.get('renderer')) if fingerprint else launch_gpu)
-        if tuple(drawn_gpu) != launch_gpu:
-            raise ValueError(
-                f'NewContext: the browser launched without canvas farbling, so its canvas is its '
-                f'{launch_gpu[1]!r}. A context claiming another GPU needs a browser launched with canvas_noise=True.'
-            )
-        webgl_config = None if fingerprint is not None else launch_gpu
+    # An unfarbled canvas is the host's, so a context claims the launch's GPU
+    # (the host's, where fpgen has it) as a launch claims the host's.
+    launch_gpu = (launch.get('webGl:vendor'), launch.get('webGl:renderer'))
     identity, languages, _ = draw_identity(
         config,
         os=target_os,
@@ -887,6 +879,7 @@ def context_identity(
         browser_binary=from_options['executable_path'],
         launch=launch,
         canvas_noise=canvas_noise,
+        host_canvas=None if canvas_noise else (lambda: launch_gpu),
     )
     identity.update({k: launch[k] for k in BROWSER_KEYS if k in launch})
     # The browser serves navigator.languages from the context's language pref.
@@ -1257,6 +1250,10 @@ def speaks(language: str) -> Callable[[Any], bool]:
     return condition
 
 
+# What fpgen raises when no recorded machine fits the constraints.
+NO_RECORDED_MACHINE = (ValueError, RuntimeError)
+
+
 def draw_fingerprint(
     os: Optional[ListOrString],
     screen: Optional[Screen],
@@ -1291,7 +1288,7 @@ def draw_fingerprint(
         # the screen, window or CPU; the first draw then stands, farbled.
         try:
             return draw_fingerprint(OS_NAMES[OS_NAME], screen, window, host, language, cpu)
-        except (ValueError, RuntimeError):
+        except NO_RECORDED_MACHINE:
             return fingerprint
     names = [os] if isinstance(os, str) else list(os or [])
     if webgl_config:
@@ -1466,17 +1463,25 @@ def draw_identity(
     # A caller who names the user agent themselves has pinned the identity.
     if launch is not None:
         # The window, and so the screen it sits on, is the browser's: a
-        # context's machine is drawn with the launch's screen.
+        # context's machine is drawn with the launch's screen where fpgen has
+        # one. A screen rescaled from a zoomed ratio (repair_device_pixel_ratio)
+        # may be no record's, and any machine then stands under that geometry.
         screen = Screen(
             min_width=launch.get('screen.width'), max_width=launch.get('screen.width'),
             min_height=launch.get('screen.height'), max_height=launch.get('screen.height'),
         )
         window = None
     if fingerprint is None and 'navigator.userAgent' not in config:
-        fingerprint = draw_fingerprint(
-            os, screen or display_bound, window, webgl_config, languages[0] if languages else None, cpu,
-            host_canvas,
+        draw = partial(
+            draw_fingerprint, os, window=window, webgl_config=webgl_config,
+            language=languages[0] if languages else None, cpu=cpu, host_canvas=host_canvas,
         )
+        try:
+            fingerprint = draw(screen or display_bound)
+        except NO_RECORDED_MACHINE:
+            if launch is None:
+                raise
+            fingerprint = draw(None)
     elif fingerprint is not None:
         if webgl_config:
             raise ValueError('webgl_config draws the fingerprint; it cannot be combined with `fingerprint`')
