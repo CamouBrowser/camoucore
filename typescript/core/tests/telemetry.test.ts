@@ -211,6 +211,18 @@ describe("per provider", () => {
 				}),
 			),
 		).toEqual([["imperva", "block", false]]);
+		// The interstitial's frame is the challenge; the same endpoint's script and beacon are on every page it guards.
+		expect(
+			classify(
+				view("https://a.example/_Incapsula_Resource?CWUDNSAI=1", {
+					document: true,
+					mainFrame: false,
+				}),
+			),
+		).toEqual([["imperva", "challenge", true]]);
+		expect(
+			classify(view("https://a.example/_Incapsula_Resource?SWJIYLWA=1")),
+		).toEqual([["imperva", "presence", false]]);
 		expect(
 			classify(
 				view("https://a.example/", {
@@ -220,6 +232,42 @@ describe("per provider", () => {
 				}),
 			),
 		).toEqual([["awswaf", "challenge", false]]);
+	});
+
+	it("takes no verdict from an iframe's document", () => {
+		// A logged-out site's hidden auth frame answers 403 through the same edge as the page.
+		const dd = { "x-datadome": "protected" };
+		for (const status of [403, 200])
+			expect(
+				classify(
+					view("https://auth.shop.example/authorize", {
+						status,
+						headers: dd,
+						document: true,
+						mainFrame: false,
+					}),
+				),
+			).toEqual([]);
+		expect(
+			classify(
+				view("https://w.example/", {
+					status: 403,
+					headers: { "cf-ray": "8a1b2c3d4e5f-LAX" },
+					document: true,
+					mainFrame: false,
+					body: "Sorry, you have been blocked",
+				}),
+			),
+		).toEqual([]);
+		// A provider's own frame still counts wherever it loads.
+		expect(
+			classify(
+				view("https://geo.captcha-delivery.com/captcha/?t=fe", {
+					document: true,
+					mainFrame: false,
+				}),
+			),
+		).toEqual([["datadome", "challenge", false]]);
 	});
 
 	it("captcha widgets and presence-only providers", () => {
@@ -351,6 +399,16 @@ describe("encounters", () => {
 			datadome: { success: 0, challenge: 1, block: 0, unknown: 0 },
 		});
 	});
+
+	it("opens a new encounter when a provider answers on another site", () => {
+		const tally = new Tally(RULES);
+		tally.observe(1, "a.example", ["datadome", "challenge", false, true]);
+		tally.observe(1, "b.example", ["datadome", "success", false, true]);
+		tally.closeAll();
+		expect(tally.take()).toEqual({
+			datadome: { success: 1, challenge: 1, block: 0, unknown: 0 },
+		});
+	});
 });
 
 describe("proxy provider", () => {
@@ -472,11 +530,22 @@ describe("reports", () => {
 });
 
 describe("browser glue", () => {
+	function frame(url: string, page: FakePage, parent: any): any {
+		const f = {
+			url: () => url,
+			page: () => page,
+			parentFrame: () => parent,
+			show: (u: string) => {
+				f.url = () => u;
+			},
+		};
+		return f;
+	}
 	class FakePage extends EventEmitter {
 		private readonly frame: any;
 		constructor(url: string) {
 			super();
-			this.frame = { url: () => url, page: () => this };
+			this.frame = frame(url, this, null);
 		}
 		mainFrame() {
 			return this.frame;
@@ -497,10 +566,13 @@ describe("browser glue", () => {
 				document?: boolean;
 				method?: string;
 				fail?: boolean;
+				headers?: Record<string, string>;
+				frame?: any;
+				resourceType?: string;
 			} = {},
 		) {}
 		frame() {
-			return this.page.mainFrame();
+			return this.opts.frame ?? this.page.mainFrame();
 		}
 		url() {
 			return this.u;
@@ -509,10 +581,10 @@ describe("browser glue", () => {
 			return this.opts.status ?? 200;
 		}
 		headers() {
-			return {};
+			return this.opts.headers ?? {};
 		}
 		async allHeaders() {
-			return {};
+			return this.opts.headers ?? {};
 		}
 		async body() {
 			this.bodyReads++;
@@ -522,7 +594,8 @@ describe("browser glue", () => {
 		request() {
 			return {
 				method: () => this.opts.method ?? "GET",
-				resourceType: () => (this.opts.document ? "document" : "fetch"),
+				resourceType: () =>
+					this.opts.document ? "document" : (this.opts.resourceType ?? "fetch"),
 				headers: () => ({}),
 			};
 		}
@@ -589,5 +662,253 @@ describe("browser glue", () => {
 		expect(sent[0][1].counts).toEqual({
 			datadome: { success: 0, challenge: 1, block: 0, unknown: 0 },
 		});
+	});
+
+	/** Run `visit(ctx, page)` on a fresh tab and return what the launch reports. */
+	async function countsOf(
+		visit: (ctx: FakeContext, page: FakePage) => Promise<void> | void,
+	): Promise<any> {
+		const sent: [string, any][] = [];
+		const t = new Telemetry(PRODUCT, {
+			version: "1",
+			browserVersion: "1",
+			crossOs: false,
+			passthrough: false,
+			proxy: null,
+			intervalMs: 0,
+			send: async (url, payload) => {
+				sent.push([url, payload]);
+			},
+		});
+		const ctx = new FakeContext();
+		t.watch(ctx);
+		await visit(ctx, ctx.newPage());
+		await settle();
+		await t.close();
+		return sent.length ? sent[0][1].counts : {};
+	}
+	const one = (outcome: string) => ({
+		success: 0,
+		challenge: 0,
+		block: 0,
+		unknown: 0,
+		[outcome]: 1,
+	});
+
+	it("counts a visit once though its document arrives before the page shows it", async () => {
+		const counts = await countsOf(async (ctx, page) => {
+			const kp = { "x-kpsdk-ct": "a" };
+			// As in a browser: the main frame's document arrives while the tab still shows about:blank.
+			ctx.emit(
+				"response",
+				new FakeResponse(page, "https://www.shop.example/", {
+					status: 429,
+					headers: kp,
+					document: true,
+				}),
+			);
+			await settle();
+			page.goto("https://www.shop.example/");
+			ctx.emit(
+				"response",
+				new FakeResponse(page, `https://www.shop.example/${UUID}/${UUID}/tl`, {
+					method: "POST",
+				}),
+			);
+			ctx.emit(
+				"response",
+				new FakeResponse(page, "https://www.shop.example/", {
+					headers: kp,
+					document: true,
+				}),
+			);
+		});
+		expect(counts).toEqual({ kasada: one("success") });
+	});
+
+	it("keeps the next site's document out of the last site's encounter", async () => {
+		const counts = await countsOf(async (ctx, page) => {
+			page.goto("https://a.example/");
+			ctx.emit(
+				"response",
+				new FakeResponse(
+					page,
+					"https://geo.captcha-delivery.com/captcha/?t=fe",
+				),
+			);
+			ctx.emit(
+				"response",
+				new FakeResponse(page, "https://b.example/", {
+					headers: { "x-datadome": "protected" },
+					document: true,
+				}),
+			);
+			await settle();
+			page.goto("https://b.example/");
+		});
+		expect(counts).toEqual({
+			datadome: { success: 1, challenge: 1, block: 0, unknown: 0 },
+		});
+	});
+
+	it("files a redirect under the site it leads to", async () => {
+		const counts = await countsOf(async (ctx, page) => {
+			const dd = { "x-datadome": "protected" };
+			ctx.emit(
+				"response",
+				new FakeResponse(page, "http://shop-example.net/", {
+					status: 301,
+					headers: { ...dd, location: "https://www.shop.example/" },
+					document: true,
+				}),
+			);
+			ctx.emit(
+				"response",
+				new FakeResponse(page, "https://www.shop.example/", {
+					headers: dd,
+					document: true,
+				}),
+			);
+			await settle();
+			page.goto("https://www.shop.example/");
+		});
+		expect(counts).toEqual({ datadome: one("success") });
+	});
+
+	it("ignores what happens inside an iframe that is not a provider's", async () => {
+		const counts = await countsOf(async (ctx, page) => {
+			const dd = { "x-datadome": "protected" };
+			ctx.emit(
+				"response",
+				new FakeResponse(page, "https://www.shop.example/", {
+					headers: dd,
+					document: true,
+				}),
+			);
+			await settle();
+			page.goto("https://www.shop.example/");
+			// A logged-out site's hidden auth frame is refused, and DataDome shows that frame its block page.
+			const auth = frame("about:blank", page, page.mainFrame());
+			ctx.emit(
+				"response",
+				new FakeResponse(page, "https://auth.shop.example/authorize", {
+					status: 403,
+					headers: dd,
+					document: true,
+					frame: auth,
+				}),
+			);
+			auth.show("https://auth.shop.example/authorize");
+			ctx.emit(
+				"response",
+				new FakeResponse(
+					page,
+					"https://geo.captcha-delivery.com/captcha/?t=bv",
+					{
+						document: true,
+						frame: frame("about:blank", page, auth),
+					},
+				),
+			);
+		});
+		expect(counts).toEqual({ datadome: one("success") });
+	});
+
+	it("counts a provider's frame in the page", async () => {
+		const counts = await countsOf(async (ctx, page) => {
+			page.goto("https://www.shop.example/");
+			// The captcha frame the provider's script puts in the page, and what that frame loads.
+			const captcha = frame("about:blank", page, page.mainFrame());
+			ctx.emit(
+				"response",
+				new FakeResponse(
+					page,
+					"https://geo.captcha-delivery.com/captcha/?t=fe",
+					{
+						document: true,
+						frame: captcha,
+					},
+				),
+			);
+			captcha.show("https://geo.captcha-delivery.com/captcha/?t=fe");
+			ctx.emit(
+				"response",
+				new FakeResponse(page, "https://api-js.datadome.co/js/", {
+					method: "POST",
+					body: '{"status":200}',
+					frame: captcha,
+				}),
+			);
+			// A blank frame is the page's own document.
+			ctx.emit(
+				"response",
+				new FakeResponse(page, "https://api.hcaptcha.com/getcaptcha/x", {
+					method: "POST",
+					body: '{"tasklist":[]}',
+					frame: frame("about:blank", page, page.mainFrame()),
+				}),
+			);
+		});
+		expect(counts).toEqual({
+			datadome: one("challenge"),
+			hcaptcha: one("challenge"),
+		});
+	});
+
+	it("takes Imperva's resource script on a page that loaded for no challenge", async () => {
+		const counts = await countsOf(async (ctx, page) => {
+			ctx.emit(
+				"response",
+				new FakeResponse(page, "https://www.shop.example/", {
+					headers: { "x-iinfo": "1-2-3", "x-cdn": "Imperva" },
+					document: true,
+				}),
+			);
+			await settle();
+			page.goto("https://www.shop.example/");
+			ctx.emit(
+				"response",
+				new FakeResponse(
+					page,
+					"https://www.shop.example/_Incapsula_Resource?SWJIYLWA=719d34d31c8e3a6e6fffd425f7e032f3",
+					{ resourceType: "script" },
+				),
+			);
+			ctx.emit(
+				"response",
+				new FakeResponse(
+					page,
+					"https://www.shop.example/_Incapsula_Resource?SWKMTFSR=1&e=0.1",
+					{ resourceType: "image" },
+				),
+			);
+		});
+		expect(counts).toEqual({ imperva: one("success") });
+	});
+
+	it("counts Imperva's interstitial as a challenge", async () => {
+		const counts = await countsOf(async (ctx, page) => {
+			ctx.emit(
+				"response",
+				new FakeResponse(page, "https://www.shop.example/", {
+					headers: { "x-iinfo": "1-2-3" },
+					document: true,
+				}),
+			);
+			await settle();
+			page.goto("https://www.shop.example/");
+			ctx.emit(
+				"response",
+				new FakeResponse(
+					page,
+					"https://www.shop.example/_Incapsula_Resource?CWUDNSAI=24&incident_id=1",
+					{
+						document: true,
+						frame: frame("about:blank", page, page.mainFrame()),
+					},
+				),
+			);
+		});
+		expect(counts).toEqual({ imperva: one("challenge") });
 	});
 });

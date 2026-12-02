@@ -4,6 +4,7 @@
     "A rule looks only at a response from the provider itself: one of its endpoints (url), or a response carrying the provider's own edge header (edge).",
     "Every condition in a rule must hold; a provider's first matching rule decides. url is a regex searched in host + path (never the query); query tests named query parameters of that provider URL.",
     "status is a list of codes or classes ('4xx'); headers and edge values are case-insensitive regexes; body is a case-insensitive regex, and is read only from provider endpoints and from a provider's error page (status 4xx or 5xx).",
+    "document: the page's own document, the main frame's; subframe true lets the document of a provider's frame in the page (an interstitial's frame) match too. A response inside any other iframe (a login frame, an ad) answers that frame, not the page, and is never matched.",
     "verdict: presence (the provider is on the page, no outcome yet), success, challenge, block. transient: a challenge that clears by itself (an interstitial) and counts only if nothing succeeds after it. opens false: the verdict only adds to an encounter something else showed.",
     "unresolved: what an encounter with only presence counts as. 'unknown' for a provider whose verdict the browser never sees."
   ],
@@ -72,7 +73,8 @@
       "unresolved": "success",
       "rules": [
         {"document": true, "edge": true, "status": ["4xx", "5xx"], "body": "incapsula incident id|request unsuccessful", "verdict": "block"},
-        {"url": "/_Incapsula_Resource", "verdict": "challenge", "transient": true},
+        {"document": true, "subframe": true, "url": "/_Incapsula_Resource", "verdict": "challenge", "transient": true},
+        {"url": "/_Incapsula_Resource", "verdict": "presence"},
         {"document": true, "edge": true, "status": ["2xx"], "verdict": "success"}
       ]
     },

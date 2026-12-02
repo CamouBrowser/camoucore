@@ -16,7 +16,9 @@ the user or the machine. Reports carry no ID and no timestamp of their own.
 
 How it listens: each response is matched against antibot-rules.json, which
 names only the providers' own endpoints and the headers their edges add. A
-response from anywhere else is dropped after that match. A body is read only
+response from anywhere else is dropped after that match, and so is one from
+inside an iframe that is not a provider's own (a login frame, an ad): a
+provider there answers that frame, not the page. A body is read only
 from a provider endpoint, or from an error page a provider's edge served, and
 only to test the rule's pattern; it is never kept.
 
@@ -40,7 +42,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple, Union
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from .product import Product
 
@@ -135,6 +137,8 @@ class ResponseView:
     status: int
     headers: Mapping[str, str]  # lower-case names
     document: bool
+    # The page's own document, the main frame's, as opposed to an iframe's.
+    main_frame: bool = True
     request_header_names: Iterable[str] = ()
     all_headers: Optional[Mapping[str, str]] = None  # with set-cookie, fetched on demand
     body: Optional[str] = None  # fetched on demand
@@ -180,6 +184,13 @@ class Rules:
                     'request_header_name': _rx(r['request_header_name']) if 'request_header_name' in r else None,
                 })
             self.providers[name] = {'edge': edge, 'rules': rules, 'unresolved': spec['unresolved']}
+        self._endpoints = [r['url'] for p in self.providers.values() for r in p['rules'] if r['url']]
+
+    def provider_frame(self, url: str) -> bool:
+        """Whether a frame showing `url` is a provider's own (a captcha widget, an interstitial)."""
+        parts = urlsplit(url)
+        host_path = (parts.hostname or '') + parts.path
+        return any(p.search(host_path) for p in self._endpoints)
 
     @staticmethod
     def _edge(edge: List[Tuple['re.Pattern[str]', Any]], headers: Mapping[str, str]) -> bool:
@@ -194,7 +205,7 @@ class Rules:
         for name, provider in self.providers.items():
             is_edge = None
             for rule in provider['rules']:
-                if rule.get('document') and not view.document:
+                if rule.get('document') and not (view.document and (view.main_frame or rule.get('subframe'))):
                     continue
                 if rule.get('method') and rule['method'] != view.method:
                     continue
@@ -323,6 +334,19 @@ def _site(url: str) -> str:
     return registrable_domain(host) if host else ''
 
 
+def _visit_site(response: Any, page: Any) -> str:
+    """
+    The site a response belongs to: the page's, except for the main frame's own
+    document, which arrives before the page shows its URL and so belongs to the
+    site it loads, or for a redirect to the site it leads to, so that the hops of
+    one navigation are one visit.
+    """
+    if response.request.resource_type != 'document' or response.frame != page.main_frame:
+        return _site(page.main_frame.url)
+    location = response.headers.get('location') if 300 <= response.status < 400 else None
+    return _site(urljoin(response.url, location) if location else response.url)
+
+
 def _post(url: str, payload: Dict[str, Any]) -> None:
     request = urllib.request.Request(
         url, data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json'}, method='POST'
@@ -436,12 +460,31 @@ class Telemetry:
         page.on('framenavigated', navigated)
         page.on('close', lambda *_: self.tally.close_page(key))
 
-    @staticmethod
-    def _view(response: Any) -> Optional[Tuple[int, str, ResponseView]]:
+    def _in_page(self, response: Any, page: Any) -> bool:
+        """
+        Whether a response speaks for the page: it loads in the main frame, or in
+        a provider's frame there. Inside any other iframe (a login frame, an ad,
+        an embedded site) a provider answers that frame's requests, not the
+        page's. A blank frame is the parent's own document.
+        """
+        frame = response.frame
+        url = response.url if response.request.resource_type == 'document' else frame.url
+        while frame != page.main_frame:
+            if url.startswith(('http:', 'https:')) and not self.rules.provider_frame(url):
+                return False
+            frame = frame.parent_frame
+            if frame is None:
+                return False  # detached
+            url = frame.url
+        return True
+
+    def _view(self, response: Any) -> Optional[Tuple[int, str, ResponseView]]:
         try:
             page = response.frame.page
         except Exception:
             return None  # a service worker's response has no page
+        if not self._in_page(response, page):
+            return None
         request = response.request
         view = ResponseView(
             url=response.url,
@@ -449,9 +492,10 @@ class Telemetry:
             status=response.status,
             headers=response.headers,
             document=request.resource_type == 'document',
+            main_frame=response.frame == page.main_frame,
             request_header_names=request.headers.keys(),
         )
-        return id(page), _site(page.main_frame.url), view
+        return id(page), _visit_site(response, page), view
 
     def _record(self, page: int, site: str, observations: List[Observation]) -> None:
         for observation in observations:
