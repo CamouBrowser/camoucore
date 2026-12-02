@@ -12,3 +12,7 @@ geoip_frozen: >-
     The newest "{name}" GeoIP database was built {days} days ago, so its source may have
     stopped publishing and locations may be out of date. The sources are listed in
     camoucore's geoip.yml.
+
+geoip_refresh_failed: >-
+    The "{name}" GeoIP database could not be refreshed ({error}), so the local copy
+    is used. The refresh is tried again in a day.

@@ -398,6 +398,17 @@ function pyFloat(value: any): number {
 }
 
 /**
+ * Restart the RECHECK_DAYS wait that needsUpdate() reads from the mtime.
+ */
+function markChecked(config: GeoIPRepo): void {
+	const ipv4Path = getMmdbPath("ipv4", config);
+	if (fs.existsSync(ipv4Path)) {
+		const now = new Date();
+		fs.utimesSync(ipv4Path, now, now);
+	}
+}
+
+/**
  * Gets the geolocation for an IP address.
  */
 export async function getGeolocation(
@@ -412,8 +423,21 @@ export async function getGeolocation(
 	warnIfDeprecated(config);
 	const mmdbPath = getMmdbPath(ipVersion, config);
 
-	if (!fs.existsSync(mmdbPath) || (await needsUpdate(config))) {
+	if (!fs.existsSync(mmdbPath)) {
 		await geoipDeps.downloadMmdb(geoipDb);
+	} else if (await needsUpdate(config)) {
+		try {
+			await geoipDeps.downloadMmdb(geoipDb);
+		} catch (error) {
+			// An outage at the source must not stop a launch that has a database
+			markChecked(config);
+			warn(
+				loadWarnings()
+					.geoip_refresh_failed.replace("{name}", config.name)
+					.replace("{error}", String((error as Error)?.message ?? error)),
+				"RuntimeWarning",
+			);
+		}
 	}
 	const paths = config.paths;
 

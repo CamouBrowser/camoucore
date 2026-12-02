@@ -174,3 +174,40 @@ it("opens a database with the installed maxmind", async () => {
 	const reader = await g.geoipDeps.openDatabase(mmdb);
 	expect(reader.get("1.2.3.4")).toBeNull();
 });
+
+function offline(): Promise<void> {
+	return Promise.reject(new Error("source unavailable"));
+}
+
+it("keeps the local database when a refresh fails", async () => {
+	const config = g.loadGeoipConfig();
+	const mmdb = g.getMmdbPath("ipv4", config);
+	fs.mkdirSync(path.dirname(mmdb), { recursive: true });
+	fs.writeFileSync(mmdb, "");
+	const checked = new Date(Date.now() - 2 * DAY_MS);
+	fs.utimesSync(mmdb, checked, checked);
+	g.geoipDeps.openDatabase = async () => ({
+		get: () => null,
+		metadata: { buildEpoch: new Date(Date.now() - 9 * DAY_MS) },
+	});
+	g.geoipDeps.downloadMmdb = offline;
+
+	const { warnings } = await w.recordWarnings(async () => {
+		// The lookup reaching the local database is what this checks
+		await expect(g.getGeolocation("203.0.113.7")).rejects.toThrow(
+			"IP not found in database",
+		);
+	});
+
+	expect(warnings.map((x) => x.category)).toEqual(["RuntimeWarning"]);
+	expect(warnings[0].message).toContain("source unavailable");
+	// The next launch waits a day before trying the source again
+	expect(await g.needsUpdate(config)).toBe(false);
+});
+
+it("raises when the download fails and there is no local database", async () => {
+	g.geoipDeps.downloadMmdb = offline;
+	await expect(g.getGeolocation("203.0.113.7")).rejects.toThrow(
+		"source unavailable",
+	);
+});
