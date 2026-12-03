@@ -74,8 +74,9 @@ npm_dir=$(cd "$npm_dir" && pwd)
 (
 	cd "$repo"
 	# The workspace's own install; its lifecycle script builds the package.
-	# Not --reporter=silent: it hides the error too.
-	"${pnpm[@]}" install --frozen-lockfile --reporter=append-only
+	# Not --reporter=silent: it hides the error too. confirmModulesPurge=false: without
+	# a TTY pnpm aborts a reinstall that replaces node_modules instead of asking.
+	"${pnpm[@]}" install --frozen-lockfile --reporter=append-only --config.confirmModulesPurge=false
 	cd typescript
 	"${pnpm[@]}" run build
 	"${pnpm[@]}" pack --pack-destination "$pack/tgz" >/dev/null
