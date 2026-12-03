@@ -55,27 +55,34 @@ if ! command -v node >/dev/null; then
 fi
 # The workspace's pnpm: another major rewrites the lockfile or refuses it.
 PNPM_VERSION=10.33.4
-if [ "$(pnpm --version 2>/dev/null)" = "$PNPM_VERSION" ]; then
-	pnpm=(pnpm)
-else
-	pnpm=(corepack "pnpm@$PNPM_VERSION")
+pack=$(mktemp -d)
+mkdir "$pack/tgz"
+trap 'rm -rf "$pack"' EXIT
+if [ "$(pnpm --version 2>/dev/null)" != "$PNPM_VERSION" ]; then
+	# The workspace's lifecycle scripts call `pnpm` by name, so corepack's pnpm
+	# goes on PATH, not only into this script's own commands: a runner with Node
+	# and no pnpm (setup-node alone) would otherwise fail in `prepare`.
+	mkdir "$pack/bin"
+	printf '#!/bin/sh\nexec corepack pnpm@%s "$@"\n' "$PNPM_VERSION" >"$pack/bin/pnpm"
+	chmod +x "$pack/bin/pnpm"
+	export PATH="$pack/bin:$PATH"
 fi
+pnpm=(pnpm)
 mkdir -p "$npm_dir"
 npm_dir=$(cd "$npm_dir" && pwd)
-pack=$(mktemp -d)
-trap 'rm -rf "$pack"' EXIT
 
 (
 	cd "$repo"
 	# The workspace's own install; its lifecycle script builds the package.
-	"${pnpm[@]}" install --frozen-lockfile --reporter=silent
+	# Not --reporter=silent: it hides the error too.
+	"${pnpm[@]}" install --frozen-lockfile --reporter=append-only
 	cd typescript
-	"${pnpm[@]}" run --silent build >/dev/null
-	"${pnpm[@]}" pack --pack-destination "$pack" >/dev/null
+	"${pnpm[@]}" run build
+	"${pnpm[@]}" pack --pack-destination "$pack/tgz" >/dev/null
 )
 
 [ -f "$npm_dir/package.json" ] || echo '{"name":"driver-under-test","private":true,"type":"module"}' >"$npm_dir/package.json"
-(cd "$npm_dir" && npm install --no-audit --no-fund --silent "$pack"/*.tgz)
+(cd "$npm_dir" && npm install --no-audit --no-fund --silent "$pack"/tgz/*.tgz)
 (cd "$npm_dir" && node --input-type=module -e "
 	const m = await import('camoucore/$launcher');
 	if (typeof m.launchOptions !== 'function') throw new Error('camoucore/$launcher has no launchOptions');
