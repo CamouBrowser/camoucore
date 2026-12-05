@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 # repositories' wrapper packages, which pin exactly one release of this one
 # (RELEASING.md, "The wrapper packages").
 name = "camoucore"
-version = "0.6.3"
+version = "0.6.4"
 description = "The Camoufox and Camouwolf launchers and the core they share"
 authors = [{ name = "JWriter20" }, { name = "daijro", email = "daijro.dev@gmail.com" }]
 license = "MIT"
