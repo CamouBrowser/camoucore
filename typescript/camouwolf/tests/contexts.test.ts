@@ -31,6 +31,7 @@ import {
 
 const { NewBrowser, NewContext } = await import("../src/sync_api.js");
 const { VirtualDisplay } = await import("../../core/src/virtdisplay.js");
+const { PRODUCT } = await import("../src/product.js");
 
 class FakeBrowser {
 	closed = false;
@@ -328,8 +329,21 @@ describe.skipIf(!MODEL.ok)("NewContext", () => {
 	it("draws a machine of its own on the browser's screen", async () => {
 		const browser = await berlin();
 		const launch = utils.launchConfig(utils.launchOptionsOf(browser));
-		await NewContext(browser as any);
-		await NewContext(browser as any);
+		// Each context's draws carry its own memory, so an identity copied from
+		// the launch or another context shows. Comparing two draws would not:
+		// pinned to the browser's screen, cores and GPU, fpgen may have one
+		// machine to draw.
+		const generate = utils.utilsDeps.generateFingerprint;
+		const memory: number[] = [];
+		utils.utilsDeps.generateFingerprint = ((options: any) => {
+			const fingerprint = structuredClone(generate(options));
+			fingerprint.navigator.deviceMemory = memory.at(-1);
+			return fingerprint;
+		}) as any;
+		for (const each of [4, 8]) {
+			memory.push(each);
+			await NewContext(browser as any);
+		}
 
 		const [first, second] = browser.identities;
 		expect([first.browserContextId, second.browserContextId]).toEqual([
@@ -337,9 +351,7 @@ describe.skipIf(!MODEL.ok)("NewContext", () => {
 			"ctx1",
 		]);
 		const identities = [identityOf(first), identityOf(second)];
-		// Two draws of a whole machine do not land on one GPU, one font list
-		// and one set of client hints.
-		expect(identities[0]).not.toEqual(identities[1]);
+		expect(identities.map((i) => i["navigator.deviceMemory"])).toEqual(memory);
 		for (const identity of identities) {
 			// One browser process has one window, screen and core count.
 			for (const [key, value] of Object.entries(launch)) {
@@ -630,6 +642,160 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		utils.utilsDeps.hostCpu = () => ({ cpuCount: 6, canPinHost: true });
 		expect(await cores(false)).toBe(6);
 		expect(await cores(true)).toBeLessThanOrEqual(6);
+	});
+
+	it("claims the host's GPU on the host's OS and does not farble", async () => {
+		const gpu = utils.utilsDeps.chromeGpus("linux")[0];
+		utils.utilsDeps.hostGpu = async () => gpu;
+		const { result, warnings: caught } = await warnings.recordWarnings(() =>
+			utils.launchOptions(base()),
+		);
+		const config = configOf(result as any);
+		expect([config["webGl:vendor"], config["webGl:renderer"]]).toEqual(gpu);
+		expect(config).not.toHaveProperty("canvas:farblingToken");
+		expect(caught.filter((w) => w.message.includes("farbled"))).toEqual([]);
+
+		const { identity } = await utils.contextIdentity(result as any, {
+			locale: "en-US",
+		});
+		expect([identity["webGl:vendor"], identity["webGl:renderer"]]).toEqual(gpu);
+		expect(identity).not.toHaveProperty("canvas:farblingToken");
+		const other = utils.utilsDeps
+			.chromeGpus("linux")
+			.find(([v, r]) => v !== gpu[0] || r !== gpu[1]) as [string, string];
+		const claimed = (
+			await utils.contextIdentity(result as any, {
+				locale: "en-US",
+				webgl_config: other,
+			})
+		).identity;
+		expect([claimed["webGl:vendor"], claimed["webGl:renderer"]]).toEqual(other);
+		expect(claimed).not.toHaveProperty("canvas:farblingToken");
+	});
+
+	it("draws a context on a launch screen no recorded machine has", async () => {
+		// A launch screen rescaled from a zoomed ratio is no record's.
+		const launch = await quietly(() => utils.launchOptions(base()));
+		const draw = utils.utilsDeps.generateFingerprint;
+		utils.utilsDeps.generateFingerprint = (options: any) => {
+			if (options.screen) throw new ValueError("impossible with constraint");
+			return draw(options);
+		};
+		const { identity } = await utils.contextIdentity(launch as any, {
+			locale: "en-US",
+		});
+		const launched = configOf(launch);
+		for (const [key, value] of Object.entries(launched)) {
+			if (key.startsWith("screen.") || key.startsWith("window."))
+				expect(identity[key]).toEqual(value);
+		}
+	});
+
+	it("draws an unfarbled browser's context when no machine has its GPU beside its screen", async () => {
+		const launch = await quietly(() => utils.launchOptions(base()));
+		const config = configOf(launch);
+		const other = utils.utilsDeps
+			.chromeGpus("linux")
+			.find(
+				([v, r]) =>
+					v !== config["webGl:vendor"] || r !== config["webGl:renderer"],
+			) as [string, string];
+		const draw = utils.utilsDeps.generateFingerprint;
+		utils.utilsDeps.generateFingerprint = (options: any) => {
+			if (!options.gpu({ vendor: other[0], renderer: other[1] }))
+				throw new ValueError("impossible with constraint");
+			return draw(options);
+		};
+		const { identity } = await utils.contextIdentity(launch as any, {
+			locale: "en-US",
+		});
+		expect(identity).not.toHaveProperty("canvas:farblingToken");
+	});
+
+	it("farbles another OS only, never the host's OS", async () => {
+		utils.utilsDeps.farblingToken = () => "ab".repeat(16);
+		const token = async (options: Record<string, any>) => {
+			const { result, warnings: caught } = await warnings.recordWarnings(() =>
+				utils.launchOptions({ ...base(), ...options }),
+			);
+			const value = configOf(result as any)["canvas:farblingToken"];
+			expect(caught.some((w) => w.message.includes("farbled"))).toBe(
+				value !== undefined,
+			);
+			return value;
+		};
+		utils.utilsDeps.hostGpu = async () =>
+			utils.utilsDeps.chromeGpus("linux")[0];
+		expect(await token({ os: "windows" })).toBe("ab".repeat(16));
+		// A farbled canvas is caught client-side; a hash from another GPU needs a database.
+		utils.utilsDeps.hostGpu = async () => [
+			"Example",
+			"ANGLE (Example, unrecorded GPU)",
+		];
+		expect(await token({})).toBeUndefined();
+		const intel = utils.utilsDeps
+			.chromeGpus("linux")
+			.sort()
+			.find(([, r]) => r.includes("Intel")) as [string, string];
+		utils.utilsDeps.hostGpu = async () => intel;
+		expect(await token({ cpu: { manufacturer: "amd" } })).toBeUndefined();
+		utils.utilsDeps.hostGpu = async () => {
+			throw new Error("probed before the display started");
+		};
+		const display = new VirtualDisplay(PRODUCT);
+		display.get = async () => ":99";
+		expect(
+			await token({ headless: false, virtual_display: display }),
+		).toBeUndefined();
+	});
+
+	it("canvas_noise forces farbling either way without a probe", async () => {
+		utils.utilsDeps.hostGpu = async () => {
+			throw new Error("probed the host GPU");
+		};
+		for (const canvas_noise of [true, false]) {
+			const config = configOf(
+				await quietly(() => utils.launchOptions({ ...base(), canvas_noise })),
+			);
+			expect("canvas:farblingToken" in config).toBe(canvas_noise);
+		}
+	});
+
+	it("warns when an ARM host launches an x86 identity", async () => {
+		for (const [arch, cpu, warns] of [
+			["arm64", { manufacturer: "intel" }, true],
+			["arm64", { arch: "arm" }, false],
+			["x64", { manufacturer: "amd" }, false],
+		] as const) {
+			utils.utilsDeps.hostArch = () => arch;
+			const warn = vi
+				.spyOn(warnings.LeakWarning, "warn")
+				.mockImplementation(() => {});
+			await utils.launchOptions({ ...base(), os: "windows", cpu });
+			expect(
+				warn.mock.calls.some(
+					([m]) => m === warnings.loadWarnings().x86_identity_on_arm,
+				),
+			).toBe(warns);
+			warn.mockRestore();
+		}
+	});
+
+	it("gives each context of a farbled browser its own token", async () => {
+		let drawn = 0;
+		utils.utilsDeps.farblingToken = () => String(drawn++).padStart(32, "0");
+		const launch = await quietly(() =>
+			utils.launchOptions({ ...base(), canvas_noise: true }),
+		);
+		const tokens = new Set<string>();
+		for (let i = 0; i < 2; i++) {
+			const { identity } = await quietly(() =>
+				utils.contextIdentity(launch, { locale: "en-US" }),
+			);
+			tokens.add(identity["canvas:farblingToken"]);
+		}
+		expect(tokens.size).toBe(2);
+		expect(tokens.has(configOf(launch)["canvas:farblingToken"])).toBe(false);
 	});
 
 	it("writes chromium_prefs into the profile", async () => {
