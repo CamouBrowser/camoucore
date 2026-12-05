@@ -117,6 +117,8 @@ export interface ResponseView {
 	/** Lower-case names. */
 	headers: Record<string, string>;
 	document: boolean;
+	/** The page's own document, the main frame's, as opposed to an iframe's. Default true. */
+	mainFrame?: boolean;
 	requestHeaderNames?: Iterable<string>;
 	/** With set-cookie, fetched on demand. */
 	allHeaders?: Record<string, string>;
@@ -139,6 +141,7 @@ interface CompiledRule {
 	transient: boolean;
 	opens: boolean;
 	document: boolean;
+	subframe: boolean;
 	edge: boolean;
 	method?: string;
 	status?: string[];
@@ -179,6 +182,7 @@ function splitUrl(url: string): {
 
 export class Rules {
 	readonly providers = new Map<string, CompiledProvider>();
+	private readonly endpoints: RegExp[] = [];
 
 	constructor(data: any = RULES_DATA) {
 		for (const [name, spec] of Object.entries<any>(data.providers)) {
@@ -194,6 +198,7 @@ export class Rules {
 						transient: Boolean(r.transient),
 						opens: r.opens ?? true,
 						document: Boolean(r.document),
+						subframe: Boolean(r.subframe),
 						edge: Boolean(r.edge),
 						method: r.method,
 						status: r.status,
@@ -214,6 +219,14 @@ export class Rules {
 				),
 			});
 		}
+		for (const p of this.providers.values())
+			for (const r of p.rules) if (r.url) this.endpoints.push(r.url);
+	}
+
+	/** Whether a frame showing `url` is a provider's own (a captcha widget, an interstitial). */
+	providerFrame(url: string): boolean {
+		const { hostPath } = splitUrl(url);
+		return this.endpoints.some((p) => p.test(hostPath));
 	}
 
 	private static isEdge(
@@ -237,7 +250,11 @@ export class Rules {
 		for (const [name, provider] of this.providers) {
 			let isEdge: boolean | null = null;
 			for (const rule of provider.rules) {
-				if (rule.document && !view.document) continue;
+				if (
+					rule.document &&
+					!(view.document && (view.mainFrame !== false || rule.subframe))
+				)
+					continue;
 				if (rule.method && rule.method !== view.method) continue;
 				if (rule.url && !rule.url.test(hostPath)) continue;
 				if (rule.status && !statusOk(view.status, rule.status)) continue;
@@ -316,6 +333,8 @@ export class Tally {
 		if (enc && enc.site !== site) {
 			this.finish(page, provider);
 			enc = undefined;
+			// finish drops the page's map once it is empty.
+			encounters = this.open.get(page);
 		}
 		if (!enc) {
 			if (!opens) return;
@@ -381,6 +400,29 @@ function siteOf(url: string): string {
 	try {
 		const host = new URL(url).hostname;
 		return host ? registrableDomain(host) : "";
+	} catch {
+		return "";
+	}
+}
+
+/**
+ * The site a response belongs to: the page's, except for the main frame's own
+ * document, which arrives before the page shows its URL and so belongs to the
+ * site it loads, or for a redirect to the site it leads to, so that the hops of
+ * one navigation are one visit.
+ */
+function visitSite(response: any, page: any): string {
+	if (
+		response.request().resourceType() !== "document" ||
+		response.frame() !== page.mainFrame()
+	)
+		return siteOf(page.mainFrame().url());
+	const status = response.status();
+	const location =
+		status >= 300 && status < 400 ? response.headers().location : undefined;
+	if (!location) return siteOf(response.url());
+	try {
+		return siteOf(new URL(location, response.url()).href);
 	} catch {
 		return "";
 	}
@@ -495,6 +537,28 @@ export class Telemetry {
 		page.on("close", () => this.tally.closePage(page));
 	}
 
+	/**
+	 * Whether a response speaks for the page: it loads in the main frame, or in
+	 * a provider's frame there. Inside any other iframe (a login frame, an ad,
+	 * an embedded site) a provider answers that frame's requests, not the
+	 * page's. A blank frame is the parent's own document.
+	 */
+	private inPage(response: any, page: any): boolean {
+		const main = page.mainFrame();
+		let frame = response.frame();
+		let url: string =
+			response.request().resourceType() === "document"
+				? response.url()
+				: frame.url();
+		while (frame !== main) {
+			if (/^https?:/i.test(url) && !this.rules.providerFrame(url)) return false;
+			frame = frame.parentFrame();
+			if (!frame) return false; // detached
+			url = frame.url();
+		}
+		return true;
+	}
+
 	private async onResponse(response: any): Promise<void> {
 		try {
 			let page: any;
@@ -503,14 +567,16 @@ export class Telemetry {
 			} catch {
 				return; // a service worker's response has no page
 			}
+			if (!this.inPage(response, page)) return;
 			const request = response.request();
-			const site = siteOf(page.mainFrame().url());
+			const site = visitSite(response, page);
 			const view: ResponseView = {
 				url: response.url(),
 				method: request.method(),
 				status: response.status(),
 				headers: response.headers(),
 				document: request.resourceType() === "document",
+				mainFrame: response.frame() === page.mainFrame(),
 				requestHeaderNames: Object.keys(request.headers()),
 			};
 			let result = this.rules.classify(view);

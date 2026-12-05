@@ -31,13 +31,17 @@ def clean_env(monkeypatch):
     monkeypatch.delenv('DO_NOT_TRACK', raising=False)
 
 
-def view(url, status=200, headers=None, document=False, method='GET', body=None, all_headers=None, request_headers=()):
+def view(
+    url, status=200, headers=None, document=False, method='GET', body=None, all_headers=None, request_headers=(),
+    main_frame=True,
+):
     return ResponseView(
         url=url,
         method=method,
         status=status,
         headers={k.lower(): v for k, v in (headers or {}).items()},
         document=document,
+        main_frame=main_frame,
         request_header_names=request_headers,
         all_headers=all_headers,
         body=body,
@@ -160,10 +164,28 @@ def test_perimeterx_kasada_imperva_awswaf():
     assert classify(view('https://a.example/', 403, iv, document=True, body='Request unsuccessful. Incapsula incident ID: 1')) == [
         ('imperva', 'block', False)
     ]
-    assert classify(view('https://a.example/_Incapsula_Resource?SWJIYLWA=1')) == [('imperva', 'challenge', True)]
+    # The interstitial's frame is the challenge; the same endpoint's script and beacon are on every page it guards.
+    assert classify(view('https://a.example/_Incapsula_Resource?CWUDNSAI=1', document=True, main_frame=False)) == [
+        ('imperva', 'challenge', True)
+    ]
+    assert classify(view('https://a.example/_Incapsula_Resource?SWJIYLWA=1')) == [('imperva', 'presence', False)]
 
     assert classify(view('https://a.example/', 405, {'x-amzn-waf-action': 'captcha'}, document=True)) == [
         ('awswaf', 'challenge', False)
+    ]
+
+
+def test_an_iframe_document_is_not_the_pages_verdict():
+    # A logged-out site's hidden auth frame answers 403 through the same edge as the page.
+    dd = {'x-datadome': 'protected'}
+    assert classify(view('https://auth.shop.example/authorize', 403, dd, document=True, main_frame=False)) == []
+    assert classify(view('https://auth.shop.example/authorize', 200, dd, document=True, main_frame=False)) == []
+    cf = {'cf-ray': '8a1b2c3d4e5f-LAX'}
+    blocked = view('https://w.example/', 403, cf, document=True, main_frame=False, body='Sorry, you have been blocked')
+    assert classify(blocked) == []
+    # A provider's own frame still counts wherever it loads.
+    assert classify(view('https://geo.captcha-delivery.com/captcha/?t=fe', document=True, main_frame=False)) == [
+        ('datadome', 'challenge', False)
     ]
 
 
@@ -234,6 +256,14 @@ def test_navigating_to_another_site_closes_the_encounter():
     assert tally.take() == {}
     tally.navigated(1, 'b.example')
     assert tally.take() == {'datadome': {'success': 0, 'challenge': 1, 'block': 0, 'unknown': 0}}
+
+
+def test_a_provider_answering_on_another_site_opens_a_new_encounter():
+    tally = Tally(RULES)
+    tally.observe(1, 'a.example', ('datadome', 'challenge', False, True))
+    tally.observe(1, 'b.example', ('datadome', 'success', False, True))
+    tally.close_all()
+    assert tally.take() == {'datadome': {'success': 1, 'challenge': 1, 'block': 0, 'unknown': 0}}
 
 
 def test_pages_keep_their_own_encounters():
@@ -353,9 +383,10 @@ class FakeEmitter:
 
 
 class FakeFrame:
-    def __init__(self, url: str, page: 'FakePage') -> None:
+    def __init__(self, url: str, page: 'FakePage', parent: Optional['FakeFrame'] = None) -> None:
         self.url = url
         self.page = page
+        self.parent_frame = parent
 
 
 class FakePage(FakeEmitter):
@@ -376,12 +407,15 @@ class FakeRequest:
 
 
 class FakeResponse:
-    def __init__(self, page: FakePage, url: str, status=200, headers=None, body=b'', document=False, method='GET'):
-        self.frame = page.main_frame
+    def __init__(
+        self, page: FakePage, url: str, status=200, headers=None, body=b'', document=False, method='GET', frame=None,
+        resource_type='fetch',
+    ):
+        self.frame = frame or page.main_frame
         self.url = url
         self.status = status
         self.headers = headers or {}
-        self.request = FakeRequest(method, 'document' if document else 'fetch')
+        self.request = FakeRequest(method, 'document' if document else resource_type)
         self._body = body
         self.body_reads = 0
 
@@ -434,3 +468,105 @@ def test_glue_swallows_errors():
 
     ctx.emit('response', Broken(page, 'https://api.hcaptcha.com/getcaptcha/x', method='POST'))
     t.close()
+
+
+def counts_of(visit) -> Dict[str, Dict[str, int]]:
+    """Run `visit(ctx, page)` on a fresh tab and return what the launch reports."""
+    sent: List[tuple] = []
+    t = reporter(sent)
+    ctx = FakeContext()
+    t.watch(ctx)
+    visit(ctx, ctx.new_page())
+    t.close()
+    return sent[0][1]['counts'] if sent else {}
+
+
+def test_a_visit_is_one_encounter_though_its_document_arrives_before_the_page_shows_it():
+    def visit(ctx, page):
+        # As in a browser: the main frame's document arrives while the tab still shows about:blank.
+        ctx.emit('response', FakeResponse(page, 'https://www.shop.example/', 429, {'x-kpsdk-ct': 'a'}, document=True))
+        page.goto('https://www.shop.example/')
+        ctx.emit('response', FakeResponse(page, f'https://www.shop.example/{UUID}/{UUID}/tl', 200, method='POST'))
+        ctx.emit('response', FakeResponse(page, 'https://www.shop.example/', 200, {'x-kpsdk-ct': 'a'}, document=True))
+
+    assert counts_of(visit) == {'kasada': {'success': 1, 'challenge': 0, 'block': 0, 'unknown': 0}}
+
+
+def test_the_next_sites_document_does_not_join_the_last_sites_encounter():
+    def visit(ctx, page):
+        dd = {'x-datadome': 'protected'}
+        page.goto('https://a.example/')
+        ctx.emit('response', FakeResponse(page, 'https://geo.captcha-delivery.com/captcha/?t=fe'))
+        ctx.emit('response', FakeResponse(page, 'https://b.example/', 200, dd, document=True))
+        page.goto('https://b.example/')
+
+    assert counts_of(visit) == {'datadome': {'success': 1, 'challenge': 1, 'block': 0, 'unknown': 0}}
+
+
+def test_a_redirect_belongs_to_the_site_it_leads_to():
+    def visit(ctx, page):
+        dd = {'x-datadome': 'protected'}
+        hop = {**dd, 'location': 'https://www.shop.example/'}
+        ctx.emit('response', FakeResponse(page, 'http://shop-example.net/', 301, hop, document=True))
+        ctx.emit('response', FakeResponse(page, 'https://www.shop.example/', 200, dd, document=True))
+        page.goto('https://www.shop.example/')
+
+    assert counts_of(visit) == {'datadome': {'success': 1, 'challenge': 0, 'block': 0, 'unknown': 0}}
+
+
+def test_glue_ignores_what_happens_inside_an_iframe_that_is_not_a_providers():
+    def visit(ctx, page):
+        dd = {'x-datadome': 'protected'}
+        ctx.emit('response', FakeResponse(page, 'https://www.shop.example/', 200, dd, document=True))
+        page.goto('https://www.shop.example/')
+        # A logged-out site's hidden auth frame is refused, and DataDome shows that frame its block page.
+        auth = FakeFrame('about:blank', page, page.main_frame)
+        ctx.emit('response', FakeResponse(page, 'https://auth.shop.example/authorize', 403, dd, document=True, frame=auth))
+        auth.url = 'https://auth.shop.example/authorize'
+        captcha = FakeFrame('about:blank', page, auth)
+        ctx.emit('response', FakeResponse(page, 'https://geo.captcha-delivery.com/captcha/?t=bv', document=True, frame=captcha))
+
+    assert counts_of(visit) == {'datadome': {'success': 1, 'challenge': 0, 'block': 0, 'unknown': 0}}
+
+
+def test_impervas_resource_script_on_a_page_that_loaded_is_no_challenge():
+    def visit(ctx, page):
+        iv = {'x-iinfo': '1-2-3', 'x-cdn': 'Imperva'}
+        ctx.emit('response', FakeResponse(page, 'https://www.shop.example/', 200, iv, document=True))
+        page.goto('https://www.shop.example/')
+        script = 'https://www.shop.example/_Incapsula_Resource?SWJIYLWA=719d34d31c8e3a6e6fffd425f7e032f3'
+        ctx.emit('response', FakeResponse(page, script, resource_type='script'))
+        beacon = 'https://www.shop.example/_Incapsula_Resource?SWKMTFSR=1&e=0.1'
+        ctx.emit('response', FakeResponse(page, beacon, resource_type='image'))
+
+    assert counts_of(visit) == {'imperva': {'success': 1, 'challenge': 0, 'block': 0, 'unknown': 0}}
+
+
+def test_impervas_interstitial_is_a_challenge():
+    def visit(ctx, page):
+        iv = {'x-iinfo': '1-2-3'}
+        ctx.emit('response', FakeResponse(page, 'https://www.shop.example/', 200, iv, document=True))
+        page.goto('https://www.shop.example/')
+        frame = FakeFrame('about:blank', page, page.main_frame)
+        interstitial = 'https://www.shop.example/_Incapsula_Resource?CWUDNSAI=24&incident_id=1'
+        ctx.emit('response', FakeResponse(page, interstitial, document=True, frame=frame))
+
+    assert counts_of(visit) == {'imperva': {'success': 0, 'challenge': 1, 'block': 0, 'unknown': 0}}
+
+
+def test_a_providers_frame_in_the_page_counts():
+    def visit(ctx, page):
+        page.goto('https://www.shop.example/')
+        # The captcha frame the provider's script puts in the page, and what that frame loads.
+        captcha = FakeFrame('about:blank', page, page.main_frame)
+        ctx.emit('response', FakeResponse(page, 'https://geo.captcha-delivery.com/captcha/?t=fe', document=True, frame=captcha))
+        captcha.url = 'https://geo.captcha-delivery.com/captcha/?t=fe'
+        ctx.emit('response', FakeResponse(page, 'https://api-js.datadome.co/js/', body=b'{"status":200}', method='POST', frame=captcha))
+        # A blank frame is the page's own document.
+        blank = FakeFrame('about:blank', page, page.main_frame)
+        ctx.emit('response', FakeResponse(page, 'https://api.hcaptcha.com/getcaptcha/x', method='POST', body=b'{"tasklist":[]}', frame=blank))
+
+    assert counts_of(visit) == {
+        'datadome': {'success': 0, 'challenge': 1, 'block': 0, 'unknown': 0},
+        'hcaptcha': {'success': 0, 'challenge': 1, 'block': 0, 'unknown': 0},
+    }
