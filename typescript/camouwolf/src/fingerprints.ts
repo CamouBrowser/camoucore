@@ -10,7 +10,13 @@
  * TypeScript twin of python/camouwolf/src/fingerprints.py.
  */
 
-import { generate, InvalidConstraints } from "fpgen-js";
+import {
+	generate,
+	InvalidConstraints,
+	RestrictiveConstraints,
+	type TraceResult,
+	trace,
+} from "fpgen-js";
 import * as random from "python-random";
 import {
 	supported as cpuAffinitySupported,
@@ -200,6 +206,48 @@ export function fixHardwareConcurrency(
 		return;
 	}
 	config["navigator.hardwareConcurrency"] = hostValue;
+}
+
+/**
+ * navigator.deviceMemory drawn from fpgen's records of Chrome on this OS with
+ * this many cores, among the values `allowed` accepts.
+ *
+ * The launch replaces the drawn core count with the host's, so the record's
+ * memory belongs to another machine. With no record at that core count the
+ * OS's own spread is used; null when nothing recorded is allowed.
+ */
+export function drawDeviceMemory(
+	targetOs: string,
+	cores: number,
+	allowed: (value: unknown) => boolean,
+): number | null {
+	for (const conditions of [{ "navigator.hardwareConcurrency": cores }, {}]) {
+		let traced: TraceResult[];
+		try {
+			traced = trace("navigator.deviceMemory", {
+				browser: "Chrome",
+				os: FPGEN_OS[targetOs],
+				...conditions,
+			}) as TraceResult[];
+		} catch (err) {
+			if (err instanceof RestrictiveConstraints) continue;
+			throw err;
+		}
+		const choices = traced
+			.filter((t) => allowed(t.value))
+			.map((t): [number, number] => [t.value as number, t.probability])
+			.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+		if (choices.length) {
+			let point =
+				random.random() * choices.reduce((total, [, p]) => total + p, 0);
+			for (const [value, probability] of choices) {
+				point -= probability;
+				if (point < 0) return value;
+			}
+			return choices[choices.length - 1][0];
+		}
+	}
+	return null;
 }
 
 /** Enforce inner <= outer <= avail <= screen on both axes. */
@@ -400,6 +448,78 @@ export function windowSwitchBounds(
 
 /** The smallest screen mainstream hardware still ships. */
 export const MODERN_SCREEN_FLOOR: readonly [number, number] = [1366, 768];
+
+/**
+ * The notched MacBook panels' scaled resolutions and the 24" iMac's default,
+ * which only Apple Silicon Macs have, as "WxH".
+ */
+export const APPLE_SILICON_PANELS: ReadonlySet<string> = new Set(
+	Object.values(LAUNCHER_CONSTANTS.appleSiliconPanels).flatMap((panels) =>
+		panels.map(([width, height]) => `${width}x${height}`),
+	),
+);
+
+/**
+ * The screens a Mac reports, as "WxH": the sizes fpgen records for Chrome on
+ * macOS, less the Windows-laptop panels a Mac never has built in (1366x768
+ * and everything under the floor), plus the scaled modes of Apple's own panels.
+ */
+export const MAC_SCREEN_SIZES: ReadonlySet<string> = new Set([
+	...LAUNCHER_CONSTANTS.macScreenSizes.map(([w, h]) => `${w}x${h}`),
+	...APPLE_SILICON_PANELS,
+]);
+
+/**
+ * Put a Mac identity on the Mac screen nearest its own that fits the display.
+ *
+ * The floor, a zoomed ratio's rescale and the display clamp each move a
+ * screen to a size of their own making, and on a Mac that is a size no Mac
+ * reports. Keeps the menu-bar and Dock gaps (screen - avail). The notched
+ * panels' modes are only offered to an Apple Silicon GPU, the one Mac they
+ * come in. With no Mac screen inside the display the screen is left to
+ * clampScreenToDisplay, and the coherence check reports it.
+ */
+export function fitMacScreen(
+	config: Config,
+	maxWidth: number | null | undefined,
+	maxHeight: number | null | undefined,
+	renderer?: string | null,
+): void {
+	const width = config["screen.width"];
+	const height = config["screen.height"];
+	if (!(pyTruthy(width) && pyTruthy(height))) return;
+	const appleSilicon = pyStr(renderer ?? "").includes("Apple M");
+	const fits = [...MAC_SCREEN_SIZES]
+		.filter((size) => appleSilicon || !APPLE_SILICON_PANELS.has(size))
+		.map((size) => size.split("x").map(Number) as [number, number])
+		.filter(
+			([w, h]) =>
+				(!maxWidth || w <= maxWidth) && (!maxHeight || h <= maxHeight),
+		);
+	const [w0, h0] = [num(width), num(height)];
+	if (!fits.length || fits.some(([w, h]) => w === w0 && h === h0)) return;
+	const distance = ([w, h]: [number, number]) =>
+		Math.abs(w - w0) + Math.abs(h - h0);
+	const [newW, newH] = fits.reduce((best, size) =>
+		distance(size) < distance(best) ||
+		(distance(size) === distance(best) && size[0] * size[1] > best[0] * best[1])
+			? size
+			: best,
+	);
+	for (const [axis, old, next] of [
+		["Width", w0, newW],
+		["Height", h0, newH],
+	] as const) {
+		const avail = config[`screen.avail${axis}`];
+		config[`screen.${axis.toLowerCase()}`] = next;
+		if (pyTruthy(avail)) {
+			config[`screen.avail${axis}`] = Math.max(
+				1,
+				next - Math.max(0, old - num(avail)),
+			);
+		}
+	}
+}
 
 /**
  * Lift netbook-era screen geometry to the modern floor, keeping the

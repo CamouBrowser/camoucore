@@ -27,11 +27,32 @@ export interface RecordedWarning {
 
 const recorder = new AsyncLocalStorage<RecordedWarning[]>();
 
+const PY_VALUES: Record<string, string> = {
+	True: "true",
+	False: "false",
+	None: "null",
+};
+
+/**
+ * A message's launch options as a JavaScript caller writes them. The messages
+ * are shared with the Python launchers, which name an option as a keyword
+ * argument (`persistent_context=True`); the npm launchers take the same
+ * snake_case names as object keys (`persistent_context: true`).
+ */
+export function jsOptionSyntax(message: string): string {
+	return message.replace(
+		/\b([a-z][a-z0-9]*(?:_[a-z0-9]+)*)=(True|False|None|'[^']*')(?![\w'])/g,
+		(_, name: string, value: string) =>
+			`${name}: ${PY_VALUES[value] ?? `"${value.slice(1, -1)}"`}`,
+	);
+}
+
 /**
  * Emit a warning. While a `recordWarnings()` block is active the warning is
  * captured instead of printed, as Python's catch_warnings(record=True) does.
  */
 export function warn(message: string, category = "RuntimeWarning"): void {
+	message = jsOptionSyntax(message);
 	const captured = recorder.getStore();
 	if (captured) {
 		captured.push({ category, message });
@@ -74,7 +95,7 @@ export class LeakWarning extends Error {
 			return;
 		}
 		if (iKnowWhatImDoing !== undefined) {
-			warning += "\nIf this is intentional, pass `i_know_what_im_doing=True`.";
+			warning += "\nIf this is intentional, pass `i_know_what_im_doing: true`.";
 		}
 		warn(warning, "LeakWarning");
 	}

@@ -1,5 +1,7 @@
 """The identity is checked against itself on every launch."""
 
+import pytest
+
 from camoucore.camouwolf import clienthints, coherence
 
 
@@ -161,3 +163,26 @@ def test_a_cpu_the_machine_cannot_have_is_named():
     assert coherence.cpu_misfit(intel_igpu, 8, 'win', 'x86', 'amd')
     assert coherence.cpu_misfit(windows()['webGl:renderer'], 14, 'win', 'x86', 'amd')
     assert coherence.cpu_misfit(windows()['webGl:renderer'], 16, 'win', 'x86', 'amd') is None
+
+
+def test_memory_is_one_a_machine_with_those_cores_has():
+    # A record's 0.5 GB beside the host's 16 cores was a launch's identity.
+    config = {'navigator.hardwareConcurrency': 16, 'navigator.deviceMemory': 0.5}
+    assert [v.rule for v in coherence.validate(config, 'win')] == ['device-memory']
+    coherence.apply(config, 'win')
+    assert config['navigator.deviceMemory'] == 4
+    assert coherence.validate({'navigator.hardwareConcurrency': 4, 'navigator.deviceMemory': 2}, 'lin') == []
+    assert coherence.validate({'navigator.hardwareConcurrency': 4, 'navigator.deviceMemory': 1}, 'lin')
+    # Every Apple Silicon Mac has 8 GB or more.
+    mac = {'navigator.hardwareConcurrency': 8, 'navigator.deviceMemory': 4, 'webGl:renderer': APPLE_M2}
+    coherence.apply(mac, 'mac')
+    assert mac['navigator.deviceMemory'] == 8
+
+
+@pytest.mark.parametrize('size', [(1366, 768), (1280, 960), (1152, 648), (1366, 800)])
+def test_a_mac_screen_is_one_a_mac_reports(size):
+    width, height = size
+    screen = {'screen.width': width, 'screen.height': height}
+    assert [v.rule for v in coherence.validate(screen, 'mac')] == ['mac-screen']
+    assert coherence.validate(screen, 'win') == []
+    assert coherence.validate({'screen.width': 1512, 'screen.height': 982}, 'mac') == []

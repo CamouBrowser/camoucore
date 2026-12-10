@@ -22,6 +22,7 @@ from typing import AbstractSet, Any, Callable, Dict, Iterable, List, NamedTuple,
 
 from . import clienthints
 from .pkgman import LAUNCHER_CONSTANTS
+from .fingerprints import APPLE_SILICON_PANELS, MAC_SCREEN_SIZES
 from .webgl import backend_matches_os
 
 # screen.colorDepth: Chrome reports 24, or 30 on a deep-colour display (most
@@ -31,6 +32,17 @@ PLAUSIBLE_COLOR_DEPTH = frozenset({24, 30})
 # navigator.deviceMemory is bucketed: a power of two, floored at 0.25 and
 # capped (at 8 until Chrome 140, at 32 on desktop since).
 PLAUSIBLE_DEVICE_MEMORY: Tuple[float, ...] = (0.25, 0.5, 1, 2, 4, 8, 16, 32)
+
+# The least navigator.deviceMemory a desktop with at least that many cores
+# reports, per OS: (cores, GB) steps. The scraped records put 0.5 and 1 beside
+# 8 and 16 cores, which are VMs and randomising browsers, not desktops: Chrome
+# needs 2 GB on Windows and Linux, and the oldest Mac it supports has 4. Every
+# Apple Silicon Mac has at least 8.
+DEVICE_MEMORY_FLOOR: Dict[str, Tuple[Tuple[int, float], ...]] = {
+    os_key: tuple((cores, memory) for cores, memory in steps)
+    for os_key, steps in LAUNCHER_CONSTANTS['deviceMemoryFloor'].items()
+}
+APPLE_SILICON_DEVICE_MEMORY: float = LAUNCHER_CONSTANTS['appleSiliconDeviceMemory']
 
 # navigator.hardwareConcurrency: at least one logical core, and no consumer
 # machine has more than this.
@@ -45,11 +57,6 @@ APPLE_SILICON_CORES = frozenset(LAUNCHER_CONSTANTS['appleSiliconCores'])
 INTEL_MAC_IGP_CORES = frozenset(LAUNCHER_CONSTANTS['intelMacIgpCores'])
 INTEL_MAC_DGPU_CORES = INTEL_MAC_IGP_CORES | frozenset(LAUNCHER_CONSTANTS['intelMacDgpuExtraCores'])
 
-# The notched MacBook panels' scaled resolutions and the 24" iMac's default,
-# which only Apple Silicon Macs have.
-APPLE_SILICON_PANELS = frozenset(
-    (width, height) for panels in LAUNCHER_CONSTANTS['appleSiliconPanels'].values() for width, height in panels
-)
 
 # window.devicePixelRatio: the scaling steps each OS's display settings offer.
 # Scraped records also carry ratios such as 1.0909, which are a browser zoom
@@ -293,18 +300,46 @@ def _repair_touch_points(config: Dict[str, Any], target_os: str) -> None:
     config['navigator.maxTouchPoints'] = 0
 
 
+def min_device_memory(target_os: str, cores: Any, renderer: Optional[str]) -> float:
+    """The least navigator.deviceMemory a machine with these cores and this GPU reports."""
+    if target_os == 'mac' and 'Apple M' in str(renderer or ''):
+        return APPLE_SILICON_DEVICE_MEMORY
+    floor = PLAUSIBLE_DEVICE_MEMORY[0]
+    if isinstance(cores, int) and not isinstance(cores, bool):
+        for min_cores, memory in DEVICE_MEMORY_FLOOR.get(target_os, ()):
+            if cores >= min_cores:
+                floor = memory
+    return floor
+
+
 def _check_device_memory(config: Dict[str, Any], target_os: str) -> Optional[str]:
     memory = config.get('navigator.deviceMemory')
-    if memory is not None and memory not in PLAUSIBLE_DEVICE_MEMORY:
+    if memory is None:
+        return None
+    if memory not in PLAUSIBLE_DEVICE_MEMORY:
         return f'navigator.deviceMemory {memory} is not one of the buckets Chrome reports'
+    cores = config.get('navigator.hardwareConcurrency')
+    floor = min_device_memory(target_os, cores, _renderer(config))
+    if memory < floor:
+        return f'navigator.deviceMemory {memory} beside hardwareConcurrency {cores}; that machine reports at least {_bucket(floor)}'
     return None
+
+
+def device_memory_misfit(config: Dict[str, Any], target_os: str) -> Optional[str]:
+    """Why this identity's navigator.deviceMemory is no real machine's, or None."""
+    return _check_device_memory(config, target_os)
+
+
+def _bucket(value: float) -> float:
+    return int(value) if value >= 1 else value
 
 
 def _repair_device_memory(config: Dict[str, Any], target_os: str) -> None:
     memory = config['navigator.deviceMemory']
     below = [bucket for bucket in PLAUSIBLE_DEVICE_MEMORY if bucket <= memory]
     bucket = below[-1] if below else PLAUSIBLE_DEVICE_MEMORY[0]
-    config['navigator.deviceMemory'] = int(bucket) if bucket >= 1 else bucket
+    floor = min_device_memory(target_os, config.get('navigator.hardwareConcurrency'), _renderer(config))
+    config['navigator.deviceMemory'] = _bucket(max(bucket, floor))
 
 
 def _check_cores(config: Dict[str, Any], target_os: str) -> Optional[str]:
@@ -313,6 +348,15 @@ def _check_cores(config: Dict[str, Any], target_os: str) -> Optional[str]:
         return None
     if not isinstance(cores, int) or isinstance(cores, bool) or not 1 <= cores <= MAX_PLAUSIBLE_CORES:
         return f'navigator.hardwareConcurrency {cores!r} is not a core count'
+    return None
+
+
+def _check_mac_screen(config: Dict[str, Any], target_os: str) -> Optional[str]:
+    width, height = config.get('screen.width'), config.get('screen.height')
+    if target_os != 'mac' or not width or not height:
+        return None
+    if (width, height) not in MAC_SCREEN_SIZES:
+        return f'a Mac with a {width}x{height} screen, which no Mac reports'
     return None
 
 
@@ -405,6 +449,7 @@ RULES: List[Rule] = [
     Rule('hardware-concurrency', _check_cores, None),
     Rule('device-pixel-ratio', _check_device_pixel_ratio, repair_device_pixel_ratio, CSS_GEOMETRY_KEYS),
     Rule('screen-shape', _check_screen_shape, None),
+    Rule('mac-screen', _check_mac_screen, None),
     Rule('avail-bounds', _check_avail_bounds, _repair_avail_bounds),
     Rule('window-fits-screen', _check_window_fits, _repair_window_fits),
 ]

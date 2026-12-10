@@ -206,7 +206,7 @@ describe.skipIf(!MODEL.ok)("NewBrowser", () => {
 			caught.some(
 				(w) =>
 					w.category === "RuntimeWarning" &&
-					w.message.includes("persistent_context=True"),
+					w.message.includes("persistent_context: true"),
 			),
 		).toBe(true);
 		expect(
@@ -332,12 +332,15 @@ describe.skipIf(!MODEL.ok)("NewContext", () => {
 		// Each context's draws carry its own memory, so an identity copied from
 		// the launch or another context shows. Comparing two draws would not:
 		// pinned to the browser's screen, cores and GPU, fpgen may have one
-		// machine to draw.
+		// machine to draw. The draw has the browser's cores, or its memory is
+		// drawn again for them.
 		const generate = utils.utilsDeps.generateFingerprint;
 		const memory: number[] = [];
 		utils.utilsDeps.generateFingerprint = ((options: any) => {
 			const fingerprint = structuredClone(generate(options));
 			fingerprint.navigator.deviceMemory = memory.at(-1);
+			fingerprint.navigator.hardwareConcurrency =
+				launch["navigator.hardwareConcurrency"];
 			return fingerprint;
 		}) as any;
 		for (const each of [4, 8]) {

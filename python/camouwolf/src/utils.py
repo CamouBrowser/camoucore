@@ -15,7 +15,7 @@ from os import environ
 from os.path import abspath
 from pathlib import Path
 from pprint import pprint
-from typing import Any, Callable, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
+from typing import AbstractSet, Any, Callable, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
 
 import orjson
 from typing_extensions import TypeAlias
@@ -42,7 +42,9 @@ from .fingerprints import (
     clamp_screen_to_display,
     clamp_window_dimensions,
     clamp_window_position,
+    draw_device_memory,
     fingerprint_os,
+    fit_mac_screen,
     fix_hardware_concurrency,
     fix_screen_no_taskbar,
     from_fpgen,
@@ -396,6 +398,27 @@ def is_domain_set(config: Dict[str, Any], *properties: str) -> bool:
         elif prop in config:
             return True
     return False
+
+
+def redraw_device_memory(
+    config: Dict[str, Any], target_os: str, drawn_cores: Any, caller_keys: AbstractSet[str]
+) -> None:
+    """Draw navigator.deviceMemory again when the core count it was drawn beside changed.
+
+    Memory and cores are one machine's: a record's 0.5 GB beside the host's 16
+    cores is a machine nobody owns. A memory the caller set is theirs, and the
+    coherence check reports it.
+    """
+    if 'navigator.deviceMemory' in caller_keys or config.get('navigator.deviceMemory') is None:
+        return
+    cores = config.get('navigator.hardwareConcurrency')
+    if cores == drawn_cores and not coherence.device_memory_misfit(config, target_os):
+        return
+    floor = coherence.min_device_memory(target_os, cores, config.get('webGl:renderer'))
+    memory = draw_device_memory(
+        target_os, cores, lambda value: value in coherence.PLAUSIBLE_DEVICE_MEMORY and value >= floor
+    )
+    config['navigator.deviceMemory'] = memory if memory is not None else floor
 
 
 def warn_kept_incoherent(violations: List[coherence.Violation]) -> None:
@@ -1530,11 +1553,13 @@ def draw_identity(
 
     # The core count a page can measure is the host's, unless the browser is
     # pinned to the drawn one.
+    drawn_cores = config.get('navigator.hardwareConcurrency')
     if launch is not None:
         # Measurable parallelism is the process's, pinned or not.
         config['navigator.hardwareConcurrency'] = launch.get('navigator.hardwareConcurrency')
     elif 'navigator.hardwareConcurrency' not in _caller_keys:
         fix_hardware_concurrency(config, can_pin=bool(pin_cpu_cores))
+    redraw_device_memory(config, target_os, drawn_cores, _caller_keys)
     if cpu_claim:
         misfit = coherence.cpu_misfit(
             config.get('webGl:renderer'), config.get('navigator.hardwareConcurrency'), target_os, *cpu_claim
@@ -1587,13 +1612,15 @@ def draw_identity(
         )
         raise_screen_to_modern_floor(config)
         coherence.repair_screen_orientation(config)
+        bound_w = bound_h = None
         if display_bound is not None:
             # A virtual display is measured in device pixels, and the window
             # renders at the identity's ratio.
             scale = float(config.get('window.devicePixelRatio') or 1) if virtual_display else 1.0
-            clamp_screen_to_display(
-                config, int(display_bound.max_width / scale), int(display_bound.max_height / scale)
-            )
+            bound_w, bound_h = int(display_bound.max_width / scale), int(display_bound.max_height / scale)
+            clamp_screen_to_display(config, bound_w, bound_h)
+        if target_os == 'mac':
+            fit_mac_screen(config, bound_w, bound_h, config.get('webGl:renderer'))
         fix_screen_no_taskbar(config, target_os)
         clamp_window_dimensions(config)
         clamp_window_position(config)

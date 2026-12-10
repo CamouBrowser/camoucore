@@ -969,3 +969,64 @@ def test_a_language_fpgen_never_recorded_draws_another_machine(monkeypatch):
 
     monkeypatch.setattr(utils, 'generate_fingerprint', generate)
     assert utils.draw_fingerprint('windows', None, None, None, 'ja-JP') is real
+
+
+def test_memory_is_drawn_for_the_cores_the_identity_reports(options, monkeypatch):
+    # The draw's own cores are replaced by the host's, and its memory was the
+    # drawn machine's: 16 cores beside 0.5 GB shipped in a launch.
+    from camoucore.camouwolf import fingerprints
+
+    monkeypatch.setattr(fingerprints, 'host_cpu_count', lambda: 16)
+    generate = utils.generate_fingerprint
+
+    def drawn(*args, **kwargs):
+        fingerprint = generate(*args, **kwargs)
+        fingerprint['navigator'].update(hardwareConcurrency=4, deviceMemory=0.5)
+        return fingerprint
+
+    monkeypatch.setattr(utils, 'generate_fingerprint', drawn)
+    for _ in range(10):
+        config = config_of(options(os='windows'))
+        assert config['navigator.hardwareConcurrency'] == 16
+        assert config['navigator.deviceMemory'] in (4, 8, 16, 32)
+        assert coherence.device_memory_misfit(config, 'win') is None
+
+
+@pytest.mark.parametrize('recorded', [(1152, 648), (1280, 960), (1366, 768), (1280, 800)])
+def test_a_mac_identity_claims_a_screen_macs_report(options, monkeypatch, recorded):
+    # 1366x768 is a Windows laptop's panel. The floor turned the records under
+    # it into sizes such as 1366x768 and 1366x960, which no Mac reports either.
+    from camoucore.camouwolf import fingerprints
+
+    monkeypatch.setattr(utils, 'OS_NAME', 'mac')
+    generate = utils.generate_fingerprint
+    width, height = recorded
+
+    def drawn(*args, **kwargs):
+        fingerprint = generate(*args, **kwargs)
+        fingerprint['screen'].update(width=width, height=height, availWidth=width, availHeight=height - 25)
+        return fingerprint
+
+    monkeypatch.setattr(utils, 'generate_fingerprint', drawn)
+    config = config_of(options(os='macos'))
+    assert (config['screen.width'], config['screen.height']) in fingerprints.MAC_SCREEN_SIZES
+    assert config['screen.height'] - config['screen.availHeight'] == 25
+    assert not {'mac-screen', 'mac-hardware'} & {v.rule for v in coherence.validate(config, 'mac')}
+
+
+def test_a_mac_screen_moves_to_the_nearest_mac_screen_inside_the_display():
+    from camoucore.camouwolf.fingerprints import fit_mac_screen
+
+    apple = 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)'
+    intel = 'ANGLE (Intel, ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics 655, Unspecified Version)'
+
+    def fitted(bound, renderer):
+        config = {'screen.width': 1366, 'screen.height': 768, 'screen.availWidth': 1366, 'screen.availHeight': 743}
+        fit_mac_screen(config, *bound, renderer)
+        return config['screen.width'], config['screen.height'], config['screen.availHeight']
+
+    assert fitted((None, None), intel) == (1440, 900, 875)
+    # Inside a 1366x768 display only a notched MacBook's scaled mode fits, and
+    # only an Apple Silicon Mac has one; an Intel Mac stays for the check to report.
+    assert fitted((1366, 768), apple) == (1147, 745, 720)
+    assert fitted((1366, 768), intel) == (1366, 768, 743)

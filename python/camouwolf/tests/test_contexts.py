@@ -182,11 +182,13 @@ def test_new_context_draws_a_machine_of_its_own_on_the_browsers_screen(browser, 
     # Each context's draws carry its own memory, so an identity copied from the
     # launch or another context shows. Comparing two draws would not: pinned to
     # the browser's screen, cores and GPU, fpgen may have one machine to draw.
+    # The draw has the browser's cores, or its memory is drawn again for them.
     generate, memory = utils.generate_fingerprint, []
 
     def drawn(*args, **kwargs):
         fingerprint = copy.deepcopy(generate(*args, **kwargs))
         fingerprint['navigator']['deviceMemory'] = memory[-1]
+        fingerprint['navigator']['hardwareConcurrency'] = launch['navigator.hardwareConcurrency']
         return fingerprint
 
     monkeypatch.setattr(utils, 'generate_fingerprint', drawn)

@@ -17,6 +17,15 @@
     "lin": {"x86": ["intel", "amd"]}
   },
   "intelOnlyCoreCounts": [10, 14, 18, 22, 28],
+  "macScreenSizes": [
+    [1440, 900], [1470, 956], [1496, 967], [1512, 982], [1536, 960], [1600, 900], [1680, 1050],
+    [1710, 1107], [1710, 1112], [1728, 1117], [1792, 1120], [1800, 1169], [1920, 1080], [1920, 1200],
+    [1920, 1243], [1968, 1107], [2048, 1152], [2048, 1332], [2056, 1329], [2208, 1242], [2294, 1490],
+    [2304, 1296], [2560, 1080], [2560, 1440], [3008, 1692], [3440, 1440], [3840, 1620], [3840, 2160],
+    [5120, 2160]
+  ],
+  "deviceMemoryFloor": {"win": [[1, 2], [12, 4]], "mac": [[1, 4]], "lin": [[1, 2], [12, 4]]},
+  "appleSiliconDeviceMemory": 8,
   "plausibleDpr": {"win": [1, 1.25, 1.5, 1.75, 2, 2.5, 3], "mac": [1, 2], "lin": [1, 1.25, 1.5, 1.75, 2]},
   "essentialFonts": {
     "win": ["Arial", "Calibri", "Cambria", "Cambria Math", "Consolas", "Courier New", "Georgia", "Microsoft Sans Serif", "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"],

@@ -64,6 +64,9 @@ export interface LauncherConstants {
 	essentialFonts: Record<"win" | "mac" | "lin", string[]>;
 	cpuManufacturers: Record<"win" | "mac" | "lin", Record<string, string[]>>;
 	intelOnlyCoreCounts: number[];
+	macScreenSizes: [number, number][];
+	deviceMemoryFloor: Record<"win" | "mac" | "lin", [number, number][]>;
+	appleSiliconDeviceMemory: number;
 }
 export const LAUNCHER_CONSTANTS: Readonly<LauncherConstants> = loadDataFile(
 	"launcher-constants.json",
