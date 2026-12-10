@@ -6,7 +6,9 @@
  * scenario is replayed here with the same pinned host probes, and everything
  * launch_options() returns is compared: the CAMOU_CONFIG blob byte for byte
  * (and its chunking), CAMOU_PREFS, firefoxUserPrefs, args, env, the generated
- * fontconfig, the warnings in order, stdout, and any error.
+ * fontconfig, the warnings in order, stdout, and any error. A warning's options
+ * are compared as JavaScript writes them (jsOptionSyntax): name=True in Python
+ * is name: true here.
  *
  * Linux only: the goldens are recorded there (chunk size and fontconfig depend
  * on the host OS).
@@ -17,6 +19,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { jsOptionSyntax } from "../../core/src/warnings.js";
 import { PyFloat, parsePyJson } from "../src/pycompat.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -324,7 +327,13 @@ describe.skipIf(process.platform !== "linux")(
 					throw got.error;
 				}
 
-				expect(mask(got.warnings)).toEqual(scenario.warnings);
+				// A warning names options as Python writes them (name=True); the
+				// npm launcher's names them as JavaScript does (name: true).
+				expect(mask(got.warnings)).toEqual(
+					JSON.parse(JSON.stringify(scenario.warnings), (_, value) =>
+						typeof value === "string" ? jsOptionSyntax(value) : value,
+					),
+				);
 				expect(mask(got.stdout)).toBe(scenario.stdout);
 				expect(mask(got.calls)).toEqual(scenario.calls);
 				if (scenario.error) return;

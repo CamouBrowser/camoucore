@@ -293,7 +293,7 @@ describe("test_launch_environment: prefs", () => {
 		it("without the flag it warns and names the flag", async () => {
 			const caught = await launchWith({});
 			expect(caught).toHaveLength(1);
-			expect(caught[0].message).toContain("pass `i_know_what_im_doing=True`");
+			expect(caught[0].message).toContain("pass `i_know_what_im_doing: true`");
 		});
 	});
 

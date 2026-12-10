@@ -11,7 +11,7 @@ import math
 import os
 import struct
 from dataclasses import dataclass
-from random import randrange
+from random import random, randrange
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import orjson
@@ -146,6 +146,37 @@ def fix_hardware_concurrency(config: Dict[str, Any], can_pin: Optional[bool] = N
         return
     config['navigator.hardwareConcurrency'] = host_value
 
+
+
+def draw_device_memory(target_os: str, cores: int, allowed: Callable[[Any], bool]) -> Optional[float]:
+    """navigator.deviceMemory drawn from fpgen's records of Chrome on this OS
+    with this many cores, among the values `allowed` accepts.
+
+    The launch replaces the drawn core count with the host's, so the record's
+    memory belongs to another machine. With no record at that core count the
+    OS's own spread is used; None when nothing recorded is allowed.
+    """
+    from camoucore.fpgen_model import load_fpgen
+
+    RestrictiveConstraints = load_fpgen().exceptions.RestrictiveConstraints
+    for conditions in ({'navigator.hardwareConcurrency': cores}, {}):
+        try:
+            traced = _generator().trace(
+                target='navigator.deviceMemory', browser='Chrome', os=_FPGEN_OS[target_os], **conditions
+            )
+        except RestrictiveConstraints:
+            continue
+        choices = sorted(
+            ((t.value, t.probability) for t in traced if allowed(t.value)), key=lambda c: (-c[1], c[0])
+        )
+        if choices:
+            point = random() * sum(p for _, p in choices)
+            for value, probability in choices:
+                point -= probability
+                if point < 0:
+                    return value
+            return choices[-1][0]
+    return None
 
 
 def clamp_window_dimensions(config: Dict[str, Any]) -> None:
@@ -315,6 +346,48 @@ def window_switch_bounds(position: int, size: int, dpr: float) -> Tuple[int, int
 
 
 MODERN_SCREEN_FLOOR: Tuple[int, int] = (1366, 768)
+
+# The screens a Mac reports: the sizes fpgen records for Chrome on macOS, less
+# the Windows-laptop panels a Mac never has built in (1366x768 and everything
+# under the floor), plus the scaled modes of Apple's own panels.
+# The notched MacBook panels' scaled resolutions and the 24" iMac's default,
+# which only Apple Silicon Macs have.
+APPLE_SILICON_PANELS: frozenset = frozenset(
+    (width, height) for panels in LAUNCHER_CONSTANTS['appleSiliconPanels'].values() for width, height in panels
+)
+MAC_SCREEN_SIZES: frozenset = frozenset(
+    (width, height) for width, height in LAUNCHER_CONSTANTS['macScreenSizes']
+) | APPLE_SILICON_PANELS
+
+
+def fit_mac_screen(
+    config: Dict[str, Any], max_width: Optional[int], max_height: Optional[int], renderer: Optional[str] = None
+) -> None:
+    """Put a Mac identity on the Mac screen nearest its own that fits the display.
+
+    The floor, a zoomed ratio's rescale and the display clamp each move a
+    screen to a size of their own making, and on a Mac that is a size no Mac
+    reports. Keeps the menu-bar and Dock gaps (screen - avail). The notched
+    panels' modes are only offered to an Apple Silicon GPU, the one Mac they
+    come in. With no Mac screen inside the display the screen is left to
+    clamp_screen_to_display, and the coherence check reports it.
+    """
+    width, height = config.get('screen.width'), config.get('screen.height')
+    if not (width and height):
+        return
+    sizes = MAC_SCREEN_SIZES if 'Apple M' in str(renderer or '') else MAC_SCREEN_SIZES - APPLE_SILICON_PANELS
+    fits = [
+        (w, h) for w, h in sizes
+        if (not max_width or w <= max_width) and (not max_height or h <= max_height)
+    ]
+    if not fits or (width, height) in fits:
+        return
+    new_w, new_h = min(fits, key=lambda s: (abs(s[0] - width) + abs(s[1] - height), -s[0] * s[1]))
+    for axis, old, new in (('Width', width, new_w), ('Height', height, new_h)):
+        avail = config.get(f'screen.avail{axis}')
+        config[f'screen.{axis.lower()}'] = new
+        if avail:
+            config[f'screen.avail{axis}'] = max(1, new - max(0, old - avail))
 
 
 def raise_screen_to_modern_floor(config: Dict[str, Any]) -> None:

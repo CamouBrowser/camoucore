@@ -291,4 +291,54 @@ describe("coherence", () => {
 			"cpu takes 'arch' and 'manufacturer', not 'model'",
 		);
 	});
+
+	it("keeps memory to what a machine with those cores has", () => {
+		// A record's 0.5 GB beside the host's 16 cores was a launch's identity.
+		const config: Record<string, any> = {
+			"navigator.hardwareConcurrency": 16,
+			"navigator.deviceMemory": 0.5,
+		};
+		expect(coherence.validate(config, "win").map((v) => v.rule)).toEqual([
+			"device-memory",
+		]);
+		coherence.apply(config, "win");
+		expect(config["navigator.deviceMemory"]).toBe(4);
+		expect(
+			coherence.validate(
+				{ "navigator.hardwareConcurrency": 4, "navigator.deviceMemory": 2 },
+				"lin",
+			),
+		).toEqual([]);
+		expect(
+			coherence.validate(
+				{ "navigator.hardwareConcurrency": 4, "navigator.deviceMemory": 1 },
+				"lin",
+			),
+		).not.toEqual([]);
+		// Every Apple Silicon Mac has 8 GB or more.
+		const mac: Record<string, any> = {
+			"navigator.hardwareConcurrency": 8,
+			"navigator.deviceMemory": 4,
+			"webGl:renderer":
+				"ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
+		};
+		coherence.apply(mac, "mac");
+		expect(mac["navigator.deviceMemory"]).toBe(8);
+	});
+
+	it.each([
+		[1366, 768],
+		[1280, 960],
+		[1152, 648],
+		[1366, 800],
+	])("refuses a %ix%i Mac screen", (width, height) => {
+		const screen = { "screen.width": width, "screen.height": height };
+		expect(coherence.validate(screen, "mac").map((v) => v.rule)).toEqual([
+			"mac-screen",
+		]);
+		expect(coherence.validate(screen, "win")).toEqual([]);
+		expect(
+			coherence.validate({ "screen.width": 1512, "screen.height": 982 }, "mac"),
+		).toEqual([]);
+	});
 });

@@ -51,8 +51,10 @@ import {
 	clampWindowDimensions,
 	clampWindowPosition,
 	DEFAULT_MEDIA_DEVICES,
+	drawDeviceMemory,
 	ESSENTIAL_FONTS,
 	fingerprintOs,
+	fitMacScreen,
 	fixHardwareConcurrency,
 	fixScreenNoTaskbar,
 	fromFpgen,
@@ -636,6 +638,46 @@ export function isDomainSet(config: Config, ...properties: string[]): boolean {
  * caller set the values involved. Camouwolf does not overwrite what the caller
  * passed, but an identity no real machine presents is detectable.
  */
+/**
+ * Draw navigator.deviceMemory again when the core count it was drawn beside
+ * changed.
+ *
+ * Memory and cores are one machine's: a record's 0.5 GB beside the host's 16
+ * cores is a machine nobody owns. A memory the caller set is theirs, and the
+ * coherence check reports it.
+ */
+export function redrawDeviceMemory(
+	config: Config,
+	targetOs: string,
+	drawnCores: unknown,
+	callerKeys: ReadonlySet<string>,
+): void {
+	if (
+		callerKeys.has("navigator.deviceMemory") ||
+		config["navigator.deviceMemory"] == null
+	) {
+		return;
+	}
+	const cores = config["navigator.hardwareConcurrency"];
+	if (cores === drawnCores && !coherence.deviceMemoryMisfit(config, targetOs)) {
+		return;
+	}
+	const floor = coherence.minDeviceMemory(
+		targetOs,
+		cores,
+		config["webGl:renderer"],
+	);
+	const memory = drawDeviceMemory(
+		targetOs,
+		num(cores),
+		(value) =>
+			typeof value === "number" &&
+			coherence.PLAUSIBLE_DEVICE_MEMORY.includes(value) &&
+			value >= floor,
+	);
+	config["navigator.deviceMemory"] = memory ?? floor;
+}
+
 export function warnKeptIncoherent(violations: coherence.Violation[]): void {
 	for (const violation of violations) {
 		if (!violation.kept.length) continue;
@@ -2358,6 +2400,7 @@ export async function drawIdentity(
 
 	// The core count a page can measure is the host's, unless the browser is
 	// pinned to the drawn one.
+	const drawnCores = config["navigator.hardwareConcurrency"];
 	if (launch) {
 		// Measurable parallelism is the process's, pinned or not.
 		config["navigator.hardwareConcurrency"] =
@@ -2365,6 +2408,7 @@ export async function drawIdentity(
 	} else if (!callerKeys.has("navigator.hardwareConcurrency")) {
 		fixHardwareConcurrency(config, Boolean(pin_cpu_cores), utilsDeps.hostCpu());
 	}
+	redrawDeviceMemory(config, targetOs, drawnCores, callerKeys);
 	if (cpuClaim) {
 		const misfit = coherence.cpuMisfit(
 			config["webGl:renderer"],
@@ -2433,17 +2477,20 @@ export async function drawIdentity(
 		);
 		raiseScreenToModernFloor(config);
 		coherence.repairScreenOrientation(config);
+		let boundW: number | null = null;
+		let boundH: number | null = null;
 		if (displayBound !== null) {
 			// A virtual display is measured in device pixels, and the window
 			// renders at the identity's ratio.
 			const scale = virtualDisplay
 				? num(config["window.devicePixelRatio"] || 1)
 				: 1;
-			clampScreenToDisplay(
-				config,
-				Math.trunc(num(displayBound.maxWidth) / scale),
-				Math.trunc(num(displayBound.maxHeight) / scale),
-			);
+			boundW = Math.trunc(num(displayBound.maxWidth) / scale);
+			boundH = Math.trunc(num(displayBound.maxHeight) / scale);
+			clampScreenToDisplay(config, boundW, boundH);
+		}
+		if (targetOs === "mac") {
+			fitMacScreen(config, boundW, boundH, config["webGl:renderer"]);
 		}
 		fixScreenNoTaskbar(config, targetOs);
 		clampWindowDimensions(config);

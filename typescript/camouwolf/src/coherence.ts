@@ -18,6 +18,7 @@
  */
 import * as clienthints from "./clienthints.js";
 import { ValueError } from "./exceptions.js";
+import { APPLE_SILICON_PANELS, MAC_SCREEN_SIZES } from "./fingerprints.js";
 import { LAUNCHER_CONSTANTS } from "./paths.js";
 import { isPyInt, num, pyRepr, pyRound, pyStr, pyTruthy } from "./pycompat.js";
 import { backendMatchesOs } from "./webgl.js";
@@ -38,6 +39,18 @@ export const PLAUSIBLE_COLOR_DEPTH: ReadonlySet<number> = new Set([24, 30]);
 export const PLAUSIBLE_DEVICE_MEMORY: readonly number[] = [
 	0.25, 0.5, 1, 2, 4, 8, 16, 32,
 ];
+
+/**
+ * The least navigator.deviceMemory a desktop with at least that many cores
+ * reports, per OS: [cores, GB] steps. The scraped records put 0.5 and 1 beside
+ * 8 and 16 cores, which are VMs and randomising browsers, not desktops: Chrome
+ * needs 2 GB on Windows and Linux, and the oldest Mac it supports has 4. Every
+ * Apple Silicon Mac has at least 8.
+ */
+export const DEVICE_MEMORY_FLOOR: Readonly<Record<string, [number, number][]>> =
+	LAUNCHER_CONSTANTS.deviceMemoryFloor;
+export const APPLE_SILICON_DEVICE_MEMORY: number =
+	LAUNCHER_CONSTANTS.appleSiliconDeviceMemory;
 
 /**
  * navigator.hardwareConcurrency: at least one logical core, and no consumer
@@ -64,16 +77,6 @@ export const INTEL_MAC_DGPU_CORES: ReadonlySet<number> = new Set([
 	...LAUNCHER_CONSTANTS.intelMacIgpCores,
 	...LAUNCHER_CONSTANTS.intelMacDgpuExtraCores,
 ]);
-
-/**
- * The notched MacBook panels' scaled resolutions and the 24" iMac's default,
- * which only Apple Silicon Macs have.
- */
-const APPLE_SILICON_PANELS: ReadonlySet<string> = new Set(
-	Object.values(LAUNCHER_CONSTANTS.appleSiliconPanels).flatMap((panels) =>
-		panels.map(([width, height]) => `${width}x${height}`),
-	),
-);
 
 /**
  * window.devicePixelRatio: the scaling steps each OS's display settings offer.
@@ -436,22 +439,60 @@ function repairTouchPoints(config: Config, _targetOs: string): void {
 	config["navigator.maxTouchPoints"] = 0;
 }
 
-function checkDeviceMemory(config: Config, _targetOs: string): string | null {
+/** The least navigator.deviceMemory a machine with these cores and this GPU reports. */
+export function minDeviceMemory(
+	targetOs: string,
+	cores: unknown,
+	gpuRenderer: string | null | undefined,
+): number {
+	if (targetOs === "mac" && pyStr(gpuRenderer ?? "").includes("Apple M")) {
+		return APPLE_SILICON_DEVICE_MEMORY;
+	}
+	let floor = PLAUSIBLE_DEVICE_MEMORY[0];
+	if (isPyInt(cores)) {
+		for (const [minCores, memory] of DEVICE_MEMORY_FLOOR[targetOs] ?? []) {
+			if (num(cores) >= minCores) floor = memory;
+		}
+	}
+	return floor;
+}
+
+function checkDeviceMemory(config: Config, targetOs: string): string | null {
 	const memory = config["navigator.deviceMemory"];
-	if (!isNone(memory) && !numberIn(memory, PLAUSIBLE_DEVICE_MEMORY)) {
+	if (isNone(memory)) return null;
+	if (!numberIn(memory, PLAUSIBLE_DEVICE_MEMORY)) {
 		return `navigator.deviceMemory ${pyStr(memory)} is not one of the buckets Chrome reports`;
+	}
+	const cores = config["navigator.hardwareConcurrency"];
+	const floor = minDeviceMemory(targetOs, cores, renderer(config));
+	if (num(memory) < floor) {
+		return `navigator.deviceMemory ${pyStr(memory)} beside hardwareConcurrency ${pyStr(cores)}; that machine reports at least ${pyStr(floor)}`;
 	}
 	return null;
 }
 
-function repairDeviceMemory(config: Config, _targetOs: string): void {
+/** Why this identity's navigator.deviceMemory is no real machine's, or null. */
+export function deviceMemoryMisfit(
+	config: Config,
+	targetOs: string,
+): string | null {
+	return checkDeviceMemory(config, targetOs);
+}
+
+function repairDeviceMemory(config: Config, targetOs: string): void {
 	const memory = num(config["navigator.deviceMemory"]);
 	const below = PLAUSIBLE_DEVICE_MEMORY.filter((bucket) => bucket <= memory);
 	// int(bucket) if bucket >= 1 else bucket: an integral bucket is an int, and
 	// a plain number is one already.
-	config["navigator.deviceMemory"] = below.length
+	const bucket = below.length
 		? below[below.length - 1]
 		: PLAUSIBLE_DEVICE_MEMORY[0];
+	const floor = minDeviceMemory(
+		targetOs,
+		config["navigator.hardwareConcurrency"],
+		renderer(config),
+	);
+	config["navigator.deviceMemory"] = Math.max(bucket, floor);
 }
 
 function checkCores(config: Config, _targetOs: string): string | null {
@@ -463,6 +504,16 @@ function checkCores(config: Config, _targetOs: string): string | null {
 		!(Number(cores) >= 1 && Number(cores) <= MAX_PLAUSIBLE_CORES)
 	) {
 		return `navigator.hardwareConcurrency ${pyRepr(cores)} is not a core count`;
+	}
+	return null;
+}
+
+function checkMacScreen(config: Config, targetOs: string): string | null {
+	const width = config["screen.width"];
+	const height = config["screen.height"];
+	if (targetOs !== "mac" || !pyTruthy(width) || !pyTruthy(height)) return null;
+	if (!MAC_SCREEN_SIZES.has(`${pyStr(width)}x${pyStr(height)}`)) {
+		return `a Mac with a ${pyStr(width)}x${pyStr(height)} screen, which no Mac reports`;
 	}
 	return null;
 }
@@ -599,6 +650,7 @@ export const RULES: readonly Rule[] = [
 		adjusts: CSS_GEOMETRY_KEYS,
 	},
 	{ name: "screen-shape", check: checkScreenShape, repair: null },
+	{ name: "mac-screen", check: checkMacScreen, repair: null },
 	{ name: "avail-bounds", check: checkAvailBounds, repair: repairAvailBounds },
 	{
 		name: "window-fits-screen",
