@@ -10,7 +10,6 @@ The twin is python/camouwolf/tests/test_wrapper_contract.py.
 import json
 import os
 import pkgutil
-import re
 import subprocess
 import sys
 import textwrap
@@ -22,7 +21,9 @@ import camoucore.camoufox as impl
 
 LAUNCHER = 'camoufox'
 PACKAGE = Path(__file__).resolve().parents[2]
-RELEASING = PACKAGE.parent / 'RELEASING.md'
+# The wrapper's __init__.py, which every browser repository carries byte for
+# byte (their ci/check_no_driver.py checks).
+WRAPPER_INIT = PACKAGE.parent / 'browser-ci' / 'src' / 'camou_browser_ci' / 'wrapper-init.py'
 
 PIN = {
     'tag': 'v150.0.2-beta.25',
@@ -33,51 +34,23 @@ PIN = {
 }
 
 
-def documented_modules() -> list:
-    """The launcher's line in RELEASING.md's list of submodules to alias."""
-    match = re.search(rf'^\s*{LAUNCHER}: (.+)$', RELEASING.read_text(), re.M)
-    assert match, f'RELEASING.md lists no submodules for {LAUNCHER}'
-    return match.group(1).split()
-
-
 def public_modules() -> list:
     """Every module a user can import: no leading underscore, plus __version__."""
     names = {m.name for m in pkgutil.iter_modules(impl.__path__) if not m.name.startswith('_')}
     return sorted(names | {'__version__'})
 
 
-def test_releasing_md_lists_every_public_module():
-    # A module camoucore adds is one the wrappers must add a stub for: the list
-    # the browser repositories copy from has to say so.
-    assert documented_modules() == public_modules()
-
-
 def build_wrapper(root: Path) -> None:
     """The wrapper package, file for file as RELEASING.md describes it."""
     package = root / LAUNCHER
     package.mkdir()
-    (package / '__init__.py').write_text(textwrap.dedent(f'''\
-        import camoucore.{LAUNCHER} as _impl
-        from camoucore.{LAUNCHER} import *  # noqa: F403
-        from camoucore.{LAUNCHER} import __all__  # noqa: F401
-
-
-        def __getattr__(name):
-            return getattr(_impl, name)
-    '''))
+    (package / '__init__.py').write_bytes(WRAPPER_INIT.read_bytes())
     (package / '__main__.py').write_text(textwrap.dedent(f'''\
         from camoucore.{LAUNCHER}.__main__ import cli
 
         if __name__ == "__main__":
             cli()
     '''))
-    for module in documented_modules():
-        (package / f'{module}.py').write_text(textwrap.dedent(f'''\
-            import importlib
-            import sys
-
-            sys.modules[__name__] = importlib.import_module("camoucore.{LAUNCHER}.{module}")
-        '''))
     pin = root / f'{LAUNCHER}_pin'
     pin.mkdir()
     (pin / '__init__.py').write_text('')
@@ -112,6 +85,13 @@ assert {LAUNCHER}.__all__ == impl.__all__
 assert all(getattr({LAUNCHER}, name) is getattr(impl, name) for name in impl.__all__)
 # One copy of each module: nothing was loaded twice under the wrapper's name.
 assert not [m for m in sys.modules if m.startswith("{LAUNCHER}.") and sys.modules[m].__name__ == m]
+# A module camoucore does not have is an ImportError that says where to look.
+try:
+    import {LAUNCHER}.virtdisplay
+except ModuleNotFoundError as err:
+    assert "imported from camoucore itself" in str(err), err
+else:
+    raise AssertionError("{LAUNCHER}.virtdisplay imported")
 
 print(impl.browser_pin.pin_file())
 print(impl.browser_pin.load_pin().tag)
@@ -121,7 +101,7 @@ print(impl.browser_pin.load_pin().tag)
 def test_the_wrapper_is_the_launcher(wrapper):
     root, env = wrapper
     result = subprocess.run(
-        [sys.executable, '-c', CHECK, json.dumps(documented_modules())],
+        [sys.executable, '-c', CHECK, json.dumps(public_modules())],
         env=env, cwd=root, capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
