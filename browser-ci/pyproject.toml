@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# Not published: the browser repositories fetch this directory at a pinned
+# camoucore commit (their ci/browser-ci-ref). This file is here so a checkout
+# can `pip install -e browser-ci` to run its tests.
+name = "camou-browser-ci"
+version = "0"
+description = "The CI pipeline the Camoufox and Camouwolf browser repositories share"
+license = "MIT"
+requires-python = ">=3.10"
+
+[project.optional-dependencies]
+test = ["pytest>=8", "PyYAML>=6.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+camou_browser_ci = ["wrapper-init.py"]
