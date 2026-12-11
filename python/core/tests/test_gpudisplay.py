@@ -34,6 +34,7 @@ from camoucore.exceptions import (
 )
 from camoucore.launcher import gpudisplay
 from camoucore.launcher.gpudisplay import GPU_SCREEN, GpuDevice, enumerate_gpus, prove_gpu
+from camoucore.launcher.utils import sync_attach_vd
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="virtual-gpu is Linux-only")
 
@@ -378,8 +379,8 @@ class FakeBrowser:
 
 
 class TestGpuProof:
-    """prove_gpu draws in a page and checks the display; what the launch does
-    on a failure (closing the browser, the display) is each launcher's."""
+    """prove_gpu draws in a page and checks the display; sync_attach_vd ties the
+    display to the browser's close and keeps the browser only if it passes."""
 
     def test_a_browser_that_drew_on_the_gpu_passes(self, launcher, monkeypatch):
         display = launcher.GpuDisplay(NVIDIA)
@@ -408,6 +409,27 @@ class TestGpuProof:
             warnings.simplefilter('always')
             prove_gpu(FakeBrowser(), display)
         assert any(issubclass(w.category, LeakWarning) and 'software' in str(w.message) for w in caught)
+
+    def test_the_launch_keeps_a_browser_that_drew_on_the_gpu(self, launcher, monkeypatch):
+        display = launcher.GpuDisplay(NVIDIA)
+        monkeypatch.setattr(display, 'wait_for_gpu', lambda: True)
+        browser = FakeBrowser()
+
+        assert sync_attach_vd(browser, display) is browser
+        assert browser.page.url == gpudisplay.PROBE_PAGE and browser.page.closed
+        assert not browser.closed
+
+    def test_the_launch_closes_a_browser_in_software_and_its_display(self, launcher, monkeypatch):
+        display = launcher.GpuDisplay(NVIDIA)
+        monkeypatch.setattr(display, 'wait_for_gpu', lambda: False)
+        kill = mock.Mock()
+        monkeypatch.setattr(display, 'kill', kill)
+        browser = FakeBrowser()
+
+        with pytest.raises(GpuSoftwareFallback):
+            sync_attach_vd(browser, display)
+        assert browser.closed
+        kill.assert_called()
 
     def test_the_wait_is_overridable(self, launcher, monkeypatch):
         display = launcher.GpuDisplay(NVIDIA)

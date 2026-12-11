@@ -7,44 +7,8 @@
 
 import { BrowserNotInstalled, ValueError } from "../../core/src/exceptions.js";
 
-export {
-	AmbiguousGpuSelection,
-	BrowserNotInstalled,
-	CannotExecuteXorg,
-	CannotExecuteXvfb,
-	CannotFindXorg,
-	CannotFindXvfb,
-	CorruptedDownload,
-	FileNotFoundError,
-	GpuDisplayError,
-	GpuNotFound,
-	GpuSoftwareFallback,
-	GpuVtTakeover,
-	InvalidAddonPath,
-	InvalidIP,
-	InvalidLocale,
-	InvalidOS,
-	InvalidPropertyType,
-	InvalidProxy,
-	KeyError,
-	LocaleError,
-	MissingRelease,
-	NoGpuFound,
-	NotImplementedError,
-	NotInstalledGeoIPExtra,
-	ProfileDirectoryError,
-	RuntimeError,
-	UnknownIPLocation,
-	UnknownLanguage,
-	UnknownProperty,
-	UnknownTerritory,
-	UnsupportedArchitecture,
-	UnsupportedOS,
-	UnsupportedVersion,
-	ValueError,
-	VirtualDisplayError,
-	VirtualDisplayNotSupported,
-} from "../../core/src/exceptions.js";
+// Every one of them is part of this module's API.
+export * from "../../core/src/exceptions.js";
 
 export class NonChromeFingerprint extends Error {
 	constructor(message?: string) {

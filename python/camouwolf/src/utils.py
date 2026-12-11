@@ -1,6 +1,5 @@
 import base64
 import hashlib
-import inspect
 import ipaddress
 import json
 import math
@@ -18,7 +17,6 @@ from pprint import pprint
 from typing import AbstractSet, Any, Callable, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
 
 import orjson
-from typing_extensions import TypeAlias
 
 from . import clienthints, coherence, driver_defaults
 from ._warnings import WARNINGS_DATA, LeakWarning, _warn_from_caller
@@ -55,7 +53,7 @@ from .fingerprints import (
     window_switch_bounds,
 )
 from camoucore.geolocation import geoip_allowed, get_geolocation
-from .gpudisplay import GPU_SWITCHES, GpuDisplay, async_prove_gpu, prove_gpu, select_gpu
+from .gpudisplay import GPU_SWITCHES, GpuDisplay, select_gpu
 from .host_rendering import host_gpu
 from .humanize import HumanizeSetting
 from .humanize import normalize as normalize_humanize
@@ -64,6 +62,17 @@ from camoucore.locales import handle_locales
 from camoucore.passthrough import IDENTITY_OPTIONS, check_passthrough, warn_passthrough
 from camoucore.settings import apply_defaults, load_defaults
 from camoucore.telemetry import Telemetry, telemetry_enabled
+from camoucore.launcher.utils import (  # noqa: F401 -- part of this module's API
+    STOCK_MEDIA_DEFAULTS,
+    ListOrString,
+    async_attach_vd,
+    driver_pid,
+    is_domain_set,
+    merge_into,
+    sync_attach_vd,
+)
+from camoucore.launcher.utils import wrap_context_factories as _wrap_context_factories
+
 from .product import PRODUCT
 from .pkgman import (
     INSTALL_DIR,
@@ -87,7 +96,6 @@ from .switches import (
 from camoucore.virtdisplay import VirtualDisplay
 from .webgl import chrome_gpus, readout_names, usable_gpu
 
-ListOrString: TypeAlias = Union[Tuple[str, ...], List[str], str]
 
 # The schema of the config the browser reads: every key, with its type.
 PROPERTIES_FILE: Path = LOCAL_DATA / 'data' / 'properties.json'
@@ -376,30 +384,6 @@ def check_os_policy(names: List[str], allow_os_mismatch: Optional[bool]) -> None
         )
 
 
-def merge_into(target: Dict[str, Any], source: Dict[str, Any]) -> None:
-    """
-    Merges new keys/values from the source dictionary into the target dictionary.
-    Given that the key does not exist in the target dictionary.
-    """
-    for key, value in source.items():
-        if key not in target:
-            target[key] = value
-
-
-def is_domain_set(config: Dict[str, Any], *properties: str) -> bool:
-    """
-    Checks if a domain is set in the config.
-    """
-    for prop in properties:
-        # A trailing . or : makes it a prefix
-        if prop[-1] in ('.', ':'):
-            if any(key.startswith(prop) for key in config):
-                return True
-        elif prop in config:
-            return True
-    return False
-
-
 def redraw_device_memory(
     config: Dict[str, Any], target_os: str, drawn_cores: Any, caller_keys: AbstractSet[str]
 ) -> None:
@@ -637,32 +621,10 @@ def pinned_core_count(from_options: Dict[str, Any]) -> Optional[int]:
     return None
 
 
-def driver_pid(playwright: Any) -> Optional[int]:
-    """PID of the Playwright driver that will spawn the browser (its children
-    inherit the CPU affinity we set on it)."""
-    try:
-        impl = getattr(playwright, '_impl_obj', playwright)
-        return int(impl._connection._transport._proc.pid)
-    except Exception:
-        return None
-
-
 """
 Context defaults
 """
 
-# Playwright emulates four media features on every context it creates, whether
-# or not the caller asked: `colorScheme` defaults to "light" and reducedMotion /
-# forcedColors / contrast to their no-preference values. That is an override,
-# not a passthrough: the page then reports it whatever the host is set to.
-# "no-override" is Playwright's own opt-out: it sends no emulation at all and
-# the browser answers for itself.
-STOCK_MEDIA_DEFAULTS = {
-    'color_scheme': 'no-override',
-    'reduced_motion': 'no-override',
-    'forced_colors': 'no-override',
-    'contrast': 'no-override',
-}
 
 # Playwright context options that would make one context's pages a different
 # machine from its workers and request headers, which answer from the
@@ -674,40 +636,6 @@ PER_CONTEXT_IDENTITY_OPTIONS: Dict[str, str] = {
     'screen': 'the screen comes from the launch identity; use the `screen` launch option',
     'has_touch': 'the launch identity reports no touchscreen',
 }
-
-
-def _wrap_context_factories(target: Any, adjust: Any = None, created: Any = None) -> Any:
-    """Run `adjust(kwargs)` before every new_page()/new_context() call on
-    `target`, and `created(context)` with the context each one made."""
-    for name in ('new_page', 'new_context'):
-        original = getattr(target, name, None)
-        if original is None:
-            continue
-
-        def wrap(original: Any, name: str) -> Any:
-            def made(result: Any) -> Any:
-                created(result.context if name == 'new_page' else result)
-                return result
-
-            @wraps(original)
-            def wrapper(*args: Any, **kwargs: Any) -> Any:
-                if adjust:
-                    adjust(kwargs)
-                result = original(*args, **kwargs)
-                if not created:
-                    return result
-                if inspect.isawaitable(result):
-
-                    async def finish() -> Any:
-                        return made(await result)
-
-                    return finish()
-                return made(result)
-
-            return wrapper
-
-        setattr(target, name, wrap(original, name))
-    return target
 
 
 def per_context_identity_problems(kwargs: Dict[str, Any]) -> List[str]:
@@ -1079,62 +1007,6 @@ def start_virtual_display(
     # launch_options sizes the display to the identity and starts it.
     kwargs['virtual_display'] = display
     return display, False
-
-
-async def async_attach_vd(browser: Any, virtual_display: Optional[VirtualDisplay] = None) -> Any:
-    """
-    Attaches the virtual display to the async browser cleanup, and on a GPU
-    display checks the browser renders on the GPU.
-    """
-    if not virtual_display:  # Skip if no virtual display is provided
-        return browser
-
-    _close = browser.close
-
-    async def new_close(*args: Any, **kwargs: Any):
-        try:
-            await _close(*args, **kwargs)
-        finally:
-            virtual_display.kill()
-
-    browser.close = new_close
-
-    if isinstance(virtual_display, GpuDisplay):
-        try:
-            await async_prove_gpu(browser, virtual_display)
-        except BaseException:
-            await browser.close()
-            raise
-
-    return browser
-
-
-def sync_attach_vd(browser: Any, virtual_display: Optional[VirtualDisplay] = None) -> Any:
-    """
-    Attaches the virtual display to the sync browser cleanup, and on a GPU
-    display checks the browser renders on the GPU.
-    """
-    if not virtual_display:  # Skip if no virtual display is provided
-        return browser
-
-    _close = browser.close
-
-    def new_close(*args: Any, **kwargs: Any):
-        try:
-            _close(*args, **kwargs)
-        finally:
-            virtual_display.kill()
-
-    browser.close = new_close
-
-    if isinstance(virtual_display, GpuDisplay):
-        try:
-            prove_gpu(browser, virtual_display)
-        except BaseException:
-            browser.close()
-            raise
-
-    return browser
 
 
 """

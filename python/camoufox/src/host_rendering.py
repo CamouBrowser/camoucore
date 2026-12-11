@@ -12,11 +12,14 @@ claims the host's GPU.
 """
 
 import json
-import os
-import subprocess
 import sys
-from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+from camoucore.launcher.host_rendering import (  # noqa: F401 -- part of this module's API
+    HOST_GPU_PROBE_TIMEOUT_S,
+    Gpu,
+    probe_host_gpu,
+)
 
 from .fingerprints import is_software_renderer
 from .gpudisplay import GPU_PREFS
@@ -41,12 +44,6 @@ FEATURE_BLOCKED_DEVICE = 4
 # What the launcher itself adds to the browser's environment; none of it
 # changes which device Firefox renders on.
 _LAUNCHER_ENV = ('CAMOU_', 'FONTCONFIG_FILE')
-
-Gpu = Tuple[str, str]
-
-# A display that accepts TCP but never completes the X handshake leaves Firefox's
-# GL initialization inside getContext() forever, which used to block every launch.
-HOST_GPU_PROBE_TIMEOUT_S = 30.0
 
 _READ_GPU = """() => {
     const gl = document.createElement('canvas').getContext('webgl');
@@ -123,47 +120,8 @@ def _probe_host_gpu(
     env: Tuple[Tuple[str, str], ...],
     prefs: Tuple[Tuple[str, Any], ...],
 ) -> Optional[Gpu]:
-    # The probe runs in its own interpreter: the sync API refuses to start
-    # inside a running asyncio loop, which is where AsyncCamoufox calls
-    # launch_options from, and a hung probe has to be stoppable, which a thread
-    # is not. Terminating the child closes its pipe to the Playwright driver,
-    # which then shuts the browser down. The child imports this same package:
-    # PYTHONPATH names the directory holding camoucore when it is installed
-    # there; an editable install maps it in the child's interpreter as here.
-    child_env = dict(os.environ)
-    holder = Path(__file__).resolve().parents[2]
-    if (holder / 'camoucore').is_dir():
-        child_env['PYTHONPATH'] = os.pathsep.join(filter(None, (str(holder), child_env.get('PYTHONPATH'))))
-    child = subprocess.Popen(
-        [sys.executable, '-m', 'camoucore.camoufox.host_rendering'],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=child_env,
-        text=True,
-    )
-    request = json.dumps({
-        'executable_path': executable_path,
-        'headless': headless,
-        'env': dict(env),
-        'prefs': dict(prefs),
-    })
-    try:
-        out, err = child.communicate(request, timeout=HOST_GPU_PROBE_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        child.terminate()
-        child.communicate()
-        display = dict(env).get('DISPLAY')
-        context = f' (DISPLAY={display})' if display else ''
-        raise TimeoutError(
-            f'Host GPU probe timed out after {HOST_GPU_PROBE_TIMEOUT_S:g} s '
-            f'while launching {executable_path}{context}. The browser did not '
-            'answer the WebGL probe; check that the display accepts X connections.'
-        ) from None
-    if child.returncode != 0:
-        raise RuntimeError(f'Host GPU probe failed while launching {executable_path}:\n{err.strip()}')
-    gpu = json.loads(out)
-    return (gpu[0], gpu[1]) if gpu else None
+    request = {'executable_path': executable_path, 'headless': headless, 'env': dict(env), 'prefs': dict(prefs)}
+    return probe_host_gpu(__name__, request, HOST_GPU_PROBE_TIMEOUT_S)
 
 
 def _read_host_gpu(

@@ -16,12 +16,31 @@
  *
  * TypeScript twin of python/camouwolf/src/coherence.py.
  */
+import {
+	Coherence,
+	CSS_GEOMETRY_KEYS,
+	checkAvailBounds,
+	checkScreenShape,
+	isNone,
+	type Rule,
+	renderer,
+	repairAvailBounds,
+} from "../../core/src/launcher/coherence.js";
 import * as clienthints from "./clienthints.js";
 import { ValueError } from "./exceptions.js";
 import { APPLE_SILICON_PANELS, MAC_SCREEN_SIZES } from "./fingerprints.js";
 import { LAUNCHER_CONSTANTS } from "./paths.js";
 import { isPyInt, num, pyRepr, pyRound, pyStr, pyTruthy } from "./pycompat.js";
 import { backendMatchesOs } from "./webgl.js";
+
+export {
+	Coherence,
+	CSS_GEOMETRY_KEYS,
+	type Rule,
+	repairScreenOrientation,
+	screenIsImplausible,
+	type Violation,
+} from "../../core/src/launcher/coherence.js";
 
 type Config = Record<string, any>;
 type OsKey = clienthints.OsKey;
@@ -85,55 +104,6 @@ export const INTEL_MAC_DGPU_CORES: ReadonlySet<number> = new Set([
  */
 export const PLAUSIBLE_DPR: Readonly<Record<string, readonly number[]>> =
 	LAUNCHER_CONSTANTS.plausibleDpr;
-
-/** The CSS geometry a ratio scales: device pixels / devicePixelRatio. */
-export const CSS_GEOMETRY_KEYS: readonly string[] = [
-	"screen.width",
-	"screen.height",
-	"screen.availWidth",
-	"screen.availHeight",
-	"screen.availLeft",
-	"screen.availTop",
-	"window.outerWidth",
-	"window.outerHeight",
-	"window.innerWidth",
-	"window.innerHeight",
-	"window.screenX",
-	"window.screenY",
-];
-
-export interface Violation {
-	rule: string;
-	detail: string;
-	/**
-	 * The caller's own keys that the repair would have changed, and which were
-	 * kept as passed instead. Empty when nothing of the caller's is involved.
-	 */
-	kept: string[];
-}
-
-export interface Rule {
-	name: string;
-	/** Returns a description of the breakage, or null when the identity holds. */
-	check: (config: Config, targetOs: string) => string | null;
-	/** Repairs the identity in place. null where no correct value is determined. */
-	repair: ((config: Config, targetOs: string) => void) | null;
-	/**
-	 * Keys the repair only adjusts to stay consistent with what it repairs. A
-	 * caller who set any of them keeps all of them as they were, the repair
-	 * itself still runs, and they never block it.
-	 */
-	adjusts?: readonly string[];
-}
-
-function isNone(value: unknown): boolean {
-	return value === null || value === undefined;
-}
-
-function renderer(config: Config): string {
-	const r = config["webGl:renderer"];
-	return pyTruthy(r) ? pyStr(r) : "";
-}
 
 function checkClientHints(config: Config, _targetOs: string): string | null {
 	const problems = clienthints.assertCoherent(config);
@@ -518,47 +488,6 @@ function checkMacScreen(config: Config, targetOs: string): string | null {
 	return null;
 }
 
-function checkScreenShape(config: Config, _targetOs: string): string | null {
-	const width = config["screen.width"];
-	const height = config["screen.height"];
-	if (!pyTruthy(width) || !pyTruthy(height)) return null;
-	if (num(height) > num(width)) {
-		return `portrait screen ${pyStr(width)}x${pyStr(height)}; desktop panels are landscape`;
-	}
-	if (num(width) < 1024) {
-		return `screen ${pyStr(width)}x${pyStr(height)} is smaller than any current desktop panel`;
-	}
-	return null;
-}
-
-function checkAvailBounds(config: Config, _targetOs: string): string | null {
-	const width = config["screen.width"];
-	const height = config["screen.height"];
-	const availW = config["screen.availWidth"];
-	const availH = config["screen.availHeight"];
-	if (pyTruthy(width) && pyTruthy(availW) && num(availW) > num(width)) {
-		return `screen.availWidth ${pyStr(availW)} exceeds screen.width ${pyStr(width)}`;
-	}
-	if (pyTruthy(height) && pyTruthy(availH) && num(availH) > num(height)) {
-		return `screen.availHeight ${pyStr(availH)} exceeds screen.height ${pyStr(height)}`;
-	}
-	return null;
-}
-
-function repairAvailBounds(config: Config, _targetOs: string): void {
-	const width = config["screen.width"];
-	const height = config["screen.height"];
-	if (pyTruthy(width) && num(config["screen.availWidth"] ?? 0) > num(width)) {
-		config["screen.availWidth"] = width;
-	}
-	if (
-		pyTruthy(height) &&
-		num(config["screen.availHeight"] ?? 0) > num(height)
-	) {
-		config["screen.availHeight"] = height;
-	}
-}
-
 function checkWindowFits(config: Config, _targetOs: string): string | null {
 	for (const axis of ["Width", "Height"]) {
 		const screen = config[`screen.${axis.toLowerCase()}`];
@@ -659,6 +588,12 @@ export const RULES: readonly Rule[] = [
 	},
 ];
 
+export const COHERENCE = new Coherence(RULES);
+/** Every invariant this identity breaks. Empty means coherent. */
+export const validate = COHERENCE.validate;
+/** Repair what is determined, and report what is left (Coherence.apply). */
+export const apply = COHERENCE.apply;
+
 /**
  * The rules whose violation is refused at launch rather than warned about: a
  * page, or the server before any page runs, reads each of them directly.
@@ -668,101 +603,3 @@ export const FATAL_RULES: ReadonlySet<string> = new Set([
 	"target-os",
 	"gpu-matches-os",
 ]);
-
-/** Whether the screen is one no desktop reports (portrait, or tiny). */
-export function screenIsImplausible(config: Config): boolean {
-	return checkScreenShape(config, "") !== null;
-}
-
-/**
- * Turn a portrait screen landscape, keeping the panel's own dimensions.
- *
- * A recorded 1440x2560 screen is a phone panel, or a desktop one captured
- * while rotated. Either way a desktop identity that claims it is answering a
- * `matchMedia('(orientation: portrait)')` the way no desktop does, so the axes
- * are swapped rather than the numbers invented. Run before the window clamps,
- * which then bound the window to the new screen.
- */
-export function repairScreenOrientation(config: Config): boolean {
-	const width = config["screen.width"];
-	const height = config["screen.height"];
-	if (!pyTruthy(width) || !pyTruthy(height) || num(height) <= num(width))
-		return false;
-	config["screen.width"] = height;
-	config["screen.height"] = width;
-	const availW = config["screen.availWidth"];
-	const availH = config["screen.availHeight"];
-	if (pyTruthy(availW) && pyTruthy(availH)) {
-		config["screen.availWidth"] = availH;
-		config["screen.availHeight"] = availW;
-	}
-	return true;
-}
-
-function changed(
-	before: Config,
-	after: Config,
-	keys: ReadonlySet<string>,
-): string[] {
-	return [...keys]
-		.filter(
-			(k) =>
-				k in before !== k in after ||
-				JSON.stringify(before[k]) !== JSON.stringify(after[k]),
-		)
-		.sort();
-}
-
-/** Every invariant this identity breaks. Empty means coherent. */
-export function validate(config: Config, targetOs: string): Violation[] {
-	const violations: Violation[] = [];
-	for (const rule of RULES) {
-		const detail = rule.check(config, targetOs);
-		if (detail) violations.push({ rule: rule.name, detail, kept: [] });
-	}
-	return violations;
-}
-
-/**
- * Repair what is determined, and report what is left.
- *
- * A rule with no repair -- a Windows GPU on a macOS identity, a portrait
- * screen -- cannot be corrected without inventing a machine, so it is returned
- * for the caller to decide about. The caller that draws the identity can
- * simply draw again.
- *
- * `keep` names the keys the caller set. A repair that would change one of
- * them is not made: the caller's value stands, and the violation comes back
- * with those keys in `kept` so the launcher can warn about it. A repair that
- * only touches other keys still runs.
- */
-export function apply(
-	config: Config,
-	targetOs: string,
-	keep: ReadonlySet<string> = new Set(),
-): Violation[] {
-	const kept = new Map<string, string[]>();
-	for (const rule of RULES) {
-		if (!rule.repair || !rule.check(config, targetOs)) continue;
-		const repaired: Config = { ...config };
-		rule.repair(repaired, targetOs);
-		if (rule.adjusts?.some((key) => keep.has(key))) {
-			for (const key of rule.adjusts) {
-				if (key in config) repaired[key] = config[key];
-				else delete repaired[key];
-			}
-		}
-		const blocked = changed(config, repaired, keep);
-		if (blocked.length) {
-			kept.set(rule.name, blocked);
-		} else {
-			for (const key of Object.keys(config))
-				if (!(key in repaired)) delete config[key];
-			Object.assign(config, repaired);
-		}
-	}
-	return validate(config, targetOs).map((v) => ({
-		...v,
-		kept: kept.get(v.rule) ?? [],
-	}));
-}

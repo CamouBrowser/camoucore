@@ -1,8 +1,8 @@
 """
 Tests for camouwolf.gpudisplay (headless='virtual-gpu') that need no GPU and go
 through this launcher: the launch's display, environment and
-switches, the identity's GPU probe, and the launch kept or failed on the
-GPU proof. The display itself is camoucore's (core/tests/test_gpudisplay.py).
+switches, and the identity's GPU probe. The display, and the launch kept or failed on
+the GPU proof, are camoucore's (core/tests/test_gpudisplay.py).
 
 The real display is browser/tests/native/test_gpu_display.py.
 
@@ -10,14 +10,11 @@ Mirrors typescript/camouwolf/tests/gpudisplay.test.ts.
 """
 
 import sys
-import warnings
 from unittest import mock
 
 import pytest
 
 from camoucore.camouwolf import gpudisplay, host_rendering, sync_api, utils
-from camoucore.camouwolf._warnings import LeakWarning
-from camoucore.camouwolf.exceptions import GpuSoftwareFallback
 from camoucore.camouwolf.gpudisplay import (
     GPU_SWITCHES,
     GpuDevice,
@@ -99,57 +96,3 @@ class TestLaunch:
         display.kill.assert_called_once()
 
 
-class FakePage:
-    def __init__(self):
-        self.url = None
-        self.closed = False
-
-    def goto(self, url):
-        self.url = url
-
-    def close(self):
-        self.closed = True
-
-
-class FakeBrowser:
-    def __init__(self):
-        self.page = FakePage()
-        self.closed = False
-
-    def new_page(self):
-        return self.page
-
-    def close(self):
-        self.closed = True
-
-
-class TestGpuProof:
-    def test_a_browser_that_opened_the_gpu_is_kept(self, monkeypatch):
-        display = GpuDisplay(NVIDIA)
-        monkeypatch.setattr(display, 'wait_for_gpu', lambda: True)
-        browser = FakeBrowser()
-
-        assert utils.sync_attach_vd(browser, display) is browser
-        assert browser.page.url == gpudisplay.PROBE_PAGE and browser.page.closed
-        assert not browser.closed
-
-    def test_a_browser_in_software_is_closed_and_the_launch_fails(self, monkeypatch):
-        display = GpuDisplay(NVIDIA)
-        monkeypatch.setattr(display, 'wait_for_gpu', lambda: False)
-        kill = mock.Mock()
-        monkeypatch.setattr(display, 'kill', kill)
-        browser = FakeBrowser()
-
-        with pytest.raises(GpuSoftwareFallback):
-            utils.sync_attach_vd(browser, display)
-        assert browser.closed
-        kill.assert_called()
-
-    def test_require_gpu_false_warns_instead(self, monkeypatch):
-        display = GpuDisplay(NVIDIA, require_gpu=False)
-        monkeypatch.setattr(display, 'wait_for_gpu', lambda: False)
-
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter('always')
-            utils.sync_attach_vd(FakeBrowser(), display)
-        assert any(issubclass(w.category, LeakWarning) and 'software' in str(w.message) for w in caught)

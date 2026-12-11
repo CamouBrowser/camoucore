@@ -6,10 +6,11 @@ from playwright.async_api import (
     Browser,
     BrowserContext,
     Playwright,
-    PlaywrightContextManager,
 )
 from typing_extensions import Literal
 
+from camoucore.launcher.async_api import AsyncBrowserManager
+from camoucore.launcher.async_api import pin_lock as _pin_lock
 from camoucore.virtdisplay import VirtualDisplay
 
 from . import _humanize_playwright, driver_defaults
@@ -32,37 +33,14 @@ from .utils import (
 )
 
 
-class AsyncCamouwolf(PlaywrightContextManager):
+class AsyncCamouwolf(AsyncBrowserManager):
     """
     Wrapper around playwright.async_api.PlaywrightContextManager that automatically
     launches a browser and closes it when the context manager is exited.
     """
 
-    def __init__(self, **launch_options):
-        super().__init__()
-        self.launch_options = launch_options
-        self.browser: Optional[Union[Browser, BrowserContext]] = None
-
-    async def __aenter__(self) -> Union[Browser, BrowserContext]:
-        _playwright = await super().__aenter__()
-        try:
-            self.browser = await AsyncNewBrowser(_playwright, **self.launch_options)
-        except BaseException as e:
-            # Any launch failure (InvalidProxy, missing browser, bad options, ...)
-            # must tear down the playwright session started above so the driver
-            # process/connection is not leaked.
-            await super().__aexit__(type(e), e, e.__traceback__)
-            raise
-        return self.browser
-
-    async def __aexit__(self, *args: Any):
-        # Run the base teardown even if browser.close() raises (e.g. the browser
-        # process already crashed), so the playwright driver/connection is not leaked.
-        try:
-            if self.browser:
-                await self.browser.close()
-        finally:
-            await super().__aexit__(*args)
+    async def _new_browser(self, playwright: Playwright) -> Union[Browser, BrowserContext]:
+        return await AsyncNewBrowser(playwright, **self.launch_options)
 
 
 @overload
@@ -179,17 +157,6 @@ async def _new_browser(
             )
         finally:
             cpu_affinity.restore(pid, previous)
-
-
-_PIN_LOCKS: Dict[int, asyncio.Lock] = {}
-
-
-def _pin_lock(pid: int) -> asyncio.Lock:
-    # One lock per driver: a driver belongs to one event loop.
-    lock = _PIN_LOCKS.get(pid)
-    if lock is None:
-        lock = _PIN_LOCKS[pid] = asyncio.Lock()
-    return lock
 
 
 async def _launch(

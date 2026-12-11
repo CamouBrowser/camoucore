@@ -43,6 +43,7 @@ import {
 	setupProblems,
 	xorgDriver,
 } from "../src/launcher/gpudisplay.js";
+import { attachVirtualDisplay } from "../src/launcher/utils.js";
 import { recordWarnings } from "../src/warnings.js";
 import { bind, ENGINES, type TestLauncher } from "./launchers.js";
 
@@ -469,6 +470,32 @@ describe.each(ENGINES)("%s", (name, engine) => {
 			expect(Date.now() - start).toBeLessThan(5000);
 		});
 	});
+	describe("the launch's display", () => {
+		// attachVirtualDisplay ties the display to the browser's close, and on a
+		// GPU display keeps the browser only if it rendered on the GPU.
+		it("keeps a browser that rendered on the GPU", async () => {
+			const display = new l.GpuDisplay(NVIDIA);
+			vi.spyOn(display, "waitForGpu").mockResolvedValue(true);
+			const browser = new FakeBrowser();
+			expect(await attachVirtualDisplay(browser, display)).toBe(browser);
+			expect(browser.page.url).toBe(PROBE_PAGE);
+			expect(browser.page.closed).toBe(true);
+			expect(browser.closed).toBe(false);
+		});
+
+		it("closes a browser in software, and the display with it, and fails the launch", async () => {
+			const display = new l.GpuDisplay(NVIDIA);
+			vi.spyOn(display, "waitForGpu").mockResolvedValue(false);
+			const kill = vi.spyOn(display, "kill").mockImplementation(() => {});
+			const browser = new FakeBrowser();
+			await expect(attachVirtualDisplay(browser, display)).rejects.toThrow(
+				GpuSoftwareFallback,
+			);
+			expect(browser.closed).toBe(true);
+			expect(kill).toHaveBeenCalled();
+		});
+	});
+
 	describe("setting a machine up", () => {
 		function xwrapper(contents: string, wrapperExists = true): string {
 			vi.spyOn(process, "getuid").mockReturnValue(1000);

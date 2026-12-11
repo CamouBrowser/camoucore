@@ -1,21 +1,15 @@
 /**
  * Tests for gpudisplay.ts (headless="virtual-gpu") that need no GPU and go
  * through this launcher: the launch's display, environment and switches, the
- * identity's GPU probe, the launch and the server kept or failed on the GPU
- * proof. The display itself is camoucore's (core/tests/gpudisplay.test.ts).
+ * identity's GPU probe, and the server kept or failed on the GPU proof. The
+ * display, and a launch kept or failed on the GPU proof, are camoucore's
+ * (core/tests/gpudisplay.test.ts).
  *
  * Twin of python/camouwolf/tests/test_gpudisplay.py. The real display is
  * gpu-display.test.ts.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-	HOME,
-	quietly,
-	restoreDeps,
-	stubHost,
-	utils,
-	warnings,
-} from "./launch-host.js";
+import { HOME, quietly, restoreDeps, stubHost, utils } from "./launch-host.js";
 
 const { GpuSoftwareFallback } = await import("../src/exceptions.js");
 const gpudisplay = await import("../src/gpudisplay.js");
@@ -127,43 +121,6 @@ class FakeBrowser {
 		this.closed = true;
 	}
 }
-
-describe("the GPU check", () => {
-	it("keeps a browser that rendered on the GPU", async () => {
-		const display = new GpuDisplay(NVIDIA);
-		vi.spyOn(display, "waitForGpu").mockResolvedValue(true);
-		const browser = new FakeBrowser();
-		expect(await utils.attachVirtualDisplay(browser, display)).toBe(browser);
-		expect(browser.page.url).toBe(PROBE_PAGE);
-		expect(browser.page.closed).toBe(true);
-		expect(browser.closed).toBe(false);
-	});
-
-	it("closes a browser in software and fails the launch", async () => {
-		const display = new GpuDisplay(NVIDIA);
-		vi.spyOn(display, "waitForGpu").mockResolvedValue(false);
-		const kill = vi.spyOn(display, "kill").mockImplementation(() => {});
-		const browser = new FakeBrowser();
-		await expect(utils.attachVirtualDisplay(browser, display)).rejects.toThrow(
-			GpuSoftwareFallback,
-		);
-		expect(browser.closed).toBe(true);
-		expect(kill).toHaveBeenCalled();
-	});
-
-	it("warns instead with require_gpu: false", async () => {
-		const display = new GpuDisplay(NVIDIA, false, false);
-		vi.spyOn(display, "waitForGpu").mockResolvedValue(false);
-		const { warnings: caught } = await warnings.recordWarnings(() =>
-			utils.attachVirtualDisplay(new FakeBrowser(), display),
-		);
-		expect(
-			caught.some(
-				(w) => w.category === "LeakWarning" && w.message.includes("software"),
-			),
-		).toBe(true);
-	});
-});
 
 describe("the server", () => {
 	// The served browser has no page of its own, so the check connects to the

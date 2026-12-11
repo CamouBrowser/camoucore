@@ -20,7 +20,6 @@ from camoucore.geolocation import ALLOW_GEOIP, geoip_allowed, get_geolocation
 from camoucore.ip import ExitGeo, Proxy, public_ip, valid_ipv4, valid_ipv6
 from camoucore.locales import SELECTOR, handle_locales
 from camoucore.virtdisplay import SCREEN_KEY, VirtualDisplay
-from typing_extensions import TypeAlias
 from ua_parser import user_agent_parser
 
 from camoucore.passthrough import check_passthrough, warn_passthrough
@@ -42,6 +41,17 @@ from .humanize import HumanizeSetting, normalize as normalize_humanize
 from .ip import proxy_auth_env, proxy_auth_init_script, public_ipv6, socks5_auth
 import warnings
 
+from camoucore.launcher.utils import (  # noqa: F401 -- part of this module's API
+    STOCK_MEDIA_DEFAULTS,
+    ListOrString,
+    async_attach_vd,
+    driver_pid,
+    is_domain_set,
+    merge_into,
+    sync_attach_vd,
+)
+from camoucore.launcher.utils import wrap_context_factories as _wrap_context_factories
+
 from .product import PRODUCT
 from .pkgman import (
     INSTALL_DIR,
@@ -57,12 +67,11 @@ from .pkgman import (
     selected_launch_path,
     warn_if_package_outdated,
 )
-from .gpudisplay import GPU_PREFS, GpuDisplay, async_prove_gpu, prove_gpu, select_gpu
+from .gpudisplay import GPU_PREFS, GpuDisplay, select_gpu
 from ._warnings import WARNINGS_DATA, FallbackWarning, LeakWarning, _warn_from_caller
 from .host_rendering import Gpu, add_canvas_placeholder, has_canvas_placeholder, host_gpu, set_webgpu
 from .webgl import firefox_gpus, sample_webgl_for_screen, webgl_for_gpu
 
-ListOrString: TypeAlias = Union[Tuple[str, ...], List[str], str]
 
 # Xvfb geometry for a passthrough launch on headless='virtual' (start_virtual_display).
 PASSTHROUGH_SCREEN = '1920x1080x24'
@@ -638,16 +647,6 @@ def check_valid_os(os: ListOrString) -> None:
         raise InvalidOS(f"Camoufox does not support the OS: '{os}'")
 
 
-def merge_into(target: Dict[str, Any], source: Dict[str, Any]) -> None:
-    """
-    Merges new keys/values from the source dictionary into the target dictionary.
-    Given that the key does not exist in the target dictionary.
-    """
-    for key, value in source.items():
-        if key not in target:
-            target[key] = value
-
-
 def set_into(target: Dict[str, Any], key: str, value: Any) -> None:
     """
     Sets a new key/value into the target dictionary.
@@ -655,25 +654,6 @@ def set_into(target: Dict[str, Any], key: str, value: Any) -> None:
     """
     if key not in target:
         target[key] = value
-
-
-def is_domain_set(
-    config: Dict[str, Any],
-    *properties: str,
-) -> bool:
-    """
-    Checks if a domain is set in the config.
-    """
-    for prop in properties:
-        # If the . prefix exists, check if the domain is a prefix of any key in the config
-        if prop[-1] in ('.', ':'):
-            if any(key.startswith(prop) for key in config):
-                return True
-        # Otherwise, check if the domain is a direct key in the config
-        else:
-            if prop in config:
-                return True
-    return False
 
 
 def socks5_host(proxy: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -864,16 +844,6 @@ def pinned_core_count(from_options: Dict[str, Any]) -> Optional[int]:
     return None
 
 
-def driver_pid(playwright: Any) -> Optional[int]:
-    """PID of the Playwright driver that will spawn the browser (its children
-    inherit the CPU affinity we set on it)."""
-    try:
-        impl = getattr(playwright, '_impl_obj', playwright)
-        return int(impl._connection._transport._proc.pid)
-    except Exception:
-        return None
-
-
 def spoofs_window_dimensions(from_options: Dict[str, Any]) -> bool:
     """
     Whether the CAMOU_CONFIG in a set of launch options spoofs any window
@@ -882,44 +852,6 @@ def spoofs_window_dimensions(from_options: Dict[str, Any]) -> bool:
     """
     blob = _camou_config_blob(from_options)
     return any(key in blob for key in _WINDOW_DIM_KEYS)
-
-
-# Playwright emulates four media features on every context it creates, whether
-# or not the caller asked: `colorScheme` defaults to "light" and reducedMotion /
-# forcedColors / contrast to their no-preference values. That is an override, not
-# a passthrough -- the page then reports it whatever the host is set to, so a
-# desktop in dark mode still reads `(prefers-color-scheme: light)`, where stock
-# Firefox on that machine reads dark (measured 2026-09-18, headed on a private
-# Xvfb with GTK_THEME=Adwaita:dark: stock dark, camoufox light, camoufox with
-# these defaults dark). "no-override" is Playwright's own opt-out: it sends no
-# emulation at all and the browser answers from the host.
-STOCK_MEDIA_DEFAULTS = {
-    'color_scheme': 'no-override',
-    'reduced_motion': 'no-override',
-    'forced_colors': 'no-override',
-    'contrast': 'no-override',
-}
-
-
-def _wrap_context_factories(target: Any, adjust: Any) -> Any:
-    """Run `adjust(kwargs)` before every new_page()/new_context() call on `target`."""
-    for name in ('new_page', 'new_context'):
-        original = getattr(target, name, None)
-        if original is None:
-            continue
-
-        def wrap(original: Any) -> Any:
-            @wraps(original)
-            def wrapper(*args: Any, **kwargs: Any) -> Any:
-                adjust(kwargs)
-                # Works for both sync and async: async returns the coroutine
-                # unawaited, and the caller awaits it as usual.
-                return original(*args, **kwargs)
-
-            return wrapper
-
-        setattr(target, name, wrap(original))
-    return target
 
 
 def attach_stock_media_defaults(target: Any) -> Any:
@@ -1201,66 +1133,6 @@ def start_virtual_display(
         return None, headless
     kwargs['virtual_display'] = display.get()
     return display, False
-
-
-async def async_attach_vd(
-    browser: Any, virtual_display: Optional[VirtualDisplay] = None
-) -> Any:  # type: ignore
-    """
-    Attaches the virtual display to the async browser cleanup, and on a GPU
-    display checks the browser renders on the GPU.
-    """
-    if not virtual_display:  # Skip if no virtual display is provided
-        return browser
-
-    _close = browser.close
-
-    async def new_close(*args: Any, **kwargs: Any):
-        try:
-            await _close(*args, **kwargs)
-        finally:
-            virtual_display.kill()
-
-    browser.close = new_close
-
-    if isinstance(virtual_display, GpuDisplay):
-        try:
-            await async_prove_gpu(browser, virtual_display)
-        except BaseException:
-            await browser.close()
-            raise
-
-    return browser
-
-
-def sync_attach_vd(
-    browser: Any, virtual_display: Optional[VirtualDisplay] = None
-) -> Any:  # type: ignore
-    """
-    Attaches the virtual display to the sync browser cleanup, and on a GPU
-    display checks the browser renders on the GPU.
-    """
-    if not virtual_display:  # Skip if no virtual display is provided
-        return browser
-
-    _close = browser.close
-
-    def new_close(*args: Any, **kwargs: Any):
-        try:
-            _close(*args, **kwargs)
-        finally:
-            virtual_display.kill()
-
-    browser.close = new_close
-
-    if isinstance(virtual_display, GpuDisplay):
-        try:
-            prove_gpu(browser, virtual_display)
-        except BaseException:
-            browser.close()
-            raise
-
-    return browser
 
 
 def resolve_verstr(executable_path: Optional[Path] = None) -> str:
