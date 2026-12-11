@@ -137,6 +137,26 @@ def test_the_database_takes_its_directory_permissions_not_the_staging_files(cach
     assert not list(mmdb.parent.glob(".*.tmp"))
 
 
+def test_an_interrupted_refresh_leaves_the_database_whole(cache, monkeypatch):
+    """A source served as a bare .mmdb was copied straight over the live file,
+    so a refresh cut short left half a database where the lookups read it."""
+    config = geolocation._get_geoip_config_by_name(DEPRECATED)
+    mmdb = geolocation.get_mmdb_path("ipv4", config)
+    mmdb.parent.mkdir(parents=True)
+    mmdb.write_bytes(b"last week's database")
+
+    def interrupted(src, dst):
+        raise OSError("interrupted before the new database was in place")
+
+    monkeypatch.setattr(geolocation, "webdl", lambda url, buffer, **kw: buffer.write(b"new"))
+    monkeypatch.setattr(os, "replace", interrupted)
+    with pytest.raises(OSError, match="interrupted"):
+        geolocation.download_mmdb(DEPRECATED)
+
+    assert mmdb.read_bytes() == b"last week's database"
+    assert not list(mmdb.parent.glob(".*.tmp"))
+
+
 class _EmptyReader:
     def __enter__(self):
         return self

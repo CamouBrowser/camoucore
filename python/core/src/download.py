@@ -33,6 +33,12 @@ DownloadBuffer: TypeAlias = Union[BytesIO, tempfile._TemporaryFileWrapper, Buffe
 LOCAL_DATA: Path = Path(__file__).parent
 
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
+
+# How long a download waits to connect, and then for each next piece of the
+# response. With neither, a server that stops sending holds the launch that
+# asked for the file forever. The second is not a limit on the whole download.
+CONNECT_TIMEOUT_S = 10.0
+READ_TIMEOUT_S = 30.0
 console = Console()
 
 
@@ -60,7 +66,7 @@ def webdl(
     headers = (
         {"Authorization": f"Bearer {GITHUB_TOKEN}"} if "api.github" in url and GITHUB_TOKEN else {}
     )
-    response = requests.get(url, stream=True, headers=headers)
+    response = requests.get(url, stream=True, headers=headers, timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S))
     response.raise_for_status()
 
     total_size = int(response.headers.get('content-length', 0))

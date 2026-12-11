@@ -115,6 +115,36 @@ it("unpacks the archive beside the database, not in os.tmpdir()", async () => {
 	expect(fs.existsSync(unpackedIn)).toBe(false);
 });
 
+it("leaves the database whole when a refresh is interrupted", async () => {
+	// A source served as a bare .mmdb was written straight over the live file,
+	// so a refresh cut short left half a database where the lookups read it.
+	const mmdb = g.getMmdbPath("ipv4", g.getGeoipConfigByName(DEPRECATED));
+	fs.mkdirSync(path.dirname(mmdb), { recursive: true });
+	fs.writeFileSync(mmdb, "last week's database");
+	vi.doMock("../src/download.js", async (importOriginal) => ({
+		...(await importOriginal<typeof import("../src/download.js")>()),
+		webdl: async () => Buffer.from("new"),
+	}));
+	vi.doMock("node:fs", async (importOriginal) => ({
+		...(await importOriginal<typeof import("node:fs")>()),
+		renameSync: () => {
+			throw new Error("interrupted before the new database was in place");
+		},
+	}));
+	vi.resetModules();
+	try {
+		const interrupted = await import("../src/geolocation.js");
+		await expect(interrupted.downloadMmdb(DEPRECATED)).rejects.toThrow(
+			"interrupted",
+		);
+	} finally {
+		vi.doUnmock("../src/download.js");
+		vi.doUnmock("node:fs");
+	}
+	expect(fs.readFileSync(mmdb, "utf-8")).toBe("last week's database");
+	expect(fs.readdirSync(g.GEOIP_DIR)).toEqual(["mmdb"]);
+});
+
 it("warns on a deprecated source", async () => {
 	const { warnings } = await w.recordWarnings(() => {
 		g.warnIfDeprecated(g.getGeoipConfigByName(DEPRECATED));

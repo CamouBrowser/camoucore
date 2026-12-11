@@ -266,16 +266,20 @@ export async function downloadMmdb(
 					null,
 					{ progressCallback },
 				);
+				// Staged beside the database and moved in one step: a write cut
+				// short would leave half a database where the lookups read it.
+				let staged: string | null;
 				if (extract) {
 					unzip(buffer, tmpDir, exDesc, progressCallback === undefined);
-					const found = findFirstMmdb(tmpDir);
-					if (!found) {
+					staged = findFirstMmdb(tmpDir);
+					if (!staged) {
 						throw new Error("No .mmdb file found in archive");
 					}
-					fs.renameSync(found, mmdbPath);
 				} else {
-					fs.writeFileSync(mmdbPath, buffer);
+					staged = path.join(tmpDir, path.basename(mmdbPath));
+					fs.writeFileSync(staged, buffer);
 				}
+				fs.renameSync(staged, mmdbPath);
 				// The mtime is when we last checked, which needsUpdate() throttles on
 				const now = new Date();
 				fs.utimesSync(mmdbPath, now, now);
