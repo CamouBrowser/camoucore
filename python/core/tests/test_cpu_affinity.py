@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from camoucore import cpu_affinity
+from camoucore._warnings import LeakWarning
 
 
 def test_adjacent_cores_from_a_random_start():
@@ -43,3 +44,45 @@ def test_pins_and_restores_this_process_on_linux():
     finally:
         cpu_affinity.restore(os.getpid(), previous)
     assert cpu_affinity.host_cores() == before
+
+
+def test_nothing_to_narrow_is_silent(recwarn):
+    assert cpu_affinity.pin_driver(os.getpid(), len(cpu_affinity.host_cores() or []) + 1) is None
+    assert not recwarn.list
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="sched_setaffinity is Linux's")
+def test_a_pin_the_kernel_refuses_is_a_failure(monkeypatch):
+    """daijro/camoufox#1085: containers and restricted cgroups answer EPERM,
+    which read the same as nothing to narrow."""
+    if len(cpu_affinity.host_cores() or []) < 2:
+        pytest.skip("one core: nothing to narrow")
+
+    def refuse(pid, cores):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "sched_setaffinity", refuse)
+    with pytest.raises(cpu_affinity.PinFailed, match="Operation not permitted"):
+        cpu_affinity.pin(os.getpid(), 1)
+    with pytest.warns(LeakWarning, match=r"pinned to the 1 CPU cores.*Operation not permitted"):
+        assert cpu_affinity.pin_driver(os.getpid(), 1) is None
+
+
+@pytest.mark.parametrize(
+    "mask, set_ok, reason",
+    [(0, True, "could not be read"), (0b1111, False, "refused the affinity mask")],
+    ids=["mask unread", "mask refused"],
+)
+def test_a_windows_mask_that_cannot_be_read_or_set_is_a_failure(monkeypatch, mask, set_ok, reason):
+    monkeypatch.setattr(cpu_affinity.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(cpu_affinity, "_win_get_mask", lambda pid: mask)
+    monkeypatch.setattr(cpu_affinity, "_win_set_mask", lambda pid, new: set_ok)
+    with pytest.raises(cpu_affinity.PinFailed, match=reason):
+        cpu_affinity.pin(1234, 2)
+    with pytest.warns(LeakWarning, match=reason):
+        assert cpu_affinity.pin_driver(1234, 2) is None
+
+
+def test_a_driver_whose_process_is_not_found_is_a_failure():
+    with pytest.warns(LeakWarning, match="driver could not be found"):
+        assert cpu_affinity.pin_driver(None, 4) is None

@@ -83,7 +83,7 @@ instance you own, and `launch_options(...)` returns the options for
 | `chromium_prefs` | Merged into the profile's `Preferences`; needs `persistent_context=True` and `user_data_dir`. |
 | `chrome_version` | Claim another Chromium milestone than the browser's (warns). |
 | `canvas_noise` | Brave's canvas farbling. Unset, it is on (with a warning) when the identity's canvas is not this host's: another OS, or a GPU this host does not render on. On the host's OS the launcher claims the host's GPU where fpgen recorded it, by starting the browser once, and leaves the canvas alone. A `headless='virtual'` or `'virtual-gpu'` display is started after the draw, so those launches are farbled. `True` or `False` forces it. |
-| `pin_cpu_cores` | Pin the browser to as many cores as the identity reports. |
+| `pin_cpu_cores` | Pin the browser to as many cores as the identity reports. A pin the OS refuses (a restricted container) is a `LeakWarning`. |
 | `args`, `env` | Extra switches and environment. |
 | `executable_path` | A specific build; `CAMOUWOLF_EXECUTABLE_PATH` does the same. |
 | `passthrough` | Launch as this machine, with nothing spoofed ([Passthrough](#passthrough)). |

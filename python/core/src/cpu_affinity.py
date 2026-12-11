@@ -11,13 +11,20 @@ is launched -- child processes inherit the affinity mask on Linux and Windows,
 so the browser and every content/GPU process it spawns run on the pinned set
 -- and lifted from the driver again afterwards. macOS has no process affinity
 API, so nothing can be pinned there and the launcher falls back to reporting
-the host's (snapped) count.
+the host's (snapped) count. A pin the OS refuses is a LeakWarning: the
+identity was built on it.
 """
 
 import os
 import platform
 import random
 from typing import Iterable, List, Optional, Sequence
+
+from ._warnings import WARNINGS_DATA, LeakWarning
+
+
+class PinFailed(Exception):
+    """The OS did not narrow the process's cores; the message says why."""
 
 
 def supported() -> bool:
@@ -55,7 +62,9 @@ def _pick(cores: Sequence[int], count: int) -> List[int]:
 
 def pin(pid: int, count: int) -> Optional[Sequence[int]]:
     """Restrict `pid` to `count` of its cores. Returns the previous set so it
-    can be handed back to `restore()`, or None if nothing was changed.
+    can be handed back to `restore()`, or None when there is nothing to narrow
+    (the process already has no more than `count` cores, or the host cannot
+    pin). Raises PinFailed when the host can pin and the change did not take.
 
     The caller must not pin the same process for two launches at once: the
     browser inherits whatever mask the driver has when it is spawned."""
@@ -69,17 +78,33 @@ def pin(pid: int, count: int) -> Optional[Sequence[int]]:
                 return None
             os.sched_setaffinity(pid, set(_pick(before, count)))  # type: ignore[attr-defined]
             return before
-        except OSError:
-            return None
+        except OSError as error:
+            raise PinFailed(f'the kernel refused the affinity change: {error}') from error
     if system == 'Windows':
         before_mask = _win_get_mask(pid)
         if not before_mask:
-            return None
+            raise PinFailed('the affinity mask of the process could not be read')
         before = _mask_to_cores(before_mask)
         if count >= len(before):
             return None
-        return before if _win_set_mask(pid, _cores_to_mask(_pick(before, count))) else None
+        if not _win_set_mask(pid, _cores_to_mask(_pick(before, count))):
+            raise PinFailed('Windows refused the affinity mask')
+        return before
     return None
+
+
+def pin_driver(pid: Optional[int], count: int) -> Optional[Sequence[int]]:
+    """`pin()` for a launch, whose identity already reports `count` cores: a
+    pin that fails leaves the browser on every core the host gives it, which a
+    page can measure, so it is a LeakWarning. `pid` is None when the driver's
+    process could not be found."""
+    try:
+        if pid is None:
+            raise PinFailed('the process of the Playwright driver could not be found')
+        return pin(pid, count)
+    except PinFailed as error:
+        LeakWarning.warn(WARNINGS_DATA['cpu_pin_failed'].format(count=count, reason=error))
+        return None
 
 
 def restore(pid: int, previous: Optional[Sequence[int]]) -> None:

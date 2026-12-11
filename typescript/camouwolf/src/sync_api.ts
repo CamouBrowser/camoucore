@@ -157,7 +157,7 @@ export async function NewBrowser(
 			// The browser inherits the driver's mask at spawn, so two concurrent
 			// launches must not interleave pin/restore.
 			browser = await cpuAffinity.withPinLock(async () => {
-				const previous = cpuAffinity.pin(pid, pinTo);
+				const previous = cpuAffinity.pinDriver(pid, pinTo);
 				try {
 					return await launch();
 				} finally {
