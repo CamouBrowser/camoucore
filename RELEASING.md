@@ -70,47 +70,23 @@ under its own name. It carries no launcher code: everything resolves to the
 one copy in camoucore, so `import camoufox.sync_api` and
 `camoucore.camoufox.sync_api` are the same module object.
 `python/<launcher>/tests/test_wrapper_contract.py` builds this wrapper from this
-section and checks it.
+section and checks it; a browser repository's `ci/check_wrapper.py` checks an
+install of it.
 
 ### PyPI
 
 - Depends on `camoucore` `==` exactly one release, with an extra
   `geoip = ["camoucore[geoip]"]` (`pip install -U "camoufox[geoip]"`).
-- `<launcher>/__init__.py` re-exports the launcher:
-
-  ```python
-  import camoucore.camoufox as _impl
-  from camoucore.camoufox import *  # noqa: F403
-  from camoucore.camoufox import __all__  # noqa: F401
-
-
-  def __getattr__(name):
-      return getattr(_impl, name)
-  ```
-
-- One stub module per public submodule, `<launcher>/<module>.py`, which
-  replaces itself with camoucore's:
-
-  ```python
-  import importlib
-  import sys
-
-  sys.modules[__name__] = importlib.import_module("camoucore.camoufox.utils")
-  ```
-
-  The submodules to alias (every module whose name has no leading
-  underscore, plus `__version__`; the test fails when this list falls behind
-  the code, and a new public module needs a stub in the wrapper's next
-  release):
-
-  ```text
-  camoufox: __version__ addons async_api browser_pin coherence defaults display_profile driver_defaults exceptions fingerprints gpudisplay host_rendering humanize ip multiversion pkgman product server sync_api telemetry utils webgl
-  camouwolf: __version__ addons async_api browser_pin clienthints coherence driver_defaults exceptions fingerprints gpudisplay host_rendering humanize multiversion pkgman product server switches sync_api utils webgl
-  ```
-
-  Do not alias the package itself (`sys.modules["camoufox"] = ...`): Python
-  would then load each `camoufox.<module>` a second time from camoucore's
-  files, as a separate module with its own state.
+- `<launcher>/__init__.py` is
+  [`browser-ci/src/camou_browser_ci/wrapper-init.py`](browser-ci/src/camou_browser_ci/wrapper-init.py),
+  byte for byte: the same file in every browser repository, which their
+  `ci/check_no_driver.py` holds to the copy at their `ci/browser-ci-ref`. It
+  re-exports camoucore.<launcher>, and resolves every `<launcher>.<module>`
+  to camoucore.<launcher>.<module>, the same module object, so a module
+  camoucore adds needs nothing in the wrapper. It never aliases the package
+  itself (`sys.modules["camoufox"] = ...`): Python would then load each
+  `camoufox.<module>` a second time from camoucore's files, as a separate
+  module with its own state.
 - `<launcher>/__main__.py`, for `python -m camoufox`:
 
   ```python

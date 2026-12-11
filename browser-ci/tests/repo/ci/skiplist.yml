@@ -1,0 +1,4 @@
+schema: 1
+skip:
+  - module: tests/async/test_click.py
+    reason: humanized input
