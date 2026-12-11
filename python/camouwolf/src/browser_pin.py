@@ -16,10 +16,10 @@ from .product import PRODUCT
 
 
 def _load_config() -> Dict[str, Any]:
-    # multiversion imports this module.
-    from .multiversion import load_config
+    # pkgman imports this module.
+    from .pkgman import PKGMAN
 
-    return load_config()
+    return PKGMAN.multiversion.load_config()
 
 
 PINS = BrowserPins(PRODUCT, _load_config)

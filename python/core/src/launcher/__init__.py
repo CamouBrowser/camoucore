@@ -53,8 +53,8 @@ launcher and subclasses a core base the shared code catches
 
 Tests of shared behavior live in python/core/tests, run against a Firefox and
 a Chromium test product. A launcher's tests patch the bound object
-(`browser_pin.PINS`, `server.SERVER`) where they used to patch a module
-global, and keep only what exercises the launcher's own modules.
+(`browser_pin.PINS`, `server.SERVER`, `pkgman.PKGMAN`: its `install_dir`
+and `os_name` too) where they used to patch a module global, and keep only what exercises the launcher's own modules.
 
 The TypeScript twin is typescript/core/src/launcher/, built the same way.
 """

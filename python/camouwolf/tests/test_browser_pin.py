@@ -1,9 +1,10 @@
 """A released library runs the browser it was released with, and nothing else by default.
 
 Each published package is stamped with `browser-pin.json` naming the browser
-release built from the same sources. These tests hold the three places that
-decide which build is used -- the active install at launch, the asset the
-fetcher accepts, and the explicit-choice escape hatch -- to that pairing.
+release built from the same sources. Reading the pin, and the browser
+repository's pin winning, are camoucore's (python/core/tests/test_browser_pin.py),
+as are the launch and the fetcher held to it (test_pkgman_pin.py). These tests
+hold this launcher's launch_options to the `browser` escape hatch.
 """
 
 import json
@@ -12,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from camoucore.camouwolf import DefaultAddons, browser_pin, multiversion, pkgman, utils
-from camoucore.camouwolf.exceptions import CamouwolfNotInstalled, UnsupportedVersion
+from camoucore.camouwolf import DefaultAddons, browser_pin, pkgman, utils
+from camoucore.camouwolf.exceptions import UnsupportedVersion
 
 PIN = {
     "tag": "v156.0.1-beta.33",
@@ -39,108 +40,13 @@ def _setup(tmp_path, monkeypatch, *, pin, installed, config):
     pin_file.write_text(json.dumps(pin))
     monkeypatch.setattr(browser_pin.PINS, "own_file", pin_file)
     monkeypatch.setattr(browser_pin.PINS, "warned", False)
-    for module in (pkgman, multiversion):
-        monkeypatch.setattr(module, "INSTALL_DIR", root)
-    monkeypatch.setattr(multiversion, "BROWSERS_DIR", root / "browsers")
-    monkeypatch.setattr(multiversion, "CONFIG_FILE", root / "config.json")
-    monkeypatch.setattr(multiversion, "COMPAT_FLAG", root / ".0.5_FLAG")
+    monkeypatch.setattr(pkgman.PKGMAN, "install_dir", root)
     return root
 
 
 def test_the_checked_in_pin_is_empty():
     """main pins nothing; only the release workflow writes a real pin."""
     assert json.loads(browser_pin.PIN_FILE.read_text()) == {}
-
-
-# Reading the pin, and the browser repository's pin winning, are core's:
-# python/core/tests/test_browser_pin.py.
-
-
-def test_launch_uses_the_paired_build_even_when_another_is_marked_active(tmp_path, monkeypatch):
-    root = _setup(
-        tmp_path, monkeypatch, pin=PIN,
-        installed=["156.0.1-beta.33", "157.0-beta.34"],
-        config={"active_version": "browsers/official/157.0-beta.34"},
-    )
-    assert multiversion.get_active_path() == root / "browsers/official/156.0.1-beta.33"
-    assert pkgman.installed_verstr() == "156.0.1-beta.33"
-
-
-def test_a_newer_build_is_not_used_when_the_paired_one_is_missing(tmp_path, monkeypatch):
-    _setup(tmp_path, monkeypatch, pin=PIN, installed=["157.0-beta.34"], config={})
-    assert multiversion.get_active_path() is None
-    with pytest.raises(CamouwolfNotInstalled, match="156.0.1-beta.33"):
-        pkgman.installed_verstr()
-
-
-def test_an_explicit_choice_is_kept_and_warned_about(tmp_path, monkeypatch):
-    root = _setup(
-        tmp_path, monkeypatch, pin=PIN,
-        installed=["156.0.1-beta.33", "157.0-beta.34"],
-        config={"channel": "official/stable", "active_version": "browsers/official/157.0-beta.34"},
-    )
-    assert multiversion.get_active_path() == root / "browsers/official/157.0-beta.34"
-    with pytest.warns(RuntimeWarning, match="v156.0.1-beta.33"):
-        assert pkgman.installed_verstr() == "157.0-beta.34"
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        pkgman.installed_verstr()  # once per process, not per launch
-
-
-def test_an_explicit_choice_of_the_paired_build_does_not_warn(tmp_path, monkeypatch):
-    _setup(
-        tmp_path, monkeypatch, pin=PIN, installed=["156.0.1-beta.33"],
-        config={"pinned": "156.0.1-beta.33", "channel": "official/prerelease",
-                "active_version": "browsers/official/156.0.1-beta.33"},
-    )
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert pkgman.installed_verstr() == "156.0.1-beta.33"
-
-
-def test_without_a_pin_the_channel_logic_is_unchanged(tmp_path, monkeypatch):
-    root = _setup(
-        tmp_path, monkeypatch, pin={}, installed=["156.0.1-beta.33", "157.0-beta.34"],
-        config={"active_version": "browsers/official/157.0-beta.34"},
-    )
-    assert multiversion.get_active_path() == root / "browsers/official/157.0-beta.34"
-
-
-@pytest.mark.parametrize("config,accepts_newer", [({}, False), ({"channel": "official/stable"}, True)])
-def test_the_fetcher_accepts_only_the_paired_asset_by_default(tmp_path, monkeypatch, config, accepts_newer):
-    _setup(tmp_path, monkeypatch, pin=PIN, installed=[], config=config)
-    fetcher = pkgman.CamouwolfFetcher.__new__(pkgman.CamouwolfFetcher)
-    fetcher.repo_config = pkgman.RepoConfig.get_default()
-    fetcher.pattern = fetcher.repo_config.build_pattern(spoof_os="lin", spoof_arch="x86_64")
-    fetcher.installed_sha256 = None
-    fetcher.installed_created_at = None
-
-    def asset(version, build):
-        return {"name": f"camouwolf-{version}-{build}-lin.x86_64.zip",
-                "browser_download_url": f"https://example.invalid/{version}-{build}.zip"}
-
-    assert fetcher.check_asset(asset("156.0.1", "beta.33"), {"prerelease": True}) is not None
-    newer = fetcher.check_asset(asset("157.0", "beta.34"), {"prerelease": False})
-    assert (newer is not None) is accepts_newer
-
-
-@pytest.mark.parametrize("raw,expected", [
-    ("0.5.8", (0, 5, 8)),
-    ("0.5.8b1", (0, 5, 8)),
-    ("0.5.8rc2", (0, 5, 8)),
-    ("0.5.8.dev3", (0, 5, 8)),
-    ("0.5.8-beta.1", (0, 5, 8)),
-    ("^0.5.0", (0, 5, 0)),
-    ("1", (1, 0, 0)),
-])
-def test_prerelease_library_versions_parse_as_their_release(raw, expected):
-    assert pkgman._parse_semver(raw) == expected
-
-
-def test_a_missing_paired_build_is_reported_as_not_installed_not_outdated(tmp_path, monkeypatch):
-    _setup(tmp_path, monkeypatch, pin=PIN, installed=["157.0-beta.34"], config={})
-    with pytest.raises(CamouwolfNotInstalled, match="pairs with"):
-        pkgman.camouwolf_path(download_if_missing=False)
 
 
 # Where a build keeps its executable and version.json on each OS.
@@ -161,14 +67,14 @@ def selected_build(request, tmp_path, monkeypatch):
         path.parent.mkdir(parents=True, exist_ok=True)
     executable.write_text("")
     version_file.write_text(json.dumps({"version": "152.0.4", "build": "beta.31"}))
-    monkeypatch.setattr(pkgman, "OS_NAME", request.param)
+    monkeypatch.setattr(pkgman.PKGMAN, "os_name", request.param)
     monkeypatch.delenv("CAMOUWOLF_EXECUTABLE_PATH", raising=False)
 
     def download(*_args, **_kwargs):
         raise AssertionError("resolved or downloaded the paired build despite `browser`")
 
     # The one way to the paired build: everything else runs for real.
-    monkeypatch.setattr(pkgman, "camouwolf_path", download)
+    monkeypatch.setattr(pkgman.PKGMAN, "browser_path", download)
 
     seen = {}
     real_validate, real_env = utils.validate_config, utils.get_env_vars

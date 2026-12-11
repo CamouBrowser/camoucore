@@ -11,8 +11,10 @@
  * distinction (and keeps integers above 2**53 exact as bigint).
  */
 
+import { comparePyStr } from "../../core/src/pycompat.js";
 import { FileNotFoundError, KeyError, ValueError } from "./exceptions.js";
 
+export { comparePyStr } from "../../core/src/pycompat.js";
 export { KeyError, NotImplementedError, ValueError } from "./exceptions.js";
 
 /** A Python float whose value happens to be integral (1.0, 3.4e38...). */
@@ -117,27 +119,6 @@ export function formatPyFloatRepr(x: number): string {
 	if (exp >= -4 && exp < 16) return sign + fixedNotation(digits, exp);
 	const e = Math.abs(exp).toString().padStart(2, "0");
 	return `${sign}${sciMantissa(digits)}e${exp < 0 ? "-" : "+"}${e}`;
-}
-
-/** Compare two strings by code point, as Python (and UTF-8 bytes) order them. */
-export function comparePyStr(a: string, b: string): number {
-	if (a === b) return 0;
-	const n = Math.min(a.length, b.length);
-	for (let i = 0; i < n; i++) {
-		const ca = a.charCodeAt(i);
-		const cb = b.charCodeAt(i);
-		if (ca === cb) continue;
-		// Surrogates (0xD800-0xDFFF) encode code points above every other
-		// BMP unit, so only the surrogate-vs-high-BMP case reorders.
-		const sa = ca >= 0xd800 && ca <= 0xdfff;
-		const sb = cb >= 0xd800 && cb <= 0xdfff;
-		if (sa !== sb) {
-			if (sa) return cb >= 0xe000 ? 1 : ca - cb;
-			return ca >= 0xe000 ? -1 : ca - cb;
-		}
-		return ca - cb;
-	}
-	return a.length - b.length;
 }
 
 /** type(value).__name__ for a JSON-ish value. */

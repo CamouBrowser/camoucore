@@ -77,14 +77,7 @@ setModelDir(
 	process.env.CAMOUWOLF_FPGEN_DATA || path.join(INSTALL_DIR, "fpgen"),
 );
 
-export const OS_ARCH_MATRIX: Record<string, string[]> = {
-	win: ["x86_64", "i686"],
-	mac: ["x86_64", "arm64"],
-	lin: ["x86_64", "arm64", "i686"],
-};
+export { OS_ARCH_MATRIX } from "../../core/src/launcher/pkgman.js";
 
-export const LAUNCH_FILE: Record<string, string> = {
-	win: "camouwolf.exe",
-	mac: "../MacOS/camouwolf",
-	lin: "camouwolf",
-};
+/** The executable a build launches, by OS (Product.launchFiles). */
+export const LAUNCH_FILE: Record<string, string> = PRODUCT.launchFiles;

@@ -91,14 +91,7 @@ export const LAUNCHER_CONSTANTS: Readonly<LauncherConstants> = loadDataFile(
 // Camoufox keeps the fpgen model in its cache, beside the browsers.
 setModelDir(process.env.CAMOUFOX_FPGEN_DATA || path.join(INSTALL_DIR, "fpgen"));
 
-export const OS_ARCH_MATRIX: Record<string, string[]> = {
-	win: ["x86_64", "i686"],
-	mac: ["x86_64", "arm64"],
-	lin: ["x86_64", "arm64", "i686"],
-};
+export { OS_ARCH_MATRIX } from "../../core/src/launcher/pkgman.js";
 
-export const LAUNCH_FILE: Record<string, string> = {
-	win: "camoufox.exe",
-	mac: "../MacOS/camoufox",
-	lin: "camoufox-bin",
-};
+/** The executable a build launches, by OS (Product.launchFiles). */
+export const LAUNCH_FILE: Record<string, string> = PRODUCT.launchFiles;

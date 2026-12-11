@@ -15,7 +15,7 @@ import requests
 from click.testing import CliRunner
 
 from camoucore.camoufox import __main__ as cli
-from camoucore.camoufox import browser_pin, multiversion, pkgman
+from camoucore.camoufox import browser_pin, pkgman
 from camoucore.camoufox.__version__ import CONSTRAINTS
 
 API = "https://api.github.com/repos/daijro/camoufox/releases"
@@ -44,8 +44,8 @@ def github(monkeypatch):
         return Response(url)
 
     monkeypatch.setattr(pkgman.requests, "get", get)
-    monkeypatch.setattr(pkgman, "_release_interfaces", {})
-    monkeypatch.setattr(pkgman, "OS_NAME", "lin")
+    monkeypatch.setattr(pkgman.PKGMAN, "release_interfaces", {})
+    monkeypatch.setattr(pkgman.PKGMAN, "os_name", "lin")
     monkeypatch.setattr(pkgman.RepoConfig, "get_arch", lambda self, spoof_arch=None: spoof_arch or "x86_64")
     return served, requested
 
@@ -65,8 +65,7 @@ def installs(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "CamoufoxUpdate", Update)
     for name in ("remove_incompatible_data", "ensure_fpgen_model", "download_mmdb"):
         monkeypatch.setattr(cli, name, lambda *a, **k: None)
-    monkeypatch.setattr(multiversion, "REPO_CACHE_FILE", tmp_path / "repo_cache.json")
-    monkeypatch.setattr(multiversion, "CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(pkgman.PKGMAN, "install_dir", tmp_path)
     monkeypatch.setattr(browser_pin.PINS, "own_file", tmp_path / "browser-pin.json")
     return installed
 
