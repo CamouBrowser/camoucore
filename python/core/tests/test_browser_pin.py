@@ -84,6 +84,24 @@ def test_a_browser_repository_package_without_a_pin_file_falls_back_to_the_drive
     assert pins.pin_file() == own
 
 
+def test_an_empty_browser_repository_pin_does_not_hide_the_drivers(pins, tmp_path, monkeypatch):
+    """A browser-repository checkout's `{}` pin, first on sys.path because
+    `python -m <launcher>` ran from the checkout, left a stamped driver
+    unpinned, so `fetch` installed the stable channel's build (camoufox#1186)."""
+    own = _driver_pin(pins, {**PIN, "tag": "v156.0.1-beta.40", "build": "beta.40"})
+    _install_wrapper_pin(pins, tmp_path, monkeypatch, {})
+    assert pins.pin_file() == own
+    assert pins.load_pin().tag == "v156.0.1-beta.40"
+    pins.configs.append({})
+    assert pins.effective_pin().tag == "v156.0.1-beta.40"
+
+
+def test_an_empty_pin_everywhere_pins_nothing(pins, tmp_path, monkeypatch):
+    _driver_pin(pins, {})
+    _install_wrapper_pin(pins, tmp_path, monkeypatch, {})
+    assert pins.load_pin() is None
+
+
 @pytest.mark.parametrize("config,pinned", [
     ({}, True), ({"channel": "official/stable"}, False), ({"pinned": "157.0-beta.34"}, False),
 ])

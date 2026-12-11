@@ -1051,6 +1051,75 @@ def test_a_fetched_build_from_another_firefox_generation_is_refused():
     assert fetched_mismatch("no digits here", "152.0.4")
 
 
+def test_a_fetched_build_other_than_the_pinned_release_is_refused():
+    """camoufox#1186: CI pinned prerelease v159.0-beta.44, fetch installed the
+    stable v159.0-beta.43, and the engine-generation check passed it."""
+    from camou_browser_ci.versions import fetched_build, fetched_tag_mismatch
+
+    assert fetched_build("official/stable/159.0-beta.43 (9315ff33)") == "159.0-beta.43"
+    assert fetched_build("official/stable/158.0.8127.36-alpha.2") == "158.0.8127.36-alpha.2"
+    assert fetched_tag_mismatch("official/prerelease/159.0-beta.44 (abcd1234)", "v159.0-beta.44") is None
+    problem = fetched_tag_mismatch("official/stable/159.0-beta.43 (9315ff33)", "v159.0-beta.44")
+    assert problem and "159.0-beta.43" in problem and "v159.0-beta.44" in problem
+    # Unreadable input fails closed.
+    assert fetched_tag_mismatch("", "v159.0-beta.44")
+    assert fetched_tag_mismatch("official/stable", "v159.0-beta.44")
+
+
+def _site_with_pins(tmp_path, monkeypatch, wrapper, driver):
+    """An installed `camoutest_pin` and `camoucore.camoutest`, each with a pin."""
+    import json
+    import sys
+
+    site = tmp_path / "site"
+    for folder, pin in ((site / "camoutest_pin", wrapper), (site / "camoucore" / "camoutest", driver)):
+        folder.mkdir(parents=True)
+        (folder / "__init__.py").write_text("")
+        (folder / "browser-pin.json").write_text(json.dumps(pin))
+    (site / "camoucore" / "__init__.py").write_text("")
+    monkeypatch.syspath_prepend(str(site))
+    for name in ("camoucore", "camoucore.camoutest", "camoutest_pin"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    return site
+
+
+def test_check_fetched_holds_the_fetch_to_the_installed_drivers_pin(tmp_path, monkeypatch):
+    """With no --pinned-tag, the tag `ci.release stamp` wrote into the installed
+    driver is the one the fetch must have installed; a `{}` pin in the
+    checkout (first on sys.path when run from it) is not the installed pin."""
+    import sys
+
+    from camou_browser_ci import versions
+
+    pin = {"tag": "v152.0.4-beta.31", "repo": "o/b", "repo_name": "Official",
+           "version": "152.0.4", "build": "beta.31"}
+    _site_with_pins(tmp_path, monkeypatch, {}, pin)
+    checkout = tmp_path / "checkout"
+    (checkout / "camoutest_pin").mkdir(parents=True)
+    (checkout / "camoutest_pin" / "__init__.py").write_text("")
+    (checkout / "camoutest_pin" / "browser-pin.json").write_text("{}")
+    monkeypatch.setattr(versions, "REPO_ROOT", checkout)
+    monkeypatch.setattr(sys, "path", [str(checkout)] + sys.path)
+    monkeypatch.setattr(versions, "read_upstream_sh", lambda: {"version": "152.0.4"})
+
+    assert versions.installed_pin_tag() == "v152.0.4-beta.31"
+    # Same generation, other build: what the engine check alone let through.
+    assert versions.main(["--check-fetched", "official/stable/152.0.4-beta.30 (x)"]) == 1
+    assert versions.main(["--check-fetched", "official/prerelease/152.0.4-beta.31 (x)"]) == 0
+    # An explicit tag wins over the installed pin.
+    assert versions.main(["--check-fetched", "official/stable/152.0.4-beta.30 (x)",
+                          "--pinned-tag", "v152.0.4-beta.30"]) == 0
+
+
+def test_check_fetched_without_a_pin_checks_the_generation_only(tmp_path, monkeypatch):
+    from camou_browser_ci import versions
+
+    _site_with_pins(tmp_path, monkeypatch, {}, {})
+    monkeypatch.setattr(versions, "read_upstream_sh", lambda: {"version": "152.0.4"})
+    assert versions.installed_pin_tag() is None
+    assert versions.main(["--check-fetched", "official/stable/152.0.4-beta.30 (x)"]) == 0
+
+
 def test_a_skipped_suite_fails_the_run_unless_it_is_explicitly_allowed(tmp_path):
     """`--allow-skip` is the whole permission, and it is per suite.
 

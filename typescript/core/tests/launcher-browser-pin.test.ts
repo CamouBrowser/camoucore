@@ -52,9 +52,13 @@ describe.each(PRODUCTS)("$name", (product) => {
 	 * own pin at `tmp/driver-pin.json`, and, with `wrapperPin`, the browser
 	 * repository's `<launcher>` package installed in its node_modules.
 	 */
-	function project(opts: { wrapperPin?: object; exportsPin?: boolean }) {
+	function project(opts: {
+		wrapperPin?: object;
+		exportsPin?: boolean;
+		ownPin?: object;
+	}) {
 		const own = path.join(tmp, "driver-pin.json");
-		fs.writeFileSync(own, JSON.stringify(PIN));
+		fs.writeFileSync(own, JSON.stringify(opts.ownPin ?? PIN));
 		const root = path.join(tmp, "project");
 		fs.mkdirSync(root);
 		const pins = new BrowserPins(product, own, path.join(root, "index.js"));
@@ -95,6 +99,23 @@ describe.each(PRODUCTS)("$name", (product) => {
 	it("falls back to the driver's when the package does not export the pin", () => {
 		const { pins, own } = project({ wrapperPin: PIN, exportsPin: false });
 		expect(pins.pinFile()).toBe(own);
+	});
+
+	it("does not let an empty browser repository pin hide the driver's (camoufox#1186)", () => {
+		// A development copy of the browser repository resolved ahead of the
+		// installed package carries `{}`; the driver it runs was stamped with
+		// the release CI tests, and that is what fetch must install.
+		const { pins, own } = project({
+			wrapperPin: {},
+			ownPin: { ...PIN, tag: "v156.0.1-beta.40", build: "beta.40" },
+		});
+		expect(pins.pinFile()).toBe(own);
+		expect(pins.effectivePin({})?.tag).toBe("v156.0.1-beta.40");
+	});
+
+	it("pins nothing when both pins are empty", () => {
+		const { pins } = project({ wrapperPin: {}, ownPin: {} });
+		expect(pins.loadPin()).toBeNull();
 	});
 
 	it.each([

@@ -19,7 +19,8 @@ that package, the driver reads the launcher's own `browser-pin.json`, which
 camoucore's release workflow stamps with the browser its CI tested
 (scripts/browser-release.py stamp). A development checkout carries an empty pin
 (`{}`): nothing is pinned and the channel logic applies unchanged, because
-there is no release to pair with yet.
+there is no release to pair with yet. An empty browser-repository pin never
+hides a driver pin that names a build (pin_file()).
 """
 
 import warnings
@@ -87,13 +88,26 @@ class BrowserPins:
         self.warned = False
 
     def pin_file(self) -> Path:
-        """The browser repository's pin when its package is installed, else the driver's."""
+        """
+        The browser repository's pin when its package is installed and pins a
+        build, else the driver's.
+
+        An empty `<launcher>_pin` (`{}`) is a development checkout of the browser
+        repository, not a choice to run unpinned: it must not hide a driver pin
+        that names a build. `python -m <launcher>` run from that checkout imports
+        the checkout's `<launcher>_pin` ahead of the installed one, so the
+        browser repository's CI, which stamps the installed driver with the
+        release it tests, fetched the stable channel's newest build instead
+        (camoufox#1186).
+        """
         from importlib.resources import files
 
         with suppress(ModuleNotFoundError):
             wrapper = files(self.wrapper_package) / "browser-pin.json"
             if wrapper.is_file():
-                return Path(str(wrapper))
+                path = Path(str(wrapper))
+                if read_pin(path) is not None or read_pin(self.own_file) is None:
+                    return path
         return self.own_file
 
     def load_pin(self, path: Optional[Path] = None) -> Optional[BrowserPin]:
