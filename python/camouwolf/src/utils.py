@@ -49,6 +49,7 @@ from .fingerprints import (
     generate_fingerprint,
     handle_window_size,
     raise_screen_to_modern_floor,
+    reported_cores,
     snap_window_to_device_pixels,
     window_switch_bounds,
 )
@@ -1157,6 +1158,8 @@ def draw_fingerprint(
     language: Optional[str] = None,
     cpu: Optional[Dict[str, str]] = None,
     host_canvas: Optional[Callable[[], Optional[Tuple[str, str]]]] = None,
+    cores: Optional[Callable[[Any], Optional[int]]] = None,
+    fixed_cores: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Draw an fpgen Chrome fingerprint whose GPU the identity may claim.
 
@@ -1173,16 +1176,22 @@ def draw_fingerprint(
     host's OS then claims it where fpgen recorded it beside the other
     constraints, so the canvas is the claimed machine's and needs no farbling
     (draw_identity).
+
+    `cores` maps a record's hardwareConcurrency to the count the launch will
+    report (the host's, unless pinned). A Mac's GPU is checked against that
+    count, not the record's: an Apple Silicon GPU on a 4-core host would claim
+    a Mac no one makes. `fixed_cores` is that count when no record changes it
+    (the host's, unpinned); fpgen then samples only Mac GPUs that fit it.
     """
     if host_canvas and not webgl_config:
-        fingerprint = draw_fingerprint(os, screen, window, None, language, cpu)
+        fingerprint = draw_fingerprint(os, screen, window, None, language, cpu, cores=cores, fixed_cores=fixed_cores)
         host = host_canvas() if fingerprint_os(fingerprint) == OS_NAME else None
         if host not in chrome_gpus(OS_NAMES[OS_NAME]):
             return fingerprint
         # fpgen may have the host's GPU but no machine with it that also fits
         # the screen, window or CPU; the first draw then stands, farbled.
         try:
-            return draw_fingerprint(OS_NAMES[OS_NAME], screen, window, host, language, cpu)
+            return draw_fingerprint(OS_NAMES[OS_NAME], screen, window, host, language, cpu, cores=cores, fixed_cores=fixed_cores)
         except NO_RECORDED_MACHINE:
             return fingerprint
     names = [os] if isinstance(os, str) else list(os or [])
@@ -1219,6 +1228,27 @@ def draw_fingerprint(
                 not coherence.cpu_misfit(value.get('renderer'), None, os_key, *claim) for os_key, claim in claims
             )
 
+    if fixed_cores is not None and (not names or 'mac' in {OS_KEYS.get(name, name) for name in names}):
+        # fpgen hands a predicate the recorded value lowercased.
+        misfits = frozenset(
+            renderer.lower() for _vendor, renderer in chrome_gpus('mac')
+            if coherence.machine_misfit(renderer, 'mac', fixed_cores, None, None)
+        )
+        if misfits:
+            fitting_gpu = gpu
+
+            def gpu(value: Any) -> bool:
+                return fitting_gpu(value) and str(value.get('renderer')).lower() not in misfits
+
+            if cpu is not None and names and not any(
+                gpu({'vendor': vendor.lower(), 'renderer': renderer.lower()})
+                for name in names for vendor, renderer in chrome_gpus(name)
+            ):
+                raise ValueError(
+                    f'cpu={cpu!r}: no Mac with that CPU reports hardwareConcurrency {fixed_cores}, the core '
+                    f'count this launch reports (the host\'s, unless pin_cpu_cores keeps a drawn one)'
+                )
+
     conditions: Dict[str, Any] = {'gpu': gpu}
     if language:
         conditions['languages'] = speaks(language)
@@ -1244,13 +1274,15 @@ def draw_fingerprint(
             continue
         if not readout_names(fingerprint, fingerprint['gpu']['renderer']):
             continue
+        recorded_cores = (fingerprint.get('navigator') or {}).get('hardwareConcurrency')
+        reported = cores(recorded_cores) if cores else None
         if coherence.machine_misfit(
-            fingerprint['gpu']['renderer'], drawn_os, (fingerprint.get('navigator') or {}).get('hardwareConcurrency'),
+            fingerprint['gpu']['renderer'], drawn_os, recorded_cores if reported is None else reported,
             (fingerprint.get('screen') or {}).get('width'), (fingerprint.get('screen') or {}).get('height'),
         ):
             continue
         if cpu is not None and coherence.cpu_misfit(
-            fingerprint['gpu']['renderer'], (fingerprint.get('navigator') or {}).get('hardwareConcurrency'),
+            fingerprint['gpu']['renderer'], recorded_cores if reported is None else reported,
             drawn_os, *coherence.resolve_cpu(cpu, drawn_os),
         ):
             continue
@@ -1367,9 +1399,29 @@ def draw_identity(
         )
         window = None
     if fingerprint is None and 'navigator.userAgent' not in config:
+        # The core count the identity ends up reporting (below), which a drawn
+        # Mac's GPU has to fit.
+        from camoucore.cpu_affinity import supported as can_pin
+
+        if launch is not None:
+            fixed_cores = launch.get('navigator.hardwareConcurrency')
+        elif 'navigator.hardwareConcurrency' in _caller_keys:
+            fixed_cores = config['navigator.hardwareConcurrency']
+        elif not (pin_cpu_cores and can_pin()):
+            fixed_cores = reported_cores(None, can_pin=False)
+        else:
+            fixed_cores = None  # the pinned draw keeps its own count, capped
+
+        def final_cores(drawn: Any) -> Optional[int]:
+            if fixed_cores is not None:
+                return fixed_cores
+            return reported_cores(drawn, can_pin=bool(pin_cpu_cores))
+
         draw = partial(
             draw_fingerprint, os, window=window, webgl_config=webgl_config,
             language=languages[0] if languages else None, cpu=cpu, host_canvas=host_canvas,
+            cores=final_cores,
+            fixed_cores=fixed_cores if isinstance(fixed_cores, int) and not isinstance(fixed_cores, bool) else None,
         )
         try:
             fingerprint = draw(screen or display_bound)

@@ -84,20 +84,20 @@ class Screen:
 PLAUSIBLE_CORE_COUNTS = tuple(LAUNCHER_CONSTANTS['plausibleCoreCounts'])
 
 
-def fix_hardware_concurrency(config: Dict[str, Any], can_pin: Optional[bool] = None) -> None:
-    """navigator.hardwareConcurrency = the host's parallelism, snapped DOWN
-    into PLAUSIBLE_CORE_COUNTS.
+def reported_cores(drawn: Any, can_pin: Optional[bool] = None) -> Optional[int]:
+    """The navigator.hardwareConcurrency a launch reports for a drawn count:
+    the host's parallelism, snapped DOWN into PLAUSIBLE_CORE_COUNTS, or None
+    when the host's count is unknown (the drawn value then stands).
 
     A drawn value that differs from the machine the browser runs on is
     measurable from a page: timing N parallel workers reveals how many cores
     are really usable. So the drawn value is kept only when the browser can be
     pinned to that many cores (cpu_affinity: Linux, Windows, with
-    pin_cpu_cores); otherwise the host's own snapped count is reported. A
-    caller that sets navigator.hardwareConcurrency themselves is left alone.
+    pin_cpu_cores); otherwise the host's own snapped count is reported.
     """
     n = host_cpu_count()
     if not n:
-        return
+        return None
     # The fingerprint's own value survives when the browser can be pinned to
     # that many cores (cpu_affinity: Linux, Windows): reported and measurable
     # then agree by construction, and the identity keeps its diversity. A draw
@@ -112,10 +112,6 @@ def fix_hardware_concurrency(config: Dict[str, Any], can_pin: Optional[bool] = N
     pinnable = _can_pin() and can_pin is not False
 
     cap = int(n)
-    host_allowed = [c for c in PLAUSIBLE_CORE_COUNTS if c <= cap]
-    host_value = host_allowed[-1] if host_allowed else PLAUSIBLE_CORE_COUNTS[0]
-
-    drawn = config.get('navigator.hardwareConcurrency')
     if pinnable and isinstance(drawn, int) and drawn >= 1:
         # The draw is kept for diversity, snapped down into the table and capped
         # by the host so pinning can honour it.
@@ -123,11 +119,18 @@ def fix_hardware_concurrency(config: Dict[str, Any], can_pin: Optional[bool] = N
         allowed = [c for c in PLAUSIBLE_CORE_COUNTS if c <= target]
         # The floor is the table's even on a 1-3 core host: reporting the host's
         # own 1, 2 or 3 would contradict the drawn GPU (see the table above).
-        config['navigator.hardwareConcurrency'] = (
-            allowed[-1] if allowed else PLAUSIBLE_CORE_COUNTS[0]
-        )
-        return
-    config['navigator.hardwareConcurrency'] = host_value
+        return allowed[-1] if allowed else PLAUSIBLE_CORE_COUNTS[0]
+    host_allowed = [c for c in PLAUSIBLE_CORE_COUNTS if c <= cap]
+    return host_allowed[-1] if host_allowed else PLAUSIBLE_CORE_COUNTS[0]
+
+
+def fix_hardware_concurrency(config: Dict[str, Any], can_pin: Optional[bool] = None) -> None:
+    """Set navigator.hardwareConcurrency to what the launch reports
+    (reported_cores). A caller that sets it themselves is left alone by the
+    launcher, which does not call this then."""
+    cores = reported_cores(config.get('navigator.hardwareConcurrency'), can_pin)
+    if cores is not None:
+        config['navigator.hardwareConcurrency'] = cores
 
 
 def draw_device_memory(target_os: str, cores: int, allowed: Callable[[Any], bool]) -> Optional[float]:
