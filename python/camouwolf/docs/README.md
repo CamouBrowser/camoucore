@@ -41,7 +41,7 @@ per machine, whichever launcher fetched them.
 
 | Requirement | Value |
 |---|---|
-| Python | 3.11 or newer |
+| Python | 3.11 to 3.14 |
 | Playwright | below 1.63 (installed as a dependency) |
 
 ## Use

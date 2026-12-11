@@ -33,7 +33,7 @@ browser camoucore's CI tested it with.
 
 | Requirement | Value |
 |---|---|
-| Python | 3.11 or newer |
+| Python | 3.11 to 3.14 |
 | Playwright | below 1.63 (installed as a dependency) |
 | `geoip` extra | needed for `geoip=`; downloads the [GeoIP All-in-One](https://github.com/daijro/geoip-all-in-one) database, refreshed once it is a week old, into `~/.cache/camoucore/geoip` on Linux (camoucore's cache, shared by every launcher built on it) |
 
