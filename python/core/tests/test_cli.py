@@ -221,6 +221,39 @@ def test_the_paired_build_is_fetched_with_one_api_call(launcher, github, install
     assert installs == [("Official", "156.0.1-beta.33", True)]
 
 
+def test_a_checkouts_empty_pin_does_not_turn_a_paired_fetch_into_the_stable_channel(
+    launcher, github, installs, tmp_path, monkeypatch
+):
+    """camoufox#1186: CI stamped the installed driver with prerelease beta.44 and
+    ran `python -m camoufox fetch` from the browser repository's checkout. Its
+    `camoufox_pin/browser-pin.json` (`{}`) came first on sys.path, the pin read
+    as none, and fetch installed the stable channel's newest build, beta.43."""
+    import sys
+
+    served, _ = github
+    launcher.pins.own_file.write_text(json.dumps({
+        "tag": "v156.0.1-beta.34", "repo": "owner/browser", "repo_name": "Official",
+        "version": "156.0.1", "build": "beta.34",
+    }))
+    checkout = tmp_path / "checkout"
+    (checkout / launcher.pins.wrapper_package).mkdir(parents=True)
+    (checkout / launcher.pins.wrapper_package / "__init__.py").write_text("")
+    (checkout / launcher.pins.wrapper_package / "browser-pin.json").write_text("{}")
+    monkeypatch.syspath_prepend(str(checkout))
+    monkeypatch.setitem(sys.modules, launcher.pins.wrapper_package, None)
+    del sys.modules[launcher.pins.wrapper_package]
+    served[f"{API}/tags/v156.0.1-beta.34"] = _release(
+        launcher, served, "v156.0.1-beta.34", "beta.34", prerelease=True
+    )
+    # What the stable channel would have given: an older, stable release.
+    served[API] = [_release(launcher, served, "v156.0.1-beta.33", "beta.33")]
+
+    result = invoke(launcher, "fetch")
+
+    assert result.exit_code == 0, result.output
+    assert installs == [("Official", "156.0.1-beta.34", True)]
+
+
 def test_a_build_without_its_own_tag_is_found_by_syncing(launcher, github, installs):
     """Early alphas were published under other tags (v146-hardware holds 146.0.1-alpha.25)."""
     served, _ = github

@@ -25,9 +25,12 @@ Run:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
+from importlib.machinery import PathFinder
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from .util import (
@@ -229,6 +232,69 @@ def upstream_mismatch(browser_version: Optional[str]) -> Optional[str]:
     )
 
 
+def installed_pin_tag() -> Optional[str]:
+    """The browser release tag the installed launcher is pinned to, or None.
+
+    What `ci.release stamp --browser-tag` wrote before a fetch: the browser
+    repository's `<name>_pin/browser-pin.json` and the driver's own
+    `camoucore/<name>/browser-pin.json`. The browser repository's checkout is
+    left out: its `<name>_pin` is a development copy (`{}`), and the CI step
+    runs from the checkout, so a plain import would find that one first. An
+    empty pin never hides one that names a build, as in the launcher.
+    """
+    name = BROWSER.name
+    search = [p for p in sys.path if Path(p or ".").resolve() != REPO_ROOT.resolve()]
+    folders: List[str] = []
+    spec = PathFinder.find_spec(f"{name}_pin", search)
+    if spec is not None and spec.submodule_search_locations:
+        folders += list(spec.submodule_search_locations)
+    try:
+        driver = importlib.util.find_spec(f"camoucore.{name}")
+    except (ImportError, ValueError):
+        driver = None
+    if driver is not None and driver.submodule_search_locations:
+        folders += list(driver.submodule_search_locations)
+    for folder in folders:
+        try:
+            data = json.loads((Path(folder) / "browser-pin.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        tag = data.get("tag") if isinstance(data, dict) else None
+        if tag:
+            return str(tag)
+    return None
+
+
+def fetched_build(fetched: str) -> Optional[str]:
+    """`<version>-<build>` out of `<launcher> active` (`official/stable/159.0-beta.43 (9315ff33)`)."""
+    words = (fetched or "").split()
+    if not words:
+        return None
+    build = words[0].rsplit("/", 1)[-1].lstrip("v")
+    return build if re.fullmatch(r"\d+(?:\.\d+)*-[A-Za-z]+\.\d+", build) else None
+
+
+def fetched_tag_mismatch(fetched: str, pinned_tag: str) -> Optional[str]:
+    """The fetched build must be exactly the release the driver is pinned to.
+
+    The engine generation alone let a fetch that ignored its pin pass: CI
+    pinned prerelease v159.0-beta.44, fetch installed the stable channel's
+    v159.0-beta.43, the generation (159) agreed, and the patch guards then
+    failed on patches beta.43 does not have (camoufox#1186).
+    """
+    got = fetched_build(fetched)
+    want = pinned_tag.strip().lstrip("v")
+    if got is None:
+        return f"could not read a build out of the fetched browser: {fetched!r}"
+    if got == want:
+        return None
+    return (
+        f"fetched {BROWSER.title} v{got}, but the driver is pinned to {pinned_tag}. "
+        "`fetch` must install exactly the pinned release; a different build is "
+        "not the one this run is meant to test."
+    )
+
+
 def fetched_mismatch(fetched: str, expected: str) -> Optional[str]:
     """The published build must be the engine generation the suite was chosen for.
 
@@ -267,7 +333,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--check-fetched",
         metavar="VERSION",
-        help="fail if this fetched build is a different engine generation than the suite",
+        help="fail if this fetched build is a different engine generation than the suite, "
+        "or not exactly the release the installed driver is pinned to",
+    )
+    parser.add_argument(
+        "--pinned-tag",
+        metavar="TAG",
+        help="with --check-fetched: the release tag the fetch must have installed "
+        "(default: the installed driver's browser pin, if it has one)",
     )
     parser.add_argument(
         "--check-upstream",
@@ -284,6 +357,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             log(problem, level="ERROR")
             return 1
         log(f"fetched build agrees with the suite's engine generation ({major(expected)})")
+        pinned_tag = args.pinned_tag if args.pinned_tag is not None else installed_pin_tag()
+        if not pinned_tag:
+            log("the installed driver pins no browser release; checked the engine generation only")
+            return 0
+        problem = fetched_tag_mismatch(args.check_fetched, pinned_tag)
+        if problem:
+            log(problem, level="ERROR")
+            return 1
+        log(f"fetched build is the pinned release ({pinned_tag})")
         return 0
 
     if args.check_upstream:

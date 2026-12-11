@@ -6,7 +6,8 @@
  * stamped with the one browser release built from the same sources; by default
  * the launcher fetches and launches exactly that build. An explicit user
  * choice (`<launcher> set ...`) is kept, with a warning at launch. A
- * development checkout carries `{}` and pins nothing.
+ * development checkout carries `{}` and pins nothing; an empty browser
+ * repository pin never hides a driver pin that names a build (pinFile()).
  *
  * The browser repository's pin wins: its `<launcher>` npm package depends on
  * exactly one release of this driver and ships `<launcher>_pin/browser-pin.json`
@@ -94,13 +95,25 @@ export class BrowserPins {
 		this.wrapperPin = `${product.name}/${product.name}_pin/browser-pin.json`;
 	}
 
-	/** The browser repository's pin when its package is installed, else the driver's. */
+	/**
+	 * The browser repository's pin when its package is installed and pins a
+	 * build, else the driver's. An empty `<launcher>_pin` (`{}`) is a
+	 * development copy of the browser repository, not a choice to run
+	 * unpinned: it never hides a driver pin that names a build, which made the
+	 * browser repository's CI fetch the stable channel instead of the release
+	 * it stamped into the driver (camoufox#1186; twin of browser_pin.py).
+	 */
 	pinFile = (): string => {
 		try {
 			const wrapper = createRequire(this.deps.resolveFrom).resolve(
 				this.wrapperPin,
 			);
-			if (fs.statSync(wrapper).isFile()) return wrapper;
+			if (
+				fs.statSync(wrapper).isFile() &&
+				(readPin(wrapper) !== null || readPin(this.deps.file) === null)
+			) {
+				return wrapper;
+			}
 		} catch {
 			// Not installed, or it does not export the pin: the driver's own.
 		}
