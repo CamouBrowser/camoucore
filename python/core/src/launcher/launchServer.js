@@ -8,12 +8,18 @@ const path = require('path')
 // internals, whose layout is private and changes between releases: 1.60 bundled
 // lib/browserServerImpl.js away, which broke this script.
 const driverPackage = process.argv[2]
+// The Playwright browser type to launch: the launcher's engine, 'firefox' or 'chromium'.
+const engine = process.argv[3]
 
 let playwright
 try {
     playwright = require(path.join(driverPackage, 'index.js'))
 } catch (error) {
     console.error(`Error loading the Playwright driver from ${driverPackage}:`, error.message)
+    process.exit(1)
+}
+if (!playwright[engine]) {
+    console.error(`The Playwright driver at ${driverPackage} has no browser type ${JSON.stringify(engine)}`)
     process.exit(1)
 }
 
@@ -102,7 +108,7 @@ async function main() {
 
     console.time('Server launched')
     console.info('Launching server...')
-    const browserServer = await playwright.firefox.launchServer(options)
+    const browserServer = await playwright[engine].launchServer(options)
     console.timeEnd('Server launched')
     console.log('Websocket endpoint:\x1b[93m', browserServer.wsEndpoint(), '\x1b[0m')
 

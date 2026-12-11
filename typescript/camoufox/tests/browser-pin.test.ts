@@ -68,84 +68,16 @@ async function setup(opts: {
 	return { pinMod, pkgman, multiversion, exc, root };
 }
 
-describe("the pin file", () => {
-	it.each([
-		"{}",
-		'{"tag": null}',
-		"",
-		"not json",
-	])("an empty or unreadable pin (%j) pins nothing", async (content) => {
-		const { loadPin } = await import("../src/browser-pin.js");
-		const f = path.join(tmp, "p.json");
-		fs.writeFileSync(f, content);
-		expect(loadPin(f)).toBeNull();
-		expect(loadPin(path.join(tmp, "absent.json"))).toBeNull();
-	});
-
-	it("the checked-in pin is empty: only the release workflow writes one", () => {
-		const file = path.resolve(
-			__dirname,
-			"../../../python/camoufox/src/browser-pin.json",
-		);
-		expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toEqual({});
-	});
+it("the checked-in pin is empty: only the release workflow writes one", () => {
+	const file = path.resolve(
+		__dirname,
+		"../../../python/camoufox/src/browser-pin.json",
+	);
+	expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toEqual({});
 });
 
-describe("the browser repository's pin", () => {
-	/**
-	 * A project at `tmp/project` that the pin is resolved from, its own pin at
-	 * `tmp/driver-pin.json`, and, with `exportsPin`, the browser repository's
-	 * `camoufox` package installed in its node_modules.
-	 */
-	async function project(opts: { wrapperPin?: object; exportsPin?: boolean }) {
-		const pinMod = await import("../src/browser-pin.js");
-		const own = path.join(tmp, "driver-pin.json");
-		fs.writeFileSync(own, JSON.stringify(PIN));
-		pinMod.browserPinDeps.file = own;
-		const root = path.join(tmp, "project");
-		fs.mkdirSync(root);
-		pinMod.browserPinDeps.resolveFrom = path.join(root, "index.js");
-		let wrapper = "";
-		if (opts.wrapperPin) {
-			const pkg = path.join(root, "node_modules", "camoufox");
-			fs.mkdirSync(path.join(pkg, "camoufox_pin"), { recursive: true });
-			const exports: Record<string, string> = { ".": "./index.js" };
-			if (opts.exportsPin !== false)
-				exports["./camoufox_pin/browser-pin.json"] =
-					"./camoufox_pin/browser-pin.json";
-			fs.writeFileSync(
-				path.join(pkg, "package.json"),
-				JSON.stringify({ name: "camoufox", version: "1.0.0", exports }),
-			);
-			wrapper = path.join(pkg, "camoufox_pin", "browser-pin.json");
-			fs.writeFileSync(wrapper, JSON.stringify(opts.wrapperPin));
-		}
-		return { pinMod, own, wrapper };
-	}
-
-	it("without its package, the driver's own pin is read", async () => {
-		const { pinMod, own } = await project({});
-		expect(pinMod.pinFile()).toBe(own);
-		expect(pinMod.loadPin()?.tag).toBe(PIN.tag);
-	});
-
-	it("wins over the driver's own pin when its package is installed", async () => {
-		const { pinMod, wrapper } = await project({
-			wrapperPin: { ...PIN, tag: "v156.0.1-beta.40", build: "beta.40" },
-		});
-		expect(fs.realpathSync(pinMod.pinFile())).toBe(fs.realpathSync(wrapper));
-		const pin = pinMod.loadPin();
-		expect([pin?.tag, pin?.build]).toEqual(["v156.0.1-beta.40", "beta.40"]);
-	});
-
-	it("falls back to the driver's when its package does not export the pin", async () => {
-		const { pinMod, own } = await project({
-			wrapperPin: PIN,
-			exportsPin: false,
-		});
-		expect(pinMod.pinFile()).toBe(own);
-	});
-});
+// Reading the pin, and the browser repository's pin winning, are camoucore's:
+// core/tests/launcher-browser-pin.test.ts.
 
 describe("launch", () => {
 	it("uses the paired build even when another is marked active", async () => {

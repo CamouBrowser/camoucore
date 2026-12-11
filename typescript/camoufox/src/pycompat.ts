@@ -11,7 +11,9 @@
  * distinction (and keeps integers above 2**53 exact as bigint).
  */
 
-import { FileNotFoundError } from "./exceptions.js";
+import { FileNotFoundError, KeyError, ValueError } from "./exceptions.js";
+
+export { KeyError, NotImplementedError, ValueError } from "./exceptions.js";
 
 /** A Python float whose value happens to be integral (1.0, 3.4e38...). */
 export class PyFloat {
@@ -397,16 +399,6 @@ export function crc32(data: Uint8Array | string): number {
 /** Python's OSError, for failures Node does not raise as a system error. */
 export class OSError extends Error {
 	name = "OSError";
-}
-
-/** Python's ValueError. */
-export class ValueError extends Error {
-	name = "ValueError";
-}
-
-/** Python's KeyError. */
-export class KeyError extends Error {
-	name = "KeyError";
 }
 
 const PY_ERROR_TESTS = {

@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { LIBRARY_VERSION } from "../src/__version__.js";
 import { FRAME_ORIGIN, VIEWPORT } from "../src/_humanize_playwright.js";
-import { FILL_NEEDS_CLICK } from "../src/driver_defaults.js";
 import { DATA_FILES, LOCAL_DATA } from "../src/paths.js";
 import { prerequisite } from "./prereq.js";
 
@@ -75,6 +74,7 @@ describe("package.json tracks pyproject.toml", () => {
 	});
 });
 
+// driver_defaults FILL_NEEDS_CLICK is camoucore's: core/tests/launcher-parity.test.ts.
 describe("the page scripts are the Python package's, byte for byte", () => {
 	const constant = (file: string, name: string) => {
 		const source = fs.readFileSync(
@@ -88,7 +88,6 @@ describe("the page scripts are the Python package's, byte for byte", () => {
 	};
 
 	it.each([
-		["driver_defaults.py", "FILL_NEEDS_CLICK", FILL_NEEDS_CLICK],
 		["_humanize_playwright.py", "_VIEWPORT", VIEWPORT],
 		["_humanize_playwright.py", "_FRAME_ORIGIN", FRAME_ORIGIN],
 	])("%s %s", (file, name, script) => {

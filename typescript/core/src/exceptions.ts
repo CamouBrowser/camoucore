@@ -110,3 +110,173 @@ export class VirtualDisplayNotSupported extends VirtualDisplayError {
 		this.name = "VirtualDisplayNotSupported";
 	}
 }
+
+/*
+ * Python's builtin errors that the launchers raise, as JS classes, so
+ * pycompat's isPyError and a caller's instanceof match Python's except.
+ */
+
+/** Python's FileNotFoundError: JS has no such class. */
+export class FileNotFoundError extends Error {
+	constructor(message?: string) {
+		super(message ?? "File couldn't be found.");
+		this.name = "FileNotFoundError";
+	}
+}
+
+/** Python's ValueError. */
+export class ValueError extends Error {
+	name = "ValueError";
+}
+
+/** Python's RuntimeError. */
+export class RuntimeError extends Error {
+	name = "RuntimeError";
+}
+
+/** Python's KeyError. */
+export class KeyError extends Error {
+	name = "KeyError";
+}
+
+/** Python's NotImplementedError: an option a launcher refuses rather than ignores. */
+export class NotImplementedError extends Error {
+	name = "NotImplementedError";
+}
+
+/*
+ * The launchers' own errors, raised by the launcher code they share
+ * (launcher/) or by both launchers alike. Each launcher re-exports them from
+ * its exceptions module. The Python hierarchy leans on builtin bases
+ * (FileNotFoundError, ValueError, ...); those above stand in for them.
+ */
+
+/** The launcher's browser is not installed. Each launcher throws its own
+ *  subclass, named for it (CamoufoxNotInstalled, ...). */
+export class BrowserNotInstalled extends FileNotFoundError {
+	constructor(message?: string) {
+		super(message ?? "The browser is not installed.");
+		this.name = "BrowserNotInstalled";
+	}
+}
+
+export class UnsupportedVersion extends Error {
+	constructor(message?: string) {
+		super(message ?? "The browser executable is outdated.");
+		this.name = "UnsupportedVersion";
+	}
+}
+
+export class MissingRelease extends Error {
+	constructor(message?: string) {
+		super(message ?? "A required GitHub release asset is missing.");
+		this.name = "MissingRelease";
+	}
+}
+
+export class UnsupportedArchitecture extends Error {
+	constructor(message?: string) {
+		super(message ?? "The architecture is not supported.");
+		this.name = "UnsupportedArchitecture";
+	}
+}
+
+export class InvalidPropertyType extends Error {
+	constructor(message?: string) {
+		super(message ?? "The property type is invalid.");
+		this.name = "InvalidPropertyType";
+	}
+}
+
+export class InvalidAddonPath extends FileNotFoundError {
+	constructor(message?: string) {
+		super(message ?? "The addon path is invalid.");
+		this.name = "InvalidAddonPath";
+	}
+}
+
+export class InvalidOS extends Error {
+	constructor(message?: string) {
+		super(message ?? "The target OS is invalid.");
+		this.name = "InvalidOS";
+	}
+}
+
+export class GpuDisplayError extends VirtualDisplayError {
+	constructor(message?: string) {
+		super(message ?? "The headless='virtual-gpu' display cannot be used.");
+		this.name = "GpuDisplayError";
+	}
+}
+
+export class NoGpuFound extends GpuDisplayError {
+	constructor(message?: string) {
+		super(message ?? "No GPU render node with a PCI address was found.");
+		this.name = "NoGpuFound";
+	}
+}
+
+export class AmbiguousGpuSelection extends GpuDisplayError {
+	constructor(message?: string) {
+		super(
+			message ?? "Several GPUs match, or several exist and none was named.",
+		);
+		this.name = "AmbiguousGpuSelection";
+	}
+}
+
+export class GpuNotFound extends GpuDisplayError {
+	constructor(message?: string) {
+		super(message ?? "The GPU selector matches no GPU.");
+		this.name = "GpuNotFound";
+	}
+}
+
+export class CannotFindXorg extends GpuDisplayError {
+	constructor(message?: string) {
+		super(message ?? "Xorg cannot be found.");
+		this.name = "CannotFindXorg";
+	}
+}
+
+export class CannotExecuteXorg extends GpuDisplayError {
+	constructor(message?: string) {
+		super(message ?? "Xorg cannot be started, or exited right after starting.");
+		this.name = "CannotExecuteXorg";
+	}
+}
+
+export class GpuVtTakeover extends GpuDisplayError {
+	constructor(message?: string) {
+		super(message ?? "The Xorg server switched the active console VT.");
+		this.name = "GpuVtTakeover";
+	}
+}
+
+export class GpuSoftwareFallback extends GpuDisplayError {
+	constructor(message?: string) {
+		super(message ?? "The browser on a GPU display never rendered on the GPU.");
+		this.name = "GpuSoftwareFallback";
+	}
+}
+
+/** Raised when the browser's required runtime directory cannot be prepared. */
+export class ProfileDirectoryError extends Error {
+	constructor(message?: string, options?: ErrorOptions) {
+		super(
+			message ?? "The browser's runtime directory could not be prepared.",
+			options,
+		);
+		this.name = "ProfileDirectoryError";
+	}
+}
+
+/**
+ * Raised when the launcher writes a config key the browser's properties.json
+ * does not declare. A launcher may raise it only in strict mode
+ * (<LAUNCHER>_STRICT_CONFIG=1) and otherwise report and skip the key, so a
+ * newer library still launches an older build.
+ */
+export class UnknownProperty extends KeyError {
+	name = "UnknownProperty";
+}

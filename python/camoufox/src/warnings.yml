@@ -1,41 +1,13 @@
-navigator: >-
-    Manually setting navigator properties is not recommended.
-    Device information is automatically generated within Camoufox
-    based on the provided `os`.
-
-locale: >-
-    Use the `locale` parameter in Camoufox instead of setting the config manually.
-
-geolocation: >-
-    Please use the `geoip` parameter in Camoufox instead of setting your geolocation manually.
-    This can lead to detection if your target geolocation does not match your IP.
-    Pass `geoip=True` or a target IP (ex: geoip='123.45.67.89') to let Camoufox populate this data for you.
+# The messages only this launcher gives. Those both launchers give are in
+# camoucore (python/core/src/launcher/warnings.yml).
 
 header-ua: >-
     Do not set the header.User-Agent manually. Camoufox will generate a User-Agent for you.
-
-viewport: >-
-    Manually setting screen & window properties is not recommended.
-    Screen dimensions are randomly generated within Camoufox
-    based on the provided screen constraints.
-
-custom_fingerprint: >-
-    Passing your own fingerprint is not recommended.
-    Fingerprints are automatically generated within Camoufox
-    based on the provided `os` and `screen` constraints.
-
-proxy_without_geoip: >-
-    When using a proxy, it is heavily recommended that you pass `geoip=True`.
 
 proxy_http_no_udp: >-
     An HTTP proxy carries no UDP, so WebRTC and HTTP/3 behave as on a machine whose firewall drops all UDP (no
     server-reflexive candidate, STUN that never answers), which sites can tell from an ordinary user.
     Use a SOCKS5 proxy that supports UDP ASSOCIATE (`socks5://...`): WebRTC and HTTP/3 then leave from the proxy's exit.
-
-ipv6_elsewhere: >-
-    This machine's IPv6 address geolocates somewhere other than the IPv4 address the identity was drawn from,
-    so the browser behaves as on an IPv4-only network and sites that only have an IPv6 address will not load.
-    A VPN that tunnels only IPv4 is the usual cause. Use a proxy, or route IPv6 through the VPN as well.
 
 ff_version: >-
     Spoofing the Firefox version will likely lead to detection.
@@ -60,27 +32,12 @@ is_mobile: >-
     than put the page in Responsive Design Mode, which a page can read too.
     Use has_touch, device_scale_factor and viewport for the parts you need.
 
-block_webgl: >-
-    Disabling WebGL is not recommended. Many WAFs will check if WebGL is enabled.
-
 canvas_noise: >-
     Canvas and WebGL readback return random data, as privacy.resistFingerprinting
     does in LibreWolf, Tor Browser and Mullvad Browser. Stock Firefox does not
     do this, so the browser reads as a privacy-hardened Firefox. It is on because
     the identity claims another OS or GPU than this machine's, whose canvas would
     show the real one. Pass `canvas_noise=False` to keep stock canvas behaviour.
-
-gpu_software_rendering: >-
-    The browser on the headless="virtual-gpu" display never rendered on the GPU, so it
-    renders canvas and WebGL in software, which a page can tell from the GPU the
-    identity claims. Pass `require_gpu=True` (the default) to fail the launch instead.
-
-block_images: >-
-    Blocking image requests has been reported to cause detection issues on major WAFs.
-
-custom_fonts_only: >-
-    Disabling OS-specific fonts while spoofing your OS will make your browser fingerprint inconsistent.
-    WAFs can detect this mismatch between your claimed OS and available system fonts.
 
 disable_coop: >-
     Disabling Cross-Origin-Opener-Policy (COOP) handling can potentially be detected by sophisticated WAFs.
@@ -105,10 +62,6 @@ audio_seed_removed: >-
     stock Firefox renders it: stock gives one value per CPU architecture, so noise
     was a tell, not a disguise (ci/tribal-rules.yml: audio-is-not-noised).
 
-humanize_remote: >-
-    humanize runs on a remote browser. Each event myuri plays is a round trip over the network,
-    so network jitter lands between the events. Run the driver next to the browser to avoid it.
-
 addon_not_bundled: >-
     This Camoufox build has no {addon} addon at {path}, so it launches without it.
     Browser releases bundle their default addons; an older release or an unpackaged build does not.
@@ -120,12 +73,6 @@ no_h264_encoder: >-
     WebCodecs reports avc1 encoding unsupported, which Windows Firefox never does.
     Install it (Debian/Ubuntu: `apt install libavcodec60` or the release's libavcodecNN; Fedora: ffmpeg-libs
     from RPM Fusion, which includes libx264).
-
-caller_value_incoherent: >-
-    LEAK: config sets {keys}, which no real machine presents together with the rest of this identity
-    ({detail}). Camoufox launches with the value you passed, but a page that checks these values against each other
-    can tell this browser is not the machine it claims to be. Leave {keys} out of config to have a coherent value drawn.
-    i_know_what_im_doing does not silence this warning.
 
 voices_unread: >-
     This browser build cannot read voices:speechd, so a Linux identity reports no voices.

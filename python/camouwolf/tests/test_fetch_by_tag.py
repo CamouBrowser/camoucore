@@ -68,7 +68,7 @@ def installs(tmp_path, monkeypatch):
         monkeypatch.setattr(cli, name, lambda *a, **k: None)
     monkeypatch.setattr(multiversion, "REPO_CACHE_FILE", tmp_path / "repo_cache.json")
     monkeypatch.setattr(multiversion, "CONFIG_FILE", tmp_path / "config.json")
-    monkeypatch.setattr(browser_pin, "PIN_FILE", tmp_path / "browser-pin.json")
+    monkeypatch.setattr(browser_pin.PINS, "own_file", tmp_path / "browser-pin.json")
     return installed
 
 
