@@ -54,7 +54,16 @@ export function configOf(options: Record<string, any>): Record<string, any> {
 	return JSON.parse(utils.camouConfigBlob(options));
 }
 
+/** The logical CPUs every test's host has. */
+export const DEFAULT_CPU_COUNT = 16;
+
 const deps = utils.utilsDeps;
+// The launch reports the host's core count, and a Mac's GPU is drawn to fit
+// it, so the identities a test draws depended on the machine running it (an
+// Apple Silicon Mac needs 8 cores; CI runners have 4). Tests run as a 16-core
+// host, restoreDeps() included; a test about the host's count sets it again.
+// Twin of the host_cores fixture in python/camouwolf/tests/conftest.py.
+deps.hostCpu = () => ({ cpuCount: DEFAULT_CPU_COUNT });
 const ORIGINAL = { ...deps };
 const ORIGINAL_ADDONS = { ...addons.addonsDeps };
 
@@ -84,7 +93,7 @@ export interface GoldenHost {
 }
 
 export const DEFAULT_HOST: GoldenHost = {
-	cpuCount: 16,
+	cpuCount: DEFAULT_CPU_COUNT,
 	canPin: true,
 	display: [1920, 1080],
 	publicIp: "203.0.113.7",

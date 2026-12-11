@@ -161,31 +161,27 @@ export interface HostCpu {
 }
 
 /**
- * navigator.hardwareConcurrency = the host's parallelism, snapped DOWN into
- * PLAUSIBLE_CORE_COUNTS -- or the fingerprint's own value (snapped, capped by
- * the host) when the browser can be pinned to that many cores.
+ * The navigator.hardwareConcurrency a launch reports for a drawn count: the
+ * host's parallelism, snapped DOWN into PLAUSIBLE_CORE_COUNTS -- or the drawn
+ * value (snapped, capped by the host) when the browser can be pinned to that
+ * many cores. null when the host's count is unknown (the drawn value then
+ * stands).
  *
  * @param canPin false when nothing will pin the browser (launchServer, or
  *   launchOptions used directly); undefined/null: whatever the host supports.
  * @param host overrides for the host probes (tests).
  */
-export function fixHardwareConcurrency(
-	config: Config,
+export function reportedCores(
+	drawn: unknown,
 	canPin?: boolean | null,
 	host: HostCpu = {},
-): void {
+): number | null {
 	const n = "cpuCount" in host ? host.cpuCount : hostCpuCount();
-	if (!n) return;
+	if (!n) return null;
 	const pinnable =
 		(host.canPinHost ?? cpuAffinitySupported()) && canPin !== false;
 
 	const cap = Math.trunc(n);
-	const hostAllowed = PLAUSIBLE_CORE_COUNTS.filter((c) => c <= cap);
-	const hostValue = hostAllowed.length
-		? hostAllowed[hostAllowed.length - 1]
-		: PLAUSIBLE_CORE_COUNTS[0];
-
-	let drawn = config["navigator.hardwareConcurrency"];
 	if (typeof drawn === "boolean") drawn = Number(drawn); // a Python bool is an int
 	if (
 		pinnable &&
@@ -193,14 +189,36 @@ export function fixHardwareConcurrency(
 		Number.isInteger(drawn) &&
 		drawn >= 1
 	) {
+		// The draw is kept for diversity, snapped down into the table and capped
+		// by the host so pinning can honour it.
 		const target = Math.min(drawn, cap);
 		const allowed = PLAUSIBLE_CORE_COUNTS.filter((c) => c <= target);
-		config["navigator.hardwareConcurrency"] = allowed.length
+		return allowed.length
 			? allowed[allowed.length - 1]
 			: PLAUSIBLE_CORE_COUNTS[0];
-		return;
 	}
-	config["navigator.hardwareConcurrency"] = hostValue;
+	const hostAllowed = PLAUSIBLE_CORE_COUNTS.filter((c) => c <= cap);
+	return hostAllowed.length
+		? hostAllowed[hostAllowed.length - 1]
+		: PLAUSIBLE_CORE_COUNTS[0];
+}
+
+/**
+ * Set navigator.hardwareConcurrency to what the launch reports
+ * (reportedCores). A caller that sets it themselves is left alone by the
+ * launcher, which does not call this then.
+ */
+export function fixHardwareConcurrency(
+	config: Config,
+	canPin?: boolean | null,
+	host: HostCpu = {},
+): void {
+	const cores = reportedCores(
+		config["navigator.hardwareConcurrency"],
+		canPin,
+		host,
+	);
+	if (cores !== null) config["navigator.hardwareConcurrency"] = cores;
 }
 
 /**

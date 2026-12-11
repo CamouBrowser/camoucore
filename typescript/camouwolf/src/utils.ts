@@ -76,6 +76,7 @@ import {
 	OS_KEYS,
 	OS_NAMES,
 	raiseScreenToModernFloor,
+	reportedCores,
 	Screen,
 	snapWindowToDevicePixels,
 	windowSwitchBounds,
@@ -1738,6 +1739,12 @@ function noRecordedMachine(err: unknown): boolean {
  * host's OS then claims it where fpgen recorded it beside the other
  * constraints, so the canvas is the claimed machine's and needs no farbling
  * (drawIdentity).
+ *
+ * `cores` maps a record's hardwareConcurrency to the count the launch will
+ * report (the host's, unless pinned). A Mac's GPU is checked against that
+ * count, not the record's: an Apple Silicon GPU on a 4-core host would claim
+ * a Mac no one makes. `fixedCores` is that count when no record changes it
+ * (the host's, unpinned); fpgen then samples only Mac GPUs that fit it.
  */
 export async function drawFingerprint(
 	os: ListOrString | null | undefined,
@@ -1747,6 +1754,8 @@ export async function drawFingerprint(
 	language?: string,
 	cpu?: Record<string, string> | null,
 	hostCanvas?: HostCanvas | null,
+	cores?: ((drawn: unknown) => number | null) | null,
+	fixedCores?: number | null,
 ): Promise<Config> {
 	if (hostCanvas && !webglConfig?.length) {
 		const fingerprint = await drawFingerprint(
@@ -1756,6 +1765,9 @@ export async function drawFingerprint(
 			null,
 			language,
 			cpu,
+			null,
+			cores,
+			fixedCores,
 		);
 		const host =
 			fingerprintOs(fingerprint) === utilsDeps.osName()
@@ -1773,7 +1785,17 @@ export async function drawFingerprint(
 		// fpgen may have the host's GPU but no machine with it that also fits
 		// the screen, window or CPU; the first draw then stands, farbled.
 		try {
-			return await drawFingerprint(hostOs, screen, window, host, language, cpu);
+			return await drawFingerprint(
+				hostOs,
+				screen,
+				window,
+				host,
+				language,
+				cpu,
+				null,
+				cores,
+				fixedCores,
+			);
 		} catch (err) {
 			if (noRecordedMachine(err)) return fingerprint;
 			throw err;
@@ -1836,6 +1858,50 @@ export async function drawFingerprint(
 			);
 	}
 
+	if (
+		fixedCores !== undefined &&
+		fixedCores !== null &&
+		(!names.length || names.some((name) => (OS_KEYS[name] ?? name) === "mac"))
+	) {
+		// fpgen hands a predicate the recorded value lowercased.
+		const misfits = new Set(
+			utilsDeps
+				.chromeGpus("mac")
+				.filter(([, renderer]) =>
+					coherence.machineMisfit(renderer, "mac", fixedCores, null, null),
+				)
+				.map(([, renderer]) => renderer.toLowerCase()),
+		);
+		if (misfits.size) {
+			const fittingGpu = gpu;
+			gpu = (value) =>
+				fittingGpu(value) &&
+				!misfits.has(
+					pyStr(
+						isPlainObject(value) ? (value.renderer ?? null) : null,
+					).toLowerCase(),
+				);
+			if (
+				cpu !== undefined &&
+				cpu !== null &&
+				names.length &&
+				!names.some((name) =>
+					utilsDeps.chromeGpus(name).some(([vendor, renderer]) =>
+						gpu({
+							vendor: vendor.toLowerCase(),
+							renderer: renderer.toLowerCase(),
+						}),
+					),
+				)
+			) {
+				throw new ValueError(
+					`cpu=${pyRepr(cpu)}: no Mac with that CPU reports hardwareConcurrency ${fixedCores}, the core ` +
+						"count this launch reports (the host's, unless pin_cpu_cores keeps a drawn one)",
+				);
+			}
+		}
+	}
+
 	const conditions: Record<string, unknown> = { gpu };
 	if (language) conditions.languages = speaks(language);
 	for (let i = 0; i < MAX_FINGERPRINT_DRAWS; i++) {
@@ -1868,11 +1934,15 @@ export async function drawFingerprint(
 		if (!usableGpu(fingerprint.gpu, drawnOs)) continue;
 		if (!readoutNames(fingerprint, fingerprint.gpu.renderer)) continue;
 		const drawnScreen = pyTruthy(fingerprint.screen) ? fingerprint.screen : {};
+		const recordedCores = navigator.hardwareConcurrency;
+		const reported = cores ? cores(recordedCores) : null;
+		const claimedCores =
+			reported === null || reported === undefined ? recordedCores : reported;
 		if (
 			coherence.machineMisfit(
 				fingerprint.gpu.renderer,
 				drawnOs ?? "",
-				navigator.hardwareConcurrency,
+				claimedCores,
 				drawnScreen.width,
 				drawnScreen.height,
 			)
@@ -1883,7 +1953,7 @@ export async function drawFingerprint(
 			cpu !== null &&
 			coherence.cpuMisfit(
 				fingerprint.gpu.renderer,
-				navigator.hardwareConcurrency,
+				claimedCores,
 				drawnOs ?? "",
 				...coherence.resolveCpu(cpu, drawnOs as TargetOS),
 			)
@@ -2203,6 +2273,25 @@ export async function drawIdentity(
 		(fingerprint === undefined || fingerprint === null) &&
 		!("navigator.userAgent" in config)
 	) {
+		// The core count the identity ends up reporting (below), which a drawn
+		// Mac's GPU has to fit.
+		const hostCpu = utilsDeps.hostCpu();
+		const canPin = hostCpu.canPinHost ?? cpuAffinity.supported();
+		let fixedCores: unknown;
+		if (launch) {
+			fixedCores = launch["navigator.hardwareConcurrency"];
+		} else if (callerKeys.has("navigator.hardwareConcurrency")) {
+			fixedCores = config["navigator.hardwareConcurrency"];
+		} else if (!(pin_cpu_cores && canPin)) {
+			fixedCores = reportedCores(null, false, hostCpu);
+		} else {
+			fixedCores = null; // the pinned draw keeps its own count, capped
+		}
+		const finalCores = (drawn: unknown): number | null => {
+			if (fixedCores !== null && fixedCores !== undefined)
+				return fixedCores as number;
+			return reportedCores(drawn, Boolean(pin_cpu_cores), hostCpu);
+		};
 		const draw = (bound: Screen | null | undefined) =>
 			drawFingerprint(
 				osOption,
@@ -2212,6 +2301,10 @@ export async function drawIdentity(
 				languages?.[0],
 				cpu,
 				hostCanvas,
+				finalCores,
+				typeof fixedCores === "number" && Number.isInteger(fixedCores)
+					? fixedCores
+					: null,
 			);
 		try {
 			fingerprint = await draw(screen ?? displayBound);
