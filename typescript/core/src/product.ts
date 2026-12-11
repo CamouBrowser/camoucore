@@ -8,6 +8,8 @@ import { userCacheDir } from "./host.js";
 
 export interface Engine {
 	readonly name: "firefox" | "chromium";
+	/** How messages name the engine: "Firefox". */
+	readonly title: string;
 	/**
 	 * Xvfb's screen for headless="virtual" until the launcher fits it to the
 	 * identity. Firefox's window size is spoofed, so a 1x1 root is enough;
@@ -29,12 +31,14 @@ export interface Engine {
 
 export const FIREFOX: Engine = {
 	name: "firefox",
+	title: "Firefox",
 	virtualScreen: "1x1x24",
 	launchFiles: { win: "{name}.exe", mac: "../MacOS/{name}", lin: "{name}-bin" },
 	linuxProfileDir: ".{name}",
 };
 export const CHROMIUM: Engine = {
 	name: "chromium",
+	title: "Chromium",
 	virtualScreen: "3840x2160x24",
 	launchFiles: { win: "{name}.exe", mac: "../MacOS/{name}", lin: "{name}" },
 	linuxProfileDir: ".config/{name}",

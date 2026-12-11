@@ -32,6 +32,11 @@ class Engine:
     # configuration directory.
     linux_profile_dir: str
 
+    @property
+    def title(self) -> str:
+        """How messages name the engine: 'Firefox'."""
+        return self.name.title()
+
 
 FIREFOX = Engine(
     'firefox',

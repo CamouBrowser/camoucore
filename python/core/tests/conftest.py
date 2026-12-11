@@ -42,7 +42,7 @@ def isolated_environment(monkeypatch):
 
 @pytest.fixture(params=[('camoutestfox', 'FIREFOX'), ('camoutestwolf', 'CHROMIUM')], ids=['firefox', 'chromium'])
 def launcher(request, tmp_path, monkeypatch):
-    """A launcher's pkgman and multiversion (launchers.py), for a Firefox and a Chromium launcher.
+    """A launcher bound as launchers.py binds it, for a Firefox and a Chromium launcher.
     HOME is tmp_path/home, so an install's profile directory is made there."""
     import camoucore
     from launchers import bind

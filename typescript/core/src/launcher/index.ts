@@ -10,7 +10,10 @@
  *     const PINS = new BrowserPins(PRODUCT, ownFile, import.meta.url);
  *     export const { pinFile, loadPin, effectivePin } = PINS;
  *
- * Bound members are arrow-function fields, so they destructure. Tests of the
+ * Bound members are arrow-function fields, so they destructure. A class the
+ * launcher's users instantiate (FallbackWarning, GpuDisplay) is subclassed in
+ * the launcher with its binding as a static field (`static messages`,
+ * `static virtualGpu`). Tests of the
  * shared behaviour live in core/tests/, run for a Firefox and a Chromium test
  * product (core/tests/launcher.ts).
  *

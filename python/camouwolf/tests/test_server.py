@@ -89,3 +89,11 @@ def test_launch_server_kills_virtual_display_when_launch_fails(
 
     assert len(fake_virtual_display) == 1
     assert fake_virtual_display[0].killed
+
+
+def test_launch_server_refuses_humanize(monkeypatch):
+    from camoucore.camouwolf.humanize import myuri
+
+    monkeypatch.setattr(server, "launch_options", lambda **_: pytest.fail("launched"))
+    with pytest.raises(ValueError, match="launch_server\\(\\) cannot run humanize engines"):
+        server.launch_server(humanize={"mouse": myuri()})

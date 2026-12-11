@@ -2,21 +2,22 @@
  * The driver defaults on playwright-core's real client classes, with no browser:
  * a connection that answers from a fake server, so what these tests read is the
  * protocol messages a browser would get. Against a browser, the behaviour is
- * browser/tests/playwright/patches/driven-fill-paste.py.
+ * browser/tests/playwright/patches/driven-fill-paste.py in each browser
+ * repository. Twin of python/core/tests/test_driver_defaults.py; the client
+ * classes are the same for every engine.
  */
 import { HIT_TEST_JS, SCROLL_PLAN_JS } from "@jwriter20/myuri";
 import { firefox } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	attach as attachHumanize,
-	clock,
-	FRAME_ORIGIN,
-} from "../src/_humanize_playwright.js";
+import { clock, FRAME_ORIGIN } from "../src/launcher/_humanize_playwright.js";
 import {
 	attachDriverDefaults,
 	FILL_NEEDS_CLICK,
-} from "../src/driver_defaults.js";
-import { myuri, raw } from "../src/humanize.js";
+} from "../src/launcher/driver_defaults.js";
+import { Humanizer, myuri, raw } from "../src/launcher/humanize.js";
+import { PRODUCT } from "./launcher.js";
+
+const { attach: attachHumanize } = new Humanizer(PRODUCT, () => ({}));
 
 const HIT_TEST = String(HIT_TEST_JS);
 const BOX = { x: 40, y: 120, width: 200, height: 24 };
@@ -190,7 +191,7 @@ describe("fill clicks first", () => {
 		expect(calls()).toEqual(CLICKED);
 	});
 
-	it("leaves a browser Camoufox did not launch alone", async () => {
+	it("leaves a browser the launcher did not launch alone", async () => {
 		const { frame, handle, calls } = client({ launched: false });
 		await frame.fill("#a", "x");
 		await handle.fill("x");
@@ -208,7 +209,7 @@ describe("screenshot caret", () => {
 		).toEqual(["initial", "hide"]);
 	});
 
-	it("leaves a browser Camoufox did not launch alone", async () => {
+	it("leaves a browser the launcher did not launch alone", async () => {
 		const { handle, sent } = client({ launched: false });
 		await handle.screenshot();
 		expect(sent.find((m) => m.method === "screenshot").params.caret).toBe(

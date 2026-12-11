@@ -1,6 +1,7 @@
 /**
- * A launcher bound to core/src/launcher's pkgman and multiversion, as a real
- * launcher binds them (<launcher>/src/pkgman.ts), for the tests: one per
+ * A launcher bound to core/src/launcher's pkgman and multiversion, its messages
+ * and its virtual-gpu display, as a real launcher binds them
+ * (<launcher>/src/pkgman.ts, gpudisplay.ts), for the tests: one per
  * engine, everything it reads and writes in a temporary directory. Twin of
  * python/core/tests/launchers.py.
  */
@@ -8,7 +9,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { BrowserNotInstalled } from "../src/exceptions.js";
 import { BrowserPins } from "../src/launcher/browser-pin.js";
+import * as coreGpu from "../src/launcher/gpudisplay.js";
 import * as core from "../src/launcher/pkgman.js";
+import { LauncherWarnings } from "../src/launcher/warnings.js";
 import { CHROMIUM, type Engine, FIREFOX, Product } from "../src/product.js";
 
 export const REPOS_YML = `\
@@ -99,6 +102,18 @@ export function bind(tmp: string, name: string, engine: Engine) {
 
 	const root = path.join(tmp, "cache");
 	pkgman.installDir = root;
+
+	const messages = new LauncherWarnings(product, {
+		loadOwn: () => ({}),
+		installedVersion: () => pkgman.installedVerStr(),
+		libraryVersion: "0.0.0",
+	});
+	const virtualGpu = new coreGpu.VirtualGpu(product, messages.loadWarnings);
+
+	class GpuDisplay extends coreGpu.GpuDisplay {
+		static override virtualGpu = virtualGpu;
+	}
+
 	return {
 		product,
 		name,
@@ -112,5 +127,8 @@ export function bind(tmp: string, name: string, engine: Engine) {
 		Fetcher,
 		root,
 		home: path.join(tmp, "home"),
+		messages,
+		virtualGpu,
+		GpuDisplay,
 	};
 }

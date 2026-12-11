@@ -96,3 +96,11 @@ def test_launch_server_passes_only_launch_options_their_defaults(monkeypatch):
     server.launch_server(headless=True)
     assert "persistent_context" not in seen and "telemetry" not in seen
     assert seen["passthrough"] is False
+
+
+def test_launch_server_refuses_humanize(monkeypatch):
+    from camoucore.camoufox.humanize import myuri
+
+    monkeypatch.setattr(server, "launch_options", lambda **_: pytest.fail("launched"))
+    with pytest.raises(ValueError, match="launch_server\\(\\) cannot run humanize engines"):
+        server.launch_server(humanize={"mouse": myuri()})

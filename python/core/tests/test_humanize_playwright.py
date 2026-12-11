@@ -4,11 +4,14 @@ the page wrappers.
 The page here is a fake that records what reaches Playwright and answers
 myuri's page functions from a layout with a vertical scroll. The sequence a
 scenario records is pinned in tests/data/humanize-sequence.json, which the
-TypeScript launcher is held to as well. The browser run is
-browser/tests/playwright/patches/humanize.py.
+TypeScript core is held to as well. The browser run is
+browser/tests/playwright/patches/humanize.py, in each browser repository.
+
+The engines are the same for every launcher; HUMANIZE is a test launcher's
+binding, which only words the messages.
 
 Regenerate the sequence after an intended change with
-    CAMOUWOLF_REGEN_GOLDEN=1 python3 -m pytest python/camouwolf/tests/test_humanize_playwright.py
+    CAMOUCORE_REGEN_GOLDEN=1 python3 -m pytest core/tests/test_humanize_playwright.py
 """
 
 import asyncio
@@ -21,9 +24,12 @@ import pytest
 from myuri.page_functions import HIT_TEST_JS, SCROLL_PLAN_JS
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from camoucore.camouwolf import _humanize_playwright as hp
-from camoucore.camouwolf.driver_defaults import FILL_NEEDS_CLICK
-from camoucore.camouwolf.humanize import CHANNELS, myuri, raw
+from camoucore.launcher import _humanize_playwright as hp
+from camoucore.launcher.driver_defaults import FILL_NEEDS_CLICK
+from camoucore.launcher.humanize import CHANNELS, Humanizer, myuri, raw
+from conftest import PRODUCT
+
+HUMANIZE = Humanizer(PRODUCT, {'humanize_remote': 'humanize runs on a remote browser.'})
 
 SEQUENCE = Path(__file__).resolve().parent / "data" / "humanize-sequence.json"
 VIEWPORT = (1000, 700)
@@ -350,7 +356,7 @@ def attached_page(humanize, is_async=False, seed=7):
     """A page whose channels are raw() except those `humanize` names."""
     browser = FakeBrowser(is_async)
     setting = {**{channel: raw() for channel in CHANNELS}, "seed": seed, **humanize}
-    hp.attach(browser, setting, "linux", is_async=is_async)
+    HUMANIZE.attach(browser, setting, "linux", is_async=is_async)
     return browser, run(browser.rec, browser.new_page())
 
 
@@ -443,7 +449,7 @@ def scenario(is_async):
 @pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
 def test_the_scenario_matches_the_shared_sequence(is_async):
     events = scenario(is_async)
-    if os.environ.get("CAMOUWOLF_REGEN_GOLDEN") and not is_async:
+    if os.environ.get("CAMOUCORE_REGEN_GOLDEN") and not is_async:
         SEQUENCE.write_text(json.dumps({"seed": 1234, "events": events}, indent=1) + "\n")
     assert events == json.loads(SEQUENCE.read_text())["events"]
 
@@ -548,7 +554,7 @@ def test_the_click_before_a_fill_is_myuris():
 
 
 def test_myuri_types_into_the_field_it_selected():
-    browser, page = attached_page({"keyboard": myuri(wpm=200)})
+    browser, page = attached_page({"keyboard": myuri(), "settings": {"typing": {"wpm": 200}}})
     page.fill("#name", "hi")
     kinds = names(browser)
     # With a raw mouse the click before the fill is Playwright's.
@@ -567,6 +573,19 @@ def test_the_stream_follows_the_seed():
         return [e for e in browser.rec.events if e[0] == "mouse.move"]
 
     assert moves(1) == moves(1) != moves(2)
+
+
+def test_the_settings_set_myuris_speed():
+    def moves(settings):
+        total = 0
+        for seed in range(10):
+            browser, page = attached_page({"mouse": myuri(), "settings": settings}, seed=seed)
+            page.mouse.move(900, 600)
+            total += names(browser).count("mouse.move")
+        return total
+
+    # The pointer reports about every 10 ms, so a faster move reports less often.
+    assert moves({"mouse": {"speed_factor": 3}}) < moves({}) / 2
 
 
 # ---- parts and raw() channels ------------------------------------------------------
@@ -656,7 +675,7 @@ def test_popups_and_new_contexts_are_wrapped_and_other_browsers_are_not():
     assert seen == [(1, 2), (3, 4)]
     assert other.rec.events == [["mouse.move", 5, 6]]
     with pytest.raises(ValueError, match="already attached"):
-        hp.attach(browser, {"mouse": myuri()}, "linux", is_async=False)
+        HUMANIZE.attach(browser, {"mouse": myuri()}, "linux", is_async=False)
 
 
 # ---- the setting -----------------------------------------------------------------
@@ -666,13 +685,51 @@ def test_the_sync_api_refuses_an_async_part():
         pass
 
     with pytest.raises(ValueError, match=r"myuri\(move=mover\) is async, but this is the sync API"):
-        hp.check({"mouse": myuri(move=mover)}, is_async=False)
-    hp.check({"mouse": myuri(move=mover)}, is_async=True)
+        HUMANIZE.check({"mouse": myuri(move=mover)}, is_async=False)
+    HUMANIZE.check({"mouse": myuri(move=mover)}, is_async=True)
 
 
-def test_launch_server_refuses_humanize(monkeypatch):
-    from camoucore.camouwolf import server
+# ---- the person a seed draws ---------------------------------------------------------
 
-    monkeypatch.setattr(server, "launch_options", lambda **_: pytest.fail("launched"))
-    with pytest.raises(ValueError, match="launch_server\\(\\) cannot run humanize engines"):
-        server.launch_server(humanize={"mouse": myuri()})
+def actions_of(humanize, seed=7):
+    browser, page = attached_page(humanize, seed=seed)
+    return getattr(page, hp._ACTIONS)
+
+
+def test_the_seed_draws_one_person_around_the_settings():
+    def wpm(seed):
+        return actions_of({"keyboard": myuri()}, seed).settings.typing.wpm
+
+    assert wpm(1) == wpm(1) != wpm(2)
+    # Within settings.variation (0.2) of myuri's default, 80 wpm.
+    assert all(64 <= wpm(seed) <= 96 for seed in range(20))
+
+
+def test_a_keyboard_wpm_is_the_typing_setting():
+    """myuri(wpm=N) on the keyboard, from before "settings", is settings
+    typing.wpm: the same person, the same keys."""
+    by_part = actions_of({"keyboard": myuri(wpm=200)}).settings
+    by_setting = actions_of({"keyboard": myuri(), "settings": {"typing": {"wpm": 200}}}).settings
+    assert by_part == by_setting
+
+    def typed(keyboard, settings):
+        browser, page = attached_page({"keyboard": keyboard, "settings": settings})
+        page.keyboard.type("hello")
+        return browser.rec.events
+
+    assert typed(myuri(wpm=200), {}) == typed(myuri(), {"typing": {"wpm": 200}})
+
+
+def test_no_variation_plays_the_settings_as_given():
+    """With settings.variation 0 the seed draws no traits: myuri runs on the
+    settings as given, pointing with a mouse, as a launcher did before the
+    seed drew a person (Actions with those settings and device='mouse')."""
+    from myuri import Actions, make_rng
+
+    actions = actions_of({"keyboard": myuri(wpm=70), "settings": {"variation": 0}})
+    before = Actions(actions.host, make_rng(7), os="linux", settings={"typing": {"wpm": 70}, "variation": 0},
+                     device="mouse")
+    assert actions.device == before.device == "mouse"
+    # Actions plays its device; settings.scroll.device is only its default.
+    before.settings.scroll.device = "mouse"
+    assert actions.settings == before.settings

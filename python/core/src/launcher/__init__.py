@@ -46,6 +46,10 @@ browser repositories' wrapper packages see no change, and type checkers and
 IDEs follow every name to its definition here. A bound method adds no stack
 frame, so `stacklevel` and warning attribution are what they were.
 
+A class the launcher's users instantiate themselves (FallbackWarning,
+GpuDisplay) is subclassed in the launcher with its binding as a class
+attribute (`messages = MESSAGES`, `virtual_gpu = VIRTUAL_GPU`).
+
 Exceptions shared by the launchers are in camoucore.exceptions; one a
 launcher's users catch by its own name (`<Title>NotInstalled`) stays in the
 launcher and subclasses a core base the shared code catches
@@ -54,7 +58,9 @@ launcher and subclasses a core base the shared code catches
 Tests of shared behavior live in python/core/tests, run against a Firefox and
 a Chromium test product. A launcher's tests patch the bound object
 (`browser_pin.PINS`, `server.SERVER`, `pkgman.PKGMAN`: its `install_dir`
-and `os_name` too) where they used to patch a module global, and keep only what exercises the launcher's own modules.
+and `os_name` too) where they used to patch a module global, or the shared
+module's own global (`camoucore.launcher.gpudisplay.enumerate_gpus`), and
+keep only what exercises the launcher's own modules.
 
 The TypeScript twin is typescript/core/src/launcher/, built the same way.
 """

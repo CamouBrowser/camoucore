@@ -1,6 +1,7 @@
 """
-A launcher bound to camoucore.launcher's pkgman and multiversion, as a real
-launcher binds them (python/<launcher>/src/pkgman.py), for the tests: one per
+A launcher bound to camoucore.launcher's pkgman and multiversion, its messages
+and its virtual-gpu display, as a real launcher binds them
+(python/<launcher>/src/pkgman.py, gpudisplay.py), for the tests: one per
 engine, everything it reads and writes in a temporary directory.
 """
 
@@ -8,7 +9,9 @@ from types import SimpleNamespace
 
 from camoucore import Product
 from camoucore.exceptions import BrowserNotInstalled
+from camoucore.launcher import gpudisplay as core_gpudisplay
 from camoucore.launcher import pkgman as core
+from camoucore.launcher._warnings import LauncherWarnings
 from camoucore.launcher.browser_pin import BrowserPins
 
 REPOS_YML = """\
@@ -51,6 +54,7 @@ def bind(tmp_path, name, engine):
     package.mkdir()
     (package / 'repos.yml').write_text(REPOS_YML)
     (package / 'browser-pin.json').write_text('{}')
+    (package / 'warnings.yml').write_text('{}')
     product = Product(name, name.title(), engine, package=package)
 
     class RepoConfig(core.RepoConfig):
@@ -77,6 +81,14 @@ def bind(tmp_path, name, engine):
 
     Fetcher.pkgman = pkgman
     pkgman.install_dir = tmp_path / 'cache'
+
+    messages = LauncherWarnings(product, installed_version=lambda: pkgman.installed_verstr())
+    virtual_gpu = core_gpudisplay.VirtualGpu(product, messages.data)
+
+    class GpuDisplay(core_gpudisplay.GpuDisplay):
+        pass
+
+    GpuDisplay.virtual_gpu = virtual_gpu
     return SimpleNamespace(
         product=product,
         name=name,
@@ -88,4 +100,7 @@ def bind(tmp_path, name, engine):
         Version=Version,
         Fetcher=Fetcher,
         root=tmp_path / 'cache',
+        messages=messages,
+        virtual_gpu=virtual_gpu,
+        GpuDisplay=GpuDisplay,
     )
