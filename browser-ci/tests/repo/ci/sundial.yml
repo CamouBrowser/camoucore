@@ -1,0 +1,17 @@
+# A browser repository's ci/sundial.yml, for the shared tests. The gate is off,
+# as a repository's is until its deployment serves score mode.
+schema: 1
+enabled: false
+url: https://sundial.example.invalid
+gated_categories:
+  - Identity
+  - Security
+  - JS Engine
+  - Display
+  - Locale
+  - Network
+ungated_categories:
+  - Graphics
+  - Audio
+  - CPU
+min_pass_rate: 0

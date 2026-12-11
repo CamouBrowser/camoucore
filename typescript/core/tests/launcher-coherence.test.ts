@@ -1,0 +1,114 @@
+/**
+ * core/src/launcher/coherence.ts: the rule machinery a launcher binds its
+ * rules to, and the screen rules every engine shares. A launcher's own rules
+ * are its coherence.test.ts.
+ *
+ * Twin of python/core/tests/test_launcher_coherence.py.
+ */
+import { describe, expect, it } from "vitest";
+import {
+	Coherence,
+	changed,
+	checkAvailBounds,
+	checkScreenShape,
+	type Rule,
+	repairAvailBounds,
+	repairScreenOrientation,
+	screenIsImplausible,
+} from "../src/launcher/coherence.js";
+
+const RULES: Rule[] = [
+	{
+		name: "depth",
+		check: (config) => {
+			const depth = config["screen.colorDepth"];
+			return depth !== undefined && depth !== 24 ? `colorDepth ${depth}` : null;
+		},
+		repair: (config) => {
+			config["screen.colorDepth"] = 24;
+			config["screen.pixelDepth"] = 24;
+		},
+		adjusts: ["screen.pixelDepth"],
+	},
+	{ name: "screen-shape", check: checkScreenShape, repair: null },
+	{ name: "avail-bounds", check: checkAvailBounds, repair: repairAvailBounds },
+];
+const COHERENCE = new Coherence(RULES);
+
+describe("the coherence machinery", () => {
+	it("names each broken rule in order", () => {
+		const config = {
+			"screen.colorDepth": 32,
+			"screen.width": 800,
+			"screen.height": 600,
+		};
+		expect(COHERENCE.validate(config, "win")).toEqual([
+			{ rule: "depth", detail: "colorDepth 32", kept: [] },
+			{
+				rule: "screen-shape",
+				detail: "screen 800x600 is smaller than any current desktop panel",
+				kept: [],
+			},
+		]);
+	});
+
+	it("repairs what is determined and reports the rest", () => {
+		const config: Record<string, any> = {
+			"screen.colorDepth": 32,
+			"screen.width": 1080,
+			"screen.height": 1920,
+			"screen.availWidth": 1200,
+			"screen.availHeight": 1880,
+		};
+		const left = COHERENCE.apply(config, "win");
+		expect(config["screen.colorDepth"]).toBe(24);
+		expect(config["screen.pixelDepth"]).toBe(24);
+		expect(config["screen.availWidth"]).toBe(1080);
+		expect(left.map((v) => [v.rule, v.kept])).toEqual([["screen-shape", []]]);
+	});
+
+	it("keeps a caller's value and reports it", () => {
+		const config = { "screen.colorDepth": 32 };
+		const left = COHERENCE.apply(config, "win", new Set(["screen.colorDepth"]));
+		expect(config).toEqual({ "screen.colorDepth": 32 });
+		expect(left.map((v) => [v.rule, v.kept])).toEqual([
+			["depth", ["screen.colorDepth"]],
+		]);
+	});
+
+	it("keeps a caller's adjusted key and still repairs", () => {
+		const config = { "screen.colorDepth": 32, "screen.pixelDepth": 30 };
+		expect(
+			COHERENCE.apply(config, "win", new Set(["screen.pixelDepth"])),
+		).toEqual([]);
+		expect(config).toEqual({
+			"screen.colorDepth": 24,
+			"screen.pixelDepth": 30,
+		});
+	});
+
+	it("names keys added, removed or changed", () => {
+		expect(
+			changed({ a: 1, b: 2 }, { a: 1, c: 3 }, new Set(["a", "b", "c"])),
+		).toEqual(["b", "c"]);
+	});
+
+	it("turns a portrait screen with its available area", () => {
+		const config = {
+			"screen.width": 1080,
+			"screen.height": 1920,
+			"screen.availWidth": 1080,
+			"screen.availHeight": 1880,
+		};
+		expect(screenIsImplausible(config)).toBe(true);
+		expect(repairScreenOrientation(config)).toBe(true);
+		expect(config).toEqual({
+			"screen.width": 1920,
+			"screen.height": 1080,
+			"screen.availWidth": 1880,
+			"screen.availHeight": 1080,
+		});
+		expect(screenIsImplausible(config)).toBe(false);
+		expect(repairScreenOrientation(config)).toBe(false);
+	});
+});

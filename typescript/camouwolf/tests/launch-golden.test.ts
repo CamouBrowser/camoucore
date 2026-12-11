@@ -19,6 +19,10 @@
  *    Math.random() to python-random's seeded stream, and the draws are then
  *    the same ones. A production launch is not reproducible from a seed in
  *    either launcher: this only makes the comparison possible.
+ *  - Option syntax in warnings. A warning names an option as Python writes
+ *    it (persistent_context=True); the npm launcher, whose options are the
+ *    same snake_case keys, as JavaScript does (persistent_context: true).
+ *    jsOptionSyntax() turns the one into the other.
  *  - debug=True's config dump. Python prints pprint(config); the layout of
  *    util.inspect() differs, so only the "[camouwolf] dropped ..." lines of
  *    the output are compared.
@@ -27,6 +31,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as random from "python-random";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { jsOptionSyntax } from "../../core/src/warnings.js";
 import { MODEL } from "./fpgen-setup.js";
 import {
 	BUNDLE,
@@ -124,7 +129,12 @@ describe.skipIf(!MODEL.ok)(
 
 				expect(
 					run.warnings.map((w) => [w.category, portable(w.message)]),
-				).toEqual(golden.warnings);
+				).toEqual(
+					golden.warnings.map(([category, message]) => [
+						category,
+						jsOptionSyntax(message),
+					]),
+				);
 				expect(
 					printed.filter((line) => line.startsWith("[camouwolf]")),
 				).toEqual(golden.stdout);

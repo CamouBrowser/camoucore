@@ -293,7 +293,7 @@ describe("test_launch_environment: prefs", () => {
 		it("without the flag it warns and names the flag", async () => {
 			const caught = await launchWith({});
 			expect(caught).toHaveLength(1);
-			expect(caught[0].message).toContain("pass `i_know_what_im_doing=True`");
+			expect(caught[0].message).toContain("pass `i_know_what_im_doing: true`");
 		});
 	});
 
@@ -1055,8 +1055,8 @@ describe("test_humanize", () => {
 			'humanize["mouse"]: myuri({ type }) is not a mouse part',
 		],
 		[
-			{ keyboard: { engine: "myuri", options: { wpm: 70 } } },
-			"myuri() has no part 'wpm'",
+			{ mouse: { engine: "myuri", options: { wpm: 70 } } },
+			'humanize["mouse"]: myuri({ wpm }) is not a mouse part',
 		],
 		[{ settings: 70 }, "humanize.settings must be an object"],
 		[

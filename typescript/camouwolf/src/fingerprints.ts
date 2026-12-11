@@ -10,17 +10,38 @@
  * TypeScript twin of python/camouwolf/src/fingerprints.py.
  */
 
-import { generate, InvalidConstraints } from "fpgen-js";
-import * as random from "python-random";
 import {
-	supported as cpuAffinitySupported,
-	hostCoreCount,
-} from "../../core/src/cpu_affinity.js";
+	generate,
+	InvalidConstraints,
+	RestrictiveConstraints,
+	type TraceResult,
+	trace,
+} from "fpgen-js";
+import * as random from "python-random";
+import { supported as cpuAffinitySupported } from "../../core/src/cpu_affinity.js";
+import {
+	FPGEN_OS,
+	handleScreenXY,
+	handleWindowSize,
+	hostCpuCount,
+	SOFTWARE_RENDERERS,
+} from "../../core/src/launcher/fingerprints.js";
 import { type OsKey, retargetUserAgent, uaOs } from "./clienthints.js";
 import { ValueError } from "./exceptions.js";
 import { LAUNCHER_CONSTANTS, loadDataFile } from "./paths.js";
 import { isPlainObject, num, pyStr, pyStrRepr, pyTruthy } from "./pycompat.js";
 import { webglIdentity } from "./webgl.js";
+
+export {
+	clampScreenToDisplay,
+	clampWindowDimensions,
+	FPGEN_OS,
+	handleScreenXY,
+	handleWindowSize,
+	hostCpuCount,
+	MODERN_SCREEN_FLOOR,
+	raiseScreenToModernFloor,
+} from "../../core/src/launcher/fingerprints.js";
 
 type Config = Record<string, any>;
 
@@ -45,21 +66,6 @@ export function platformToOs(platform: string): string {
 	if (platform.startsWith("Mac")) return "macos";
 	if (platform.startsWith("Win")) return "windows";
 	return "linux";
-}
-
-/** fpgen's OS names, from Camouwolf's. */
-export const FPGEN_OS: Readonly<Record<string, string>> = {
-	lin: "Linux",
-	linux: "Linux",
-	mac: "macOS",
-	macos: "macOS",
-	win: "Windows",
-	windows: "Windows",
-};
-
-/** Python dict.get(key, default): the default only when the key is absent. */
-function get(config: Config, key: string, dflt: any = undefined): any {
-	return Object.hasOwn(config, key) ? config[key] : dflt;
 }
 
 function isNone(value: unknown): boolean {
@@ -138,11 +144,6 @@ export class Screen {
 	}
 }
 
-/** Logical CPUs this process may actually run on (cgroup/affinity aware). */
-export function hostCpuCount(): number | null {
-	return hostCoreCount() || null;
-}
-
 /**
  * Core counts real desktop machines ship with, from the recorded presets. 2 is
  * excluded although the scraped corpus has it: no Apple Silicon part has fewer
@@ -160,31 +161,27 @@ export interface HostCpu {
 }
 
 /**
- * navigator.hardwareConcurrency = the host's parallelism, snapped DOWN into
- * PLAUSIBLE_CORE_COUNTS -- or the fingerprint's own value (snapped, capped by
- * the host) when the browser can be pinned to that many cores.
+ * The navigator.hardwareConcurrency a launch reports for a drawn count: the
+ * host's parallelism, snapped DOWN into PLAUSIBLE_CORE_COUNTS -- or the drawn
+ * value (snapped, capped by the host) when the browser can be pinned to that
+ * many cores. null when the host's count is unknown (the drawn value then
+ * stands).
  *
  * @param canPin false when nothing will pin the browser (launchServer, or
  *   launchOptions used directly); undefined/null: whatever the host supports.
  * @param host overrides for the host probes (tests).
  */
-export function fixHardwareConcurrency(
-	config: Config,
+export function reportedCores(
+	drawn: unknown,
 	canPin?: boolean | null,
 	host: HostCpu = {},
-): void {
+): number | null {
 	const n = "cpuCount" in host ? host.cpuCount : hostCpuCount();
-	if (!n) return;
+	if (!n) return null;
 	const pinnable =
 		(host.canPinHost ?? cpuAffinitySupported()) && canPin !== false;
 
 	const cap = Math.trunc(n);
-	const hostAllowed = PLAUSIBLE_CORE_COUNTS.filter((c) => c <= cap);
-	const hostValue = hostAllowed.length
-		? hostAllowed[hostAllowed.length - 1]
-		: PLAUSIBLE_CORE_COUNTS[0];
-
-	let drawn = config["navigator.hardwareConcurrency"];
 	if (typeof drawn === "boolean") drawn = Number(drawn); // a Python bool is an int
 	if (
 		pinnable &&
@@ -192,79 +189,78 @@ export function fixHardwareConcurrency(
 		Number.isInteger(drawn) &&
 		drawn >= 1
 	) {
+		// The draw is kept for diversity, snapped down into the table and capped
+		// by the host so pinning can honour it.
 		const target = Math.min(drawn, cap);
 		const allowed = PLAUSIBLE_CORE_COUNTS.filter((c) => c <= target);
-		config["navigator.hardwareConcurrency"] = allowed.length
+		return allowed.length
 			? allowed[allowed.length - 1]
 			: PLAUSIBLE_CORE_COUNTS[0];
-		return;
 	}
-	config["navigator.hardwareConcurrency"] = hostValue;
-}
-
-/** Enforce inner <= outer <= avail <= screen on both axes. */
-export function clampWindowDimensions(config: Config): void {
-	for (const axis of ["Width", "Height"]) {
-		const screen = config[`screen.${axis.toLowerCase()}`];
-		const avail = config[`screen.avail${axis}`];
-		const outer = config[`window.outer${axis}`];
-		const inner = config[`window.inner${axis}`];
-
-		// avail must not exceed screen
-		if (pyTruthy(screen) && pyTruthy(avail) && num(avail) > num(screen)) {
-			config[`screen.avail${axis}`] = screen;
-		}
-		const availClamped = get(config, `screen.avail${axis}`, screen);
-
-		// outer must not exceed avail (or screen if avail is unknown)
-		const outerCap = !isNone(availClamped) ? availClamped : screen;
-		if (pyTruthy(outer) && pyTruthy(outerCap) && num(outer) > num(outerCap)) {
-			const chrome = pyTruthy(inner) ? Math.max(0, num(outer) - num(inner)) : 0;
-			config[`window.outer${axis}`] = outerCap;
-			if (pyTruthy(inner))
-				config[`window.inner${axis}`] = Math.max(1, num(outerCap) - chrome);
-		}
-
-		// inner must not exceed outer
-		const outerClamped = get(config, `window.outer${axis}`, outer);
-		const innerNow = config[`window.inner${axis}`];
-		if (
-			pyTruthy(innerNow) &&
-			pyTruthy(outerClamped) &&
-			num(innerNow) > num(outerClamped)
-		) {
-			config[`window.inner${axis}`] = outerClamped;
-		}
-	}
+	const hostAllowed = PLAUSIBLE_CORE_COUNTS.filter((c) => c <= cap);
+	return hostAllowed.length
+		? hostAllowed[hostAllowed.length - 1]
+		: PLAUSIBLE_CORE_COUNTS[0];
 }
 
 /**
- * Shrink screen.width/height down to the bounds of the real display, keeping
- * the taskbar delta. Run clampWindowDimensions afterwards.
+ * Set navigator.hardwareConcurrency to what the launch reports
+ * (reportedCores). A caller that sets it themselves is left alone by the
+ * launcher, which does not call this then.
  */
-export function clampScreenToDisplay(
+export function fixHardwareConcurrency(
 	config: Config,
-	maxWidth: number | null | undefined,
-	maxHeight: number | null | undefined,
+	canPin?: boolean | null,
+	host: HostCpu = {},
 ): void {
-	for (const [axis, cap] of [
-		["width", maxWidth],
-		["height", maxHeight],
-	] as const) {
-		const screen = config[`screen.${axis}`];
-		if (!(pyTruthy(screen) && pyTruthy(cap)) || num(screen) <= (cap as number))
-			continue;
-		const availKey =
-			axis === "width" ? "screen.availWidth" : "screen.availHeight";
-		const avail = config[availKey];
-		config[`screen.${axis}`] = cap;
-		if (pyTruthy(avail)) {
-			config[availKey] = Math.max(
-				1,
-				(cap as number) - Math.max(0, num(screen) - num(avail)),
-			);
+	const cores = reportedCores(
+		config["navigator.hardwareConcurrency"],
+		canPin,
+		host,
+	);
+	if (cores !== null) config["navigator.hardwareConcurrency"] = cores;
+}
+
+/**
+ * navigator.deviceMemory drawn from fpgen's records of Chrome on this OS with
+ * this many cores, among the values `allowed` accepts.
+ *
+ * The launch replaces the drawn core count with the host's, so the record's
+ * memory belongs to another machine. With no record at that core count the
+ * OS's own spread is used; null when nothing recorded is allowed.
+ */
+export function drawDeviceMemory(
+	targetOs: string,
+	cores: number,
+	allowed: (value: unknown) => boolean,
+): number | null {
+	for (const conditions of [{ "navigator.hardwareConcurrency": cores }, {}]) {
+		let traced: TraceResult[];
+		try {
+			traced = trace("navigator.deviceMemory", {
+				browser: "Chrome",
+				os: FPGEN_OS[targetOs],
+				...conditions,
+			}) as TraceResult[];
+		} catch (err) {
+			if (err instanceof RestrictiveConstraints) continue;
+			throw err;
+		}
+		const choices = traced
+			.filter((t) => allowed(t.value))
+			.map((t): [number, number] => [t.value as number, t.probability])
+			.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+		if (choices.length) {
+			let point =
+				random.random() * choices.reduce((total, [, p]) => total + p, 0);
+			for (const [value, probability] of choices) {
+				point -= probability;
+				if (point < 0) return value;
+			}
+			return choices[choices.length - 1][0];
 		}
 	}
+	return null;
 }
 
 /** Keep the window box inside the screen: 0 <= screenX/Y <= screen - outer. */
@@ -398,42 +394,77 @@ export function windowSwitchBounds(
 	return [position, size];
 }
 
-/** The smallest screen mainstream hardware still ships. */
-export const MODERN_SCREEN_FLOOR: readonly [number, number] = [1366, 768];
+/**
+ * The notched MacBook panels' scaled resolutions and the 24" iMac's default,
+ * which only Apple Silicon Macs have, as "WxH".
+ */
+export const APPLE_SILICON_PANELS: ReadonlySet<string> = new Set(
+	Object.values(LAUNCHER_CONSTANTS.appleSiliconPanels).flatMap((panels) =>
+		panels.map(([width, height]) => `${width}x${height}`),
+	),
+);
 
 /**
- * Lift netbook-era screen geometry to the modern floor, keeping the
- * screen-to-avail gaps. Call BEFORE clampScreenToDisplay.
+ * The screens a Mac reports, as "WxH": the sizes fpgen records for Chrome on
+ * macOS, less the Windows-laptop panels a Mac never has built in (1366x768
+ * and everything under the floor), plus the scaled modes of Apple's own panels.
  */
-export function raiseScreenToModernFloor(config: Config): void {
-	const [minW, minH] = MODERN_SCREEN_FLOOR;
-	const sw = config["screen.width"];
-	const sh = config["screen.height"];
-	if (!(pyTruthy(sw) && pyTruthy(sh)) || (num(sw) >= minW && num(sh) >= minH))
-		return;
+export const MAC_SCREEN_SIZES: ReadonlySet<string> = new Set([
+	...LAUNCHER_CONSTANTS.macScreenSizes.map(([w, h]) => `${w}x${h}`),
+	...APPLE_SILICON_PANELS,
+]);
 
-	// Measure the gaps before mutating, or they get folded into themselves.
-	const aw = config["screen.availWidth"];
-	const ah = config["screen.availHeight"];
-	const gapW = pyTruthy(aw) ? num(sw) - num(aw) : null;
-	const gapH = pyTruthy(ah) ? num(sh) - num(ah) : null;
-
-	const newW = Math.max(num(sw), minW);
-	const newH = Math.max(num(sh), minH);
-	config["screen.width"] = newW;
-	config["screen.height"] = newH;
-	if (gapW !== null)
-		config["screen.availWidth"] = Math.max(1, newW - Math.max(0, gapW));
-	if (gapH !== null)
-		config["screen.availHeight"] = Math.max(1, newH - Math.max(0, gapH));
+/**
+ * Put a Mac identity on the Mac screen nearest its own that fits the display.
+ *
+ * The floor, a zoomed ratio's rescale and the display clamp each move a
+ * screen to a size of their own making, and on a Mac that is a size no Mac
+ * reports. Keeps the menu-bar and Dock gaps (screen - avail). The notched
+ * panels' modes are only offered to an Apple Silicon GPU, the one Mac they
+ * come in. With no Mac screen inside the display the screen is left to
+ * clampScreenToDisplay, and the coherence check reports it.
+ */
+export function fitMacScreen(
+	config: Config,
+	maxWidth: number | null | undefined,
+	maxHeight: number | null | undefined,
+	renderer?: string | null,
+): void {
+	const width = config["screen.width"];
+	const height = config["screen.height"];
+	if (!(pyTruthy(width) && pyTruthy(height))) return;
+	const appleSilicon = pyStr(renderer ?? "").includes("Apple M");
+	const fits = [...MAC_SCREEN_SIZES]
+		.filter((size) => appleSilicon || !APPLE_SILICON_PANELS.has(size))
+		.map((size) => size.split("x").map(Number) as [number, number])
+		.filter(
+			([w, h]) =>
+				(!maxWidth || w <= maxWidth) && (!maxHeight || h <= maxHeight),
+		);
+	const [w0, h0] = [num(width), num(height)];
+	if (!fits.length || fits.some(([w, h]) => w === w0 && h === h0)) return;
+	const distance = ([w, h]: [number, number]) =>
+		Math.abs(w - w0) + Math.abs(h - h0);
+	const [newW, newH] = fits.reduce((best, size) =>
+		distance(size) < distance(best) ||
+		(distance(size) === distance(best) && size[0] * size[1] > best[0] * best[1])
+			? size
+			: best,
+	);
+	for (const [axis, old, next] of [
+		["Width", w0, newW],
+		["Height", h0, newH],
+	] as const) {
+		const avail = config[`screen.avail${axis}`];
+		config[`screen.${axis.toLowerCase()}`] = next;
+		if (pyTruthy(avail)) {
+			config[`screen.avail${axis}`] = Math.max(
+				1,
+				next - Math.max(0, old - num(avail)),
+			);
+		}
+	}
 }
-
-const SOFTWARE_RENDERERS: readonly string[] = [
-	"llvmpipe",
-	"Microsoft Basic Render Driver",
-	"SwiftShader",
-	"Generic Renderer",
-];
 
 /**
  * Whether `renderer` is a software rasterizer rather than real hardware.
@@ -739,38 +770,6 @@ function castToProperties(
 	}
 }
 
-/** Sets window.screenY based on the generated screenX value. */
-export function handleScreenXY(
-	camouwolfData: Config,
-	fingerprint: Record<string, any>,
-): void {
-	// Skip if manually provided
-	if ("window.screenY" in camouwolfData) return;
-	const screen = pyTruthy(fingerprint.screen) ? fingerprint.screen : {};
-	const window = pyTruthy(fingerprint.window) ? fingerprint.window : {};
-	// Default screenX to 0 if not provided
-	const screenX = window.screenX;
-	if (!pyTruthy(screenX)) {
-		camouwolfData["window.screenX"] = 0;
-		camouwolfData["window.screenY"] = 0;
-		return;
-	}
-	// If screenX is within [-50, 50], use the same value for screenY
-	const x = num(screenX);
-	if (Number.isInteger(x) && x >= -50 && x <= 50) {
-		camouwolfData["window.screenY"] = screenX;
-		return;
-	}
-	// The generator thinks the browser is windowed. Randomly generate a screenY.
-	const screenY =
-		num(pyTruthy(screen.availHeight) ? screen.availHeight : 0) -
-		num(pyTruthy(window.outerHeight) ? window.outerHeight : 0);
-	if (screenY === 0) camouwolfData["window.screenY"] = 0;
-	else if (screenY > 0)
-		camouwolfData["window.screenY"] = random.randrange(0, screenY);
-	else camouwolfData["window.screenY"] = random.randrange(screenY, 0);
-}
-
 /** The OS key ('win', 'mac', 'lin') an fpgen fingerprint was recorded on. */
 export function fingerprintOs(fingerprint: Record<string, any>): OsKey | null {
 	const navigator = pyTruthy(fingerprint.navigator)
@@ -824,44 +823,6 @@ export function fromFpgen(
 		if (fonts) camouwolfData.fonts = fonts;
 	}
 	return camouwolfData;
-}
-
-/** Sets a custom outer window size and centers it in the screen (in place). */
-export function handleWindowSize(
-	fp: Record<string, any>,
-	outerWidth: number,
-	outerHeight: number,
-): void {
-	fp.screen ??= {};
-	fp.window ??= {};
-	const screen = fp.screen;
-	const window = fp.window;
-
-	// Center the window on the screen
-	window.screenX =
-		(window.screenX || 0) +
-		Math.floor(((screen.width || outerWidth) - outerWidth) / 2);
-	window.screenY = Math.floor(
-		((screen.height || outerHeight) - outerHeight) / 2,
-	);
-
-	// Update inner dimensions if set
-	if (pyTruthy(window.innerWidth)) {
-		window.innerWidth = Math.max(
-			outerWidth - (window.outerWidth || 0) + window.innerWidth,
-			0,
-		);
-	}
-	if (pyTruthy(window.innerHeight)) {
-		window.innerHeight = Math.max(
-			outerHeight - (window.outerHeight || 0) + window.innerHeight,
-			0,
-		);
-	}
-
-	// Set outer dimensions
-	window.outerWidth = outerWidth;
-	window.outerHeight = outerHeight;
 }
 
 export interface GenerateFingerprintOptions {

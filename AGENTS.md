@@ -110,12 +110,32 @@ browser's repository.
 |---|---|
 | `python/` | PyPI `camoucore` (`pyproject.toml`). `core/` is the package `camoucore`, each `<launcher>/` the subpackage `camoucore.<launcher>` with its data files; each part has `src/` and `tests/`, a launcher also `docs/` and `scripts/`. |
 | `typescript/` | npm `camoucore` (`package.json`). The same parts: `core/src/` (with `mcp/`, the MCP server), `<launcher>/src/` (`cli.ts` is the bin a wrapper runs), each with `tests/` and `docs/`, a launcher's `scripts/` (goldens, e2e); `scripts/` builds and checks the package. |
+| `browser-ci/` | The browser repositories' shared CI pipeline (`camou_browser_ci`): not part of either package; see "The browsers' shared CI". |
 | `scripts/` | `set-version.py`, `browser-release.py`, `install-driver.sh`, `check-test-inputs.sh`, `smoke/`. |
 | `.github/` | `tests.yml`, `release.yml` and the actions they share. |
 
 The launchers' public names (`import camoufox`, the `camoufox` CLI and
 packages) belong to the browser repositories' wrappers; inside camoucore a
 launcher keeps its env vars, cache directory and `Product` name.
+
+## The browsers' shared CI
+
+The stages both browser repositories run the same way live once, in
+`browser-ci/src/camou_browser_ci/`: the results files and the summary,
+Playwright suite selection and setup, the pytest and JUnit plumbing, the sundial
+stealth gate, the skiplist and shards, and the wrapper checks
+(`check_no_driver`, `check_wrapper`). A browser repository's `ci/_util.py`
+registers its `Browser` (name, engine, hooks for what only it knows: where its
+binary is, how its suite interpreter gets the launcher, how it opens sundial),
+and its `ci/<stage>.py` files are entry points onto these modules.
+
+It is not published. A browser repository fetches `browser-ci/` at the full
+commit its `ci/browser-ci-ref` names (`ci/_bootstrap.py`, a byte-for-byte copy
+of `bootstrap.py`), so a change here reaches it when that repository moves the
+ref, in a pull request whose CI tests the change. Engine differences are data
+on `Engine` in `config.py`. Tests: `pip install -e browser-ci[test]`, then
+`pytest browser-ci/tests` once per engine (`BROWSER_CI_ENGINE=firefox` and
+`chromium`), against a skeleton repository in `browser-ci/tests/repo/`.
 
 ## Adding a launcher
 
@@ -140,9 +160,10 @@ data entries:
 5. Read the browser repository's pin first: `browser_pin.py` and
    `browser-pin.ts` prefer `<name>_pin/browser-pin.json` from that
    repository's `<name>` wrapper (RELEASING.md, "The browser ships first").
-6. List its public modules in RELEASING.md, "The wrapper packages"
-   (`python/<name>/tests/test_wrapper_contract.py` checks the list), and delete the
-   launcher's copies of anything camoucore now holds.
+6. Give it a `python/<name>/tests/test_wrapper_contract.py` like the others'
+   (RELEASING.md, "The wrapper packages"), and delete the launcher's copies of
+   anything camoucore now holds. Its browser repository's CI runs on
+   `browser-ci/` with a `Browser` of its own ("The browsers' shared CI").
 
 CI's matrices, the integration job, the release, `check:pack` and
 `install-driver.sh` then include it with no further change.

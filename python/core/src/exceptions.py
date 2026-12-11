@@ -128,3 +128,147 @@ class FpgenModelError(RuntimeError):
     ...
 
 
+
+
+# The launchers' own errors, raised by the launcher code they share
+# (camoucore.launcher) or by both launchers alike. Each launcher re-exports them
+# from its exceptions module.
+
+
+class BrowserNotInstalled(FileNotFoundError):
+    """
+    Raised when the launcher's browser is not installed. Each launcher raises
+    its own subclass, named for it (CamoufoxNotInstalled, ...).
+    """
+
+    ...
+
+
+class UnsupportedVersion(Exception):
+    """
+    Raised when the browser executable is outdated.
+    """
+
+    ...
+
+
+class MissingRelease(Exception):
+    """
+    Raised when a required GitHub release asset is missing.
+    """
+
+    ...
+
+
+class UnsupportedArchitecture(Exception):
+    """
+    Raised when the architecture is not supported.
+    """
+
+    ...
+
+
+class InvalidPropertyType(Exception):
+    """
+    Raised when the property type is invalid.
+    """
+
+    ...
+
+
+class InvalidAddonPath(FileNotFoundError):
+    """
+    Raised when the addon path is invalid.
+    """
+
+    ...
+
+
+class InvalidOS(ValueError):
+    """
+    Raised when the target OS is invalid.
+    """
+
+    ...
+
+
+class GpuDisplayError(VirtualDisplayError):
+    """
+    Raised when the headless='virtual-gpu' display cannot be used.
+    """
+
+    ...
+
+
+class NoGpuFound(GpuDisplayError):
+    """
+    Raised when no GPU render node with a PCI address is found.
+    """
+
+    ...
+
+
+class AmbiguousGpuSelection(GpuDisplayError):
+    """
+    Raised when several GPUs match, or several exist and none was named.
+    """
+
+    ...
+
+
+class GpuNotFound(GpuDisplayError):
+    """
+    Raised when the GPU selector matches no GPU.
+    """
+
+    ...
+
+
+class CannotFindXorg(GpuDisplayError):
+    """
+    Raised when Xorg cannot be found.
+    """
+
+    ...
+
+
+class CannotExecuteXorg(GpuDisplayError):
+    """
+    Raised when Xorg cannot be started, or exits right after starting.
+    """
+
+    ...
+
+
+class GpuVtTakeover(GpuDisplayError):
+    """
+    Raised when the Xorg server switched the active console VT.
+    """
+
+    ...
+
+
+class GpuSoftwareFallback(GpuDisplayError):
+    """
+    Raised when the browser on a GPU display never rendered on the GPU.
+    """
+
+    ...
+
+
+class ProfileDirectoryError(RuntimeError):
+    """Raised when the browser's required runtime directory cannot be prepared."""
+
+    ...
+
+
+class UnknownProperty(KeyError):
+    """
+    Raised when the launcher writes a config key the browser's properties.json
+    does not declare. A launcher may raise it only in strict mode
+    (<LAUNCHER>_STRICT_CONFIG=1) and otherwise report and skip the key, so a
+    newer library still launches an older build.
+    """
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ''

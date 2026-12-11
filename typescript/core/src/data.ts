@@ -12,6 +12,7 @@ export const DATA_FILES: readonly string[] = [
 	"fpgen-model.json",
 	"geoip.yml",
 	"territoryInfo.xml",
+	"launcher/warnings.yml",
 	"warnings.yml",
 ];
 

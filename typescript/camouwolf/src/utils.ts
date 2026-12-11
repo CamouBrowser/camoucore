@@ -4,12 +4,14 @@
  * (tests/launch-golden.test.ts). `utilsDeps` holds what the Python tests
  * monkeypatch.
  */
+
 import { spawnSync } from "node:child_process";
-import { createHash, randomInt } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { inspect } from "node:util";
-import { ensureModel } from "fpgen-js";
+import { ensureModel, ValueError as FpgenValueError } from "fpgen-js";
 import * as cpuAffinity from "../../core/src/cpu_affinity.js";
 import { hasDisplay, largestDisplay } from "../../core/src/display.js";
 import { geoipAllowed, getGeolocation } from "../../core/src/geolocation.js";
@@ -20,6 +22,17 @@ import {
 	publicIPv6,
 	validIPv4,
 } from "../../core/src/ip.js";
+import {
+	chunkCodePoints,
+	configJson,
+	type GpuDisplayOptions,
+	type Headless,
+	isDir,
+	isDomainSet,
+	type ListOrString,
+	mergeInto,
+	STOCK_MEDIA_DEFAULTS,
+} from "../../core/src/launcher/utils.js";
 import { handleLocales } from "../../core/src/locales.js";
 import {
 	checkPassthrough,
@@ -39,6 +52,7 @@ import {
 	InvalidPropertyType,
 	NonChromeFingerprint,
 	NotImplementedError,
+	RuntimeError,
 	UnknownIPLocation,
 	UnknownProperty,
 	UnsupportedOSSpoof,
@@ -49,8 +63,10 @@ import {
 	clampWindowDimensions,
 	clampWindowPosition,
 	DEFAULT_MEDIA_DEVICES,
+	drawDeviceMemory,
 	ESSENTIAL_FONTS,
 	fingerprintOs,
+	fitMacScreen,
 	fixHardwareConcurrency,
 	fixScreenNoTaskbar,
 	fromFpgen,
@@ -60,11 +76,13 @@ import {
 	OS_KEYS,
 	OS_NAMES,
 	raiseScreenToModernFloor,
+	reportedCores,
 	Screen,
 	snapWindowToDevicePixels,
 	windowSwitchBounds,
 } from "./fingerprints.js";
-import { GPU_SWITCHES, GpuDisplay, proveGpu, selectGpu } from "./gpudisplay.js";
+import { GPU_SWITCHES, GpuDisplay, selectGpu } from "./gpudisplay.js";
+import { hostGpu } from "./host_rendering.js";
 import { type HumanizeSetting, normalize } from "./humanize.js";
 import { DEFAULTS_FILE, INSTALL_DIR, loadDataFile, OS_NAME } from "./paths.js";
 import {
@@ -81,7 +99,6 @@ import {
 	comparePyStr,
 	isPlainObject,
 	num,
-	orjsonDumps,
 	PyFloat,
 	pyRepr,
 	pyStr,
@@ -100,7 +117,17 @@ import {
 import { LeakWarning, loadWarnings, warn } from "./warnings.js";
 import { chromeGpus, readoutNames, usableGpu } from "./webgl.js";
 
-type ListOrString = string | readonly string[];
+export {
+	attachVirtualDisplay,
+	configJson,
+	driverPid,
+	type GpuDisplayOptions,
+	type Headless,
+	isDomainSet,
+	mergeInto,
+	STOCK_MEDIA_DEFAULTS,
+} from "../../core/src/launcher/utils.js";
+
 type Config = Record<string, any>;
 export type TargetOS = clienthints.OsKey;
 export type OsName = "windows" | "macos" | "linux";
@@ -151,6 +178,8 @@ export const utilsDeps = {
 	largestDisplay,
 	/** Overrides for the host CPU probes of fixHardwareConcurrency. */
 	hostCpu: (): HostCpu => ({}),
+	/** The host's CPU architecture, as os.arch() names it. */
+	hostArch: (): string => os.arch(),
 	print: (line: string): void => {
 		process.stdout.write(`${line}\n`);
 	},
@@ -168,28 +197,19 @@ export const utilsDeps = {
 	},
 	generateFingerprint,
 	chromeGpus,
+	hostGpu,
+	/** A launch's canvas farbling token: 128 random bits, like Brave's. */
+	farblingToken: (): string => randomBytes(16).toString("hex"),
 	publicIp: publicIP,
 	publicIpv6: publicIPv6,
 	geoipAllowed,
 	getGeolocation,
 	selectGpu,
-	/** secrets.randbelow(2**32 - 1) + 1 */
-	canvasSeed: (): number => randomInt(0, 2 ** 32 - 1) + 1,
 };
 
 /*
  * Environment: the identity travels in CAMOU_CONFIG_<n>, never in argv.
  */
-
-/**
- * orjson.dumps(config): compact, UTF-8, insertion order. JavaScript has one
- * number type, so the Python int/float split is carried the way pycompat
- * carries it: a safe-integer number is an int, a bigint is an int beyond
- * 2**53, a PyFloat is an integral float, and any other number is a float.
- */
-export function configJson(value: unknown): string {
-	return orjsonDumps(value, false);
-}
 
 /** What orjson.dumps refuses, as its error text; null when serializable. */
 function unserializable(value: unknown): string | null {
@@ -214,30 +234,6 @@ function unserializable(value: unknown): string | null {
 		if (problem) return problem;
 	}
 	return null;
-}
-
-/** Slice `s` into chunks of `size` code points (Python str slicing). */
-function chunkCodePoints(s: string, size: number): string[] {
-	// Fast path: no astral characters, so UTF-16 units == code points.
-	if (!/[\ud800-\udfff]/.test(s)) {
-		const out: string[] = [];
-		for (let i = 0; i < s.length; i += size) out.push(s.slice(i, i + size));
-		return out;
-	}
-	const cps = Array.from(s);
-	const out: string[] = [];
-	for (let i = 0; i < cps.length; i += size) {
-		out.push(cps.slice(i, i + size).join(""));
-	}
-	return out;
-}
-
-function isDir(p: string): boolean {
-	try {
-		return fs.statSync(p).isDirectory();
-	} catch {
-		return false;
-	}
 }
 
 /**
@@ -597,32 +593,9 @@ export function checkOsPolicy(
 	}
 }
 
-/**
- * Merges new keys/values from the source into the target, given that the key
- * does not exist in the target.
- */
-export function mergeInto(target: Config, source: Config): void {
-	for (const [key, value] of Object.entries(source)) {
-		if (!(key in target)) target[key] = value;
-	}
-}
-
 /** dict.setdefault() */
 function setDefault(target: Config, key: string, value: unknown): void {
 	if (!(key in target)) target[key] = value;
-}
-
-/** Checks if a domain is set in the config. */
-export function isDomainSet(config: Config, ...properties: string[]): boolean {
-	for (const prop of properties) {
-		// A trailing . or : makes it a prefix
-		if (prop.endsWith(".") || prop.endsWith(":")) {
-			if (Object.keys(config).some((key) => key.startsWith(prop))) return true;
-		} else if (prop in config) {
-			return true;
-		}
-	}
-	return false;
 }
 
 /**
@@ -630,6 +603,46 @@ export function isDomainSet(config: Config, ...properties: string[]): boolean {
  * caller set the values involved. Camouwolf does not overwrite what the caller
  * passed, but an identity no real machine presents is detectable.
  */
+/**
+ * Draw navigator.deviceMemory again when the core count it was drawn beside
+ * changed.
+ *
+ * Memory and cores are one machine's: a record's 0.5 GB beside the host's 16
+ * cores is a machine nobody owns. A memory the caller set is theirs, and the
+ * coherence check reports it.
+ */
+export function redrawDeviceMemory(
+	config: Config,
+	targetOs: string,
+	drawnCores: unknown,
+	callerKeys: ReadonlySet<string>,
+): void {
+	if (
+		callerKeys.has("navigator.deviceMemory") ||
+		config["navigator.deviceMemory"] == null
+	) {
+		return;
+	}
+	const cores = config["navigator.hardwareConcurrency"];
+	if (cores === drawnCores && !coherence.deviceMemoryMisfit(config, targetOs)) {
+		return;
+	}
+	const floor = coherence.minDeviceMemory(
+		targetOs,
+		cores,
+		config["webGl:renderer"],
+	);
+	const memory = drawDeviceMemory(
+		targetOs,
+		num(cores),
+		(value) =>
+			typeof value === "number" &&
+			coherence.PLAUSIBLE_DEVICE_MEMORY.includes(value) &&
+			value >= floor,
+	);
+	config["navigator.deviceMemory"] = memory ?? floor;
+}
+
 export function warnKeptIncoherent(violations: coherence.Violation[]): void {
 	for (const violation of violations) {
 		if (!violation.kept.length) continue;
@@ -940,33 +953,9 @@ export function pinnedCoreCount(fromOptions: Config): number | null {
 	return null;
 }
 
-/**
- * PID of the process that will spawn the browser (its children inherit the
- * CPU affinity set on it). Python's driver is a separate Node process;
- * playwright-core runs in this one.
- */
-export function driverPid(): number {
-	return process.pid;
-}
-
 /*
  * Context defaults
  */
-
-/**
- * Playwright emulates four media features on every context it creates, whether
- * or not the caller asked: `colorScheme` defaults to "light" and reducedMotion
- * / forcedColors / contrast to their no-preference values. That is an
- * override, not a passthrough: the page then reports it whatever the host is
- * set to. `null` is Playwright's own opt-out (Python's "no-override"): it
- * sends no emulation at all and the browser answers for itself.
- */
-export const STOCK_MEDIA_DEFAULTS = {
-	colorScheme: null,
-	reducedMotion: null,
-	forcedColors: null,
-	contrast: null,
-} as const;
 
 /**
  * Playwright context options that would make one context's pages a different
@@ -1245,6 +1234,13 @@ export async function contextIdentity(
 		}
 		contextLocale = pyTruthy(locale) ? locale : launchLanguages(fromOptions);
 	}
+	const canvasNoise = "canvas:farblingToken" in launch;
+	// An unfarbled canvas is the host's, so a context claims the launch's GPU
+	// (the host's, where fpgen has it) as a launch claims the host's.
+	const launchGpu: [string, string] = [
+		launch["webGl:vendor"],
+		launch["webGl:renderer"],
+	];
 	const { languages } = await drawIdentity(config, {
 		os: targetOs,
 		webgl_config,
@@ -1256,13 +1252,14 @@ export async function contextIdentity(
 		screen: null,
 		fonts,
 		custom_fonts_only,
-		canvas_noise: Boolean(launch["canvas:randomizeReadback"]),
 		fullVersion: launchFullVersion(fromOptions),
 		// The launch's OS already passed the policy.
 		allow_os_mismatch: true,
 		i_know_what_im_doing: Boolean(i_know_what_im_doing),
 		browserBinary: fromOptions.executablePath,
 		launch,
+		canvas_noise: canvasNoise,
+		hostCanvas: canvasNoise ? null : async () => launchGpu,
 	});
 	for (const key of BROWSER_KEYS) {
 		if (key in launch) config[key] = launch[key];
@@ -1463,20 +1460,6 @@ export function launchOptionsOf(browser: unknown): Config {
  * Virtual displays
  */
 
-/** The headless modes NewBrowser and launchServer accept. */
-export type Headless = boolean | "virtual" | "virtual-gpu";
-
-/** The options of the display headless="virtual-gpu" starts. */
-export interface GpuDisplayOptions {
-	/** The GPU for headless="virtual-gpu": an index, a render or card node, a
-	 * PCI address, vendor:device ids or a vendor name. Defaults to
-	 * $CAMOUWOLF_GPU, or the host's only GPU. */
-	gpu?: string | number;
-	/** Fail the launch (the default) when the browser on the GPU display does
-	 * not render on the GPU; false warns instead. */
-	require_gpu?: boolean;
-}
-
 /**
  * Start the display headless="virtual" or "virtual-gpu" asks for.
  *
@@ -1516,45 +1499,6 @@ export async function startVirtualDisplay(
 	// launchOptions sizes the display to the identity and starts it.
 	options.virtual_display = display;
 	return [display, false];
-}
-
-/**
- * Attaches the virtual display to the browser's cleanup, and on a GPU display
- * checks the browser renders on the GPU. (Python has an async and a sync
- * variant; playwright-core has one API.)
- */
-export async function attachVirtualDisplay<T>(
-	browser: T,
-	virtualDisplay?: VirtualDisplay | null,
-): Promise<T> {
-	if (!virtualDisplay) return browser; // Skip if no virtual display is provided
-
-	const target = browser as any;
-	const originalClose = target.close.bind(target);
-
-	target.close = async (...args: any[]) => {
-		try {
-			return await originalClose(...args);
-		} finally {
-			virtualDisplay.kill();
-		}
-	};
-	// close() never runs on an unexpected disconnect/close, so wire teardown
-	// directly too; kill() is idempotent.
-	target.on?.(target.contexts ? "disconnected" : "close", () =>
-		virtualDisplay.kill(),
-	);
-	target._virtualDisplay = virtualDisplay;
-
-	if (virtualDisplay instanceof GpuDisplay) {
-		try {
-			await proveGpu(target, virtualDisplay);
-		} catch (error) {
-			await target.close();
-			throw error;
-		}
-	}
-	return browser;
 }
 
 /*
@@ -1772,6 +1716,15 @@ export function speaks(language: string): (value: unknown) => boolean {
 		pyStr(value[0]).split("-")[0].toLowerCase() === wanted;
 }
 
+/** Whether `err` is fpgen finding no recorded machine that fits the constraints. */
+function noRecordedMachine(err: unknown): boolean {
+	return (
+		err instanceof ValueError ||
+		err instanceof FpgenValueError ||
+		err instanceof RuntimeError
+	);
+}
+
 /**
  * Draw an fpgen Chrome fingerprint whose GPU the identity may claim.
  *
@@ -1781,6 +1734,17 @@ export function speaks(language: string): (value: unknown) => boolean {
  *
  * With `language`, a record of Chrome in that language where fpgen has one:
  * a machine's voices and fonts follow the language its OS was installed in.
+ *
+ * `hostCanvas` reads the GPU this host's canvas renders on. A draw on this
+ * host's OS then claims it where fpgen recorded it beside the other
+ * constraints, so the canvas is the claimed machine's and needs no farbling
+ * (drawIdentity).
+ *
+ * `cores` maps a record's hardwareConcurrency to the count the launch will
+ * report (the host's, unless pinned). A Mac's GPU is checked against that
+ * count, not the record's: an Apple Silicon GPU on a 4-core host would claim
+ * a Mac no one makes. `fixedCores` is that count when no record changes it
+ * (the host's, unpinned); fpgen then samples only Mac GPUs that fit it.
  */
 export async function drawFingerprint(
 	os: ListOrString | null | undefined,
@@ -1789,7 +1753,54 @@ export async function drawFingerprint(
 	webglConfig: readonly [string, string] | null | undefined,
 	language?: string,
 	cpu?: Record<string, string> | null,
+	hostCanvas?: HostCanvas | null,
+	cores?: ((drawn: unknown) => number | null) | null,
+	fixedCores?: number | null,
 ): Promise<Config> {
+	if (hostCanvas && !webglConfig?.length) {
+		const fingerprint = await drawFingerprint(
+			os,
+			screen,
+			window,
+			null,
+			language,
+			cpu,
+			null,
+			cores,
+			fixedCores,
+		);
+		const host =
+			fingerprintOs(fingerprint) === utilsDeps.osName()
+				? await hostCanvas()
+				: null;
+		const hostOs = OS_NAMES[utilsDeps.osName()];
+		if (
+			!host ||
+			!utilsDeps
+				.chromeGpus(hostOs)
+				.some(([v, r]) => v === host[0] && r === host[1])
+		) {
+			return fingerprint;
+		}
+		// fpgen may have the host's GPU but no machine with it that also fits
+		// the screen, window or CPU; the first draw then stands, farbled.
+		try {
+			return await drawFingerprint(
+				hostOs,
+				screen,
+				window,
+				host,
+				language,
+				cpu,
+				null,
+				cores,
+				fixedCores,
+			);
+		} catch (err) {
+			if (noRecordedMachine(err)) return fingerprint;
+			throw err;
+		}
+	}
 	await utilsDeps.ensureModel();
 	const names: string[] = typeof os === "string" ? [os] : [...(os ?? [])];
 	let gpu: (value: unknown) => boolean;
@@ -1847,6 +1858,50 @@ export async function drawFingerprint(
 			);
 	}
 
+	if (
+		fixedCores !== undefined &&
+		fixedCores !== null &&
+		(!names.length || names.some((name) => (OS_KEYS[name] ?? name) === "mac"))
+	) {
+		// fpgen hands a predicate the recorded value lowercased.
+		const misfits = new Set(
+			utilsDeps
+				.chromeGpus("mac")
+				.filter(([, renderer]) =>
+					coherence.machineMisfit(renderer, "mac", fixedCores, null, null),
+				)
+				.map(([, renderer]) => renderer.toLowerCase()),
+		);
+		if (misfits.size) {
+			const fittingGpu = gpu;
+			gpu = (value) =>
+				fittingGpu(value) &&
+				!misfits.has(
+					pyStr(
+						isPlainObject(value) ? (value.renderer ?? null) : null,
+					).toLowerCase(),
+				);
+			if (
+				cpu !== undefined &&
+				cpu !== null &&
+				names.length &&
+				!names.some((name) =>
+					utilsDeps.chromeGpus(name).some(([vendor, renderer]) =>
+						gpu({
+							vendor: vendor.toLowerCase(),
+							renderer: renderer.toLowerCase(),
+						}),
+					),
+				)
+			) {
+				throw new ValueError(
+					`cpu=${pyRepr(cpu)}: no Mac with that CPU reports hardwareConcurrency ${fixedCores}, the core ` +
+						"count this launch reports (the host's, unless pin_cpu_cores keeps a drawn one)",
+				);
+			}
+		}
+	}
+
 	const conditions: Record<string, unknown> = { gpu };
 	if (language) conditions.languages = speaks(language);
 	for (let i = 0; i < MAX_FINGERPRINT_DRAWS; i++) {
@@ -1879,11 +1934,15 @@ export async function drawFingerprint(
 		if (!usableGpu(fingerprint.gpu, drawnOs)) continue;
 		if (!readoutNames(fingerprint, fingerprint.gpu.renderer)) continue;
 		const drawnScreen = pyTruthy(fingerprint.screen) ? fingerprint.screen : {};
+		const recordedCores = navigator.hardwareConcurrency;
+		const reported = cores ? cores(recordedCores) : null;
+		const claimedCores =
+			reported === null || reported === undefined ? recordedCores : reported;
 		if (
 			coherence.machineMisfit(
 				fingerprint.gpu.renderer,
 				drawnOs ?? "",
-				navigator.hardwareConcurrency,
+				claimedCores,
 				drawnScreen.width,
 				drawnScreen.height,
 			)
@@ -1894,7 +1953,7 @@ export async function drawFingerprint(
 			cpu !== null &&
 			coherence.cpuMisfit(
 				fingerprint.gpu.renderer,
-				navigator.hardwareConcurrency,
+				claimedCores,
 				drawnOs ?? "",
 				...coherence.resolveCpu(cpu, drawnOs as TargetOS),
 			)
@@ -1902,7 +1961,7 @@ export async function drawFingerprint(
 			continue;
 		return fingerprint;
 	}
-	throw new Error(
+	throw new RuntimeError(
 		`fpgen drew no desktop Chrome fingerprint with a usable GPU for os=${pyRepr(os ?? null)} in ` +
 			`${MAX_FINGERPRINT_DRAWS} draws`,
 	);
@@ -2009,7 +2068,7 @@ export interface LaunchOptions {
 	 * them. They travel in the config's environment variables, never on the
 	 * command line. */
 	proxy?: ProxyConfig;
-	/** Keep the HTTP disk cache. Off by default. */
+	/** Keep the HTTP cache. On by default: a page sees a missing cache in what it re-fetches. */
 	enable_cache?: boolean;
 	/** Arguments to pass to the browser. */
 	args?: string[];
@@ -2033,7 +2092,14 @@ export interface LaunchOptions {
 	/** Keep the fingerprint's own core count by pinning the browser to that
 	 * many cores. Off by default: the host's count is reported. */
 	pin_cpu_cores?: boolean;
-	/** Perturb canvas readback with a per-identity seed. Off by default. */
+	/**
+	 * Farble canvas readback as Brave does (canvas:farblingToken). Left
+	 * unset, it is on, with a warning, only when the identity is on another
+	 * OS than this host. On the host's OS the identity claims the host's GPU
+	 * where fpgen recorded it, which the launcher reads by starting the
+	 * browser once (not for a headless="virtual" or "virtual-gpu" display,
+	 * which starts only after the draw).
+	 */
 	canvas_noise?: boolean | null;
 	/** Allow an identity on an OS this host cannot pass for. */
 	allow_os_mismatch?: boolean;
@@ -2072,7 +2138,6 @@ export interface DrawIdentityOptions {
 	window?: [number, number];
 	fonts?: string[] | null;
 	custom_fonts_only?: boolean | null;
-	canvas_noise?: boolean | null;
 	pin_cpu_cores?: boolean | null;
 	fullVersion: string;
 	allow_os_mismatch?: boolean;
@@ -2085,7 +2150,13 @@ export interface DrawIdentityOptions {
 	cpu?: Record<string, string> | null;
 	/** A preset's values: they stand as a caller's would, except the core count. */
 	recorded?: Config | null;
+	/** Farble the canvas; null decides by whether the canvas is the host's. */
+	canvas_noise?: boolean | null;
+	hostCanvas?: HostCanvas | null;
 }
+
+/** Reads the (vendor, renderer) this host's canvas renders on. */
+export type HostCanvas = () => Promise<readonly [string, string] | null>;
 
 /**
  * A whole identity, drawn into `config`: its language list and its OS.
@@ -2093,6 +2164,10 @@ export interface DrawIdentityOptions {
  * `config` holds the caller's keys, which win over drawn ones. With `launch`
  * (the browser's own config) it is a context's identity: the screen, window
  * and core count are the launch's, which one browser process cannot vary.
+ *
+ * The canvas is farbled when `canvas_noise` says so or, left null, when the
+ * identity is on another OS than this host. `hostCanvas` reads the host's
+ * GPU, which an identity on the host's OS claims where fpgen recorded it.
  */
 export async function drawIdentity(
 	config: Config,
@@ -2109,7 +2184,6 @@ export async function drawIdentity(
 		window,
 		fonts,
 		custom_fonts_only,
-		canvas_noise,
 		pin_cpu_cores,
 		fullVersion,
 		allow_os_mismatch,
@@ -2120,6 +2194,8 @@ export async function drawIdentity(
 		launch,
 		cpu,
 		recorded,
+		canvas_noise,
+		hostCanvas,
 	}: DrawIdentityOptions,
 ): Promise<{ languages: string[] | null; targetOs: clienthints.OsKey }> {
 	const callerKeys = new Set(Object.keys(config));
@@ -2179,7 +2255,9 @@ export async function drawIdentity(
 
 	if (launch) {
 		// The window, and so the screen it sits on, is the browser's: a
-		// context's machine is drawn with the launch's screen.
+		// context's machine is drawn with the launch's screen where fpgen has
+		// one. A screen rescaled from a zoomed ratio (repairDevicePixelRatio)
+		// may be no record's, and any machine then stands under that geometry.
 		const width = launch["screen.width"];
 		const height = launch["screen.height"];
 		screen = new Screen({
@@ -2195,14 +2273,45 @@ export async function drawIdentity(
 		(fingerprint === undefined || fingerprint === null) &&
 		!("navigator.userAgent" in config)
 	) {
-		fingerprint = await drawFingerprint(
-			osOption,
-			screen ?? displayBound,
-			window,
-			webgl_config,
-			languages?.[0],
-			cpu,
-		);
+		// The core count the identity ends up reporting (below), which a drawn
+		// Mac's GPU has to fit.
+		const hostCpu = utilsDeps.hostCpu();
+		const canPin = hostCpu.canPinHost ?? cpuAffinity.supported();
+		let fixedCores: unknown;
+		if (launch) {
+			fixedCores = launch["navigator.hardwareConcurrency"];
+		} else if (callerKeys.has("navigator.hardwareConcurrency")) {
+			fixedCores = config["navigator.hardwareConcurrency"];
+		} else if (!(pin_cpu_cores && canPin)) {
+			fixedCores = reportedCores(null, false, hostCpu);
+		} else {
+			fixedCores = null; // the pinned draw keeps its own count, capped
+		}
+		const finalCores = (drawn: unknown): number | null => {
+			if (fixedCores !== null && fixedCores !== undefined)
+				return fixedCores as number;
+			return reportedCores(drawn, Boolean(pin_cpu_cores), hostCpu);
+		};
+		const draw = (bound: Screen | null | undefined) =>
+			drawFingerprint(
+				osOption,
+				bound,
+				window,
+				webgl_config,
+				languages?.[0],
+				cpu,
+				hostCanvas,
+				finalCores,
+				typeof fixedCores === "number" && Number.isInteger(fixedCores)
+					? fixedCores
+					: null,
+			);
+		try {
+			fingerprint = await draw(screen ?? displayBound);
+		} catch (err) {
+			if (!launch || !noRecordedMachine(err)) throw err;
+			fingerprint = await draw(null);
+		}
 	} else if (fingerprint !== undefined && fingerprint !== null) {
 		if (pyTruthy(webgl_config)) {
 			throw new ValueError(
@@ -2271,6 +2380,7 @@ export async function drawIdentity(
 
 	// The core count a page can measure is the host's, unless the browser is
 	// pinned to the drawn one.
+	const drawnCores = config["navigator.hardwareConcurrency"];
 	if (launch) {
 		// Measurable parallelism is the process's, pinned or not.
 		config["navigator.hardwareConcurrency"] =
@@ -2278,6 +2388,7 @@ export async function drawIdentity(
 	} else if (!callerKeys.has("navigator.hardwareConcurrency")) {
 		fixHardwareConcurrency(config, Boolean(pin_cpu_cores), utilsDeps.hostCpu());
 	}
+	redrawDeviceMemory(config, targetOs, drawnCores, callerKeys);
 	if (cpuClaim) {
 		const misfit = coherence.cpuMisfit(
 			config["webGl:renderer"],
@@ -2318,18 +2429,17 @@ export async function drawIdentity(
 	if (pyTruthy(colors)) setDefault(config, "systemColors", { ...colors });
 
 	// ---- canvas ------------------------------------------------------------
-	if (canvas_noise) {
-		LeakWarning.warn(loadWarnings().canvas_noise, i_know_what_im_doing);
-		if (!("canvas:seed" in config))
-			config["canvas:seed"] = utilsDeps.canvasSeed();
-		setDefault(config, "canvas:randomizeReadback", true);
-	} else {
-		// Stock Chrome returns the pixels it drew.
-		setDefault(config, "canvas:seed", 0);
-		setDefault(config, "canvas:randomizeReadback", false);
+	// Canvas pixels are the host's rendering. On another OS Brave's farbling
+	// (patch 0047) hides the host's hash; on the host's OS farbling is itself
+	// the tell a page can see (ci/tribal-rules.yml: no-readback-noise).
+	let farble = canvas_noise;
+	if (farble === undefined || farble === null) {
+		farble = targetOs !== utilsDeps.osName();
+		if (farble)
+			LeakWarning.warn(loadWarnings().canvas_noise, i_know_what_im_doing);
 	}
-	setDefault(config, "canvas:quantizeTextMetrics", false);
-	setDefault(config, "AudioContext:randomizeSamples", false);
+	if (farble)
+		setDefault(config, "canvas:farblingToken", utilsDeps.farblingToken());
 
 	// ---- geometry ----------------------------------------------------------
 	if (launch) {
@@ -2347,17 +2457,20 @@ export async function drawIdentity(
 		);
 		raiseScreenToModernFloor(config);
 		coherence.repairScreenOrientation(config);
+		let boundW: number | null = null;
+		let boundH: number | null = null;
 		if (displayBound !== null) {
 			// A virtual display is measured in device pixels, and the window
 			// renders at the identity's ratio.
 			const scale = virtualDisplay
 				? num(config["window.devicePixelRatio"] || 1)
 				: 1;
-			clampScreenToDisplay(
-				config,
-				Math.trunc(num(displayBound.maxWidth) / scale),
-				Math.trunc(num(displayBound.maxHeight) / scale),
-			);
+			boundW = Math.trunc(num(displayBound.maxWidth) / scale);
+			boundH = Math.trunc(num(displayBound.maxHeight) / scale);
+			clampScreenToDisplay(config, boundW, boundH);
+		}
+		if (targetOs === "mac") {
+			fitMacScreen(config, boundW, boundH, config["webGl:renderer"]);
 		}
 		fixScreenNoTaskbar(config, targetOs);
 		clampWindowDimensions(config);
@@ -2382,6 +2495,21 @@ export async function drawIdentity(
 				fatal.map((v) => v.detail).join("\n  - ") +
 				"\nFix `config`, or pass i_know_what_im_doing=True to launch anyway.",
 		);
+	}
+
+	const identityCpu = coherence.cpuIdentity(
+		config["webGl:renderer"],
+		config["navigator.hardwareConcurrency"],
+		targetOs,
+		config["userAgentData.architecture"],
+		cpuClaim ? cpuClaim[1] : null,
+	);
+	if (identityCpu) setDefault(config, "cpu:identity", identityCpu);
+	if (
+		["intel", "amd"].includes(config["cpu:identity"] as string) &&
+		utilsDeps.hostArch() === "arm64"
+	) {
+		LeakWarning.warn(loadWarnings().x86_identity_on_arm, i_know_what_im_doing);
 	}
 
 	validateConfig(config, browserBinary);
@@ -2645,7 +2773,6 @@ async function buildLaunchOptions({
 			window,
 			fonts,
 			custom_fonts_only,
-			canvas_noise,
 			pin_cpu_cores,
 			fullVersion,
 			allow_os_mismatch,
@@ -2655,6 +2782,14 @@ async function buildLaunchOptions({
 			virtualDisplay: Boolean(virtual_display),
 			cpu,
 			recorded: preset?.config,
+			canvas_noise,
+			// A display the launcher owns is sized to the identity, so it cannot
+			// render the probe before the draw.
+			hostCanvas:
+				(canvas_noise !== undefined && canvas_noise !== null) || ownedDisplay
+					? null
+					: () =>
+							utilsDeps.hostGpu(browserBinary, headless === true, env, args),
 		}));
 	}
 
@@ -2681,7 +2816,7 @@ async function buildLaunchOptions({
 		LeakWarning.warn(loadWarnings().block_webgl, i_know_what_im_doing);
 		args.push("--disable-webgl", "--disable-webgl2");
 	}
-	if (!enable_cache) args.push("--disk-cache-size=1");
+	if (enable_cache === false) args.push("--disk-cache-size=1");
 
 	utilsDeps.addDefaultAddons(addons, exclude_addons);
 	if (addons.length) {

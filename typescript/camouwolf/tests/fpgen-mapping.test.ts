@@ -468,3 +468,80 @@ describe.skipIf(!MODEL.ok)("the fpgen model", () => {
 			expect(webgl.backendMatchesOs(renderer, "win")).toBe(true);
 	});
 });
+
+describe.skipIf(!MODEL.ok)("a Mac's screen and a machine's memory", () => {
+	it("lists the screens fpgen records on Macs, less the Windows-laptop panels", async () => {
+		const { trace } = await import("fpgen-js");
+		const { LAUNCHER_CONSTANTS } = await import("../src/paths.js");
+		const recorded = new Set(
+			(trace("screen", { browser: "Chrome", os: "macOS" }) as any[]).map(
+				(t) => `${t.value.width}x${t.value.height}`,
+			),
+		);
+		const [floorW, floorH] = fingerprints.MODERN_SCREEN_FLOOR;
+		const expected = [...recorded]
+			.map((size) => size.split("x").map(Number))
+			.filter(
+				([w, h]) =>
+					fingerprints.APPLE_SILICON_PANELS.has(`${w}x${h}`) ||
+					(!(w === 1366 && h === 768) && w >= floorW && h >= floorH),
+			)
+			.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+		expect(LAUNCHER_CONSTANTS.macScreenSizes).toEqual(expected);
+	});
+
+	it("draws memory again for the cores the identity reports", () => {
+		for (let i = 0; i < 10; i++) {
+			const config: Record<string, any> = {
+				"navigator.hardwareConcurrency": 16,
+				"navigator.deviceMemory": 0.5,
+			};
+			utils.redrawDeviceMemory(config, "win", 4, new Set());
+			expect([4, 8, 16, 32]).toContain(config["navigator.deviceMemory"]);
+		}
+		const kept: Record<string, any> = {
+			"navigator.hardwareConcurrency": 16,
+			"navigator.deviceMemory": 0.5,
+		};
+		utils.redrawDeviceMemory(
+			kept,
+			"win",
+			4,
+			new Set(["navigator.deviceMemory"]),
+		);
+		expect(kept["navigator.deviceMemory"]).toBe(0.5);
+	});
+});
+
+describe("fitMacScreen", () => {
+	const APPLE =
+		"ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)";
+	const INTEL =
+		"ANGLE (Intel, ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics 655, Unspecified Version)";
+	const fitted = (
+		bound: [number | null, number | null],
+		renderer: string,
+	): number[] => {
+		const config: Record<string, any> = {
+			"screen.width": 1366,
+			"screen.height": 768,
+			"screen.availWidth": 1366,
+			"screen.availHeight": 743,
+		};
+		fingerprints.fitMacScreen(config, bound[0], bound[1], renderer);
+		return [
+			config["screen.width"],
+			config["screen.height"],
+			config["screen.availHeight"],
+		];
+	};
+
+	it("moves a Mac to the nearest Mac screen inside the display", () => {
+		expect(fitted([null, null], INTEL)).toEqual([1440, 900, 875]);
+		// Inside a 1366x768 display only a notched MacBook's scaled mode fits,
+		// and only an Apple Silicon Mac has one; an Intel Mac stays for the
+		// check to report.
+		expect(fitted([1366, 768], APPLE)).toEqual([1147, 745, 720]);
+		expect(fitted([1366, 768], INTEL)).toEqual([1366, 768, 743]);
+	});
+});

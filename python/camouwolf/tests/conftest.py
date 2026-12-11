@@ -16,6 +16,7 @@ for _name, _part in (('camoucore', 'core'), ('camoucore.camouwolf', 'camouwolf')
         )
 
 import json
+import random
 import stat
 from pathlib import Path
 
@@ -40,10 +41,31 @@ def make_bundle(directory: Path, version: str = FAKE_VERSION, release: str = FAK
 
 
 @pytest.fixture(autouse=True)
+def seeded_draws(request):
+    """Every identity a test draws comes from Python's `random`, which nothing
+    else seeds: unseeded, each run drew other identities (a Windows one on a
+    Linux host warns about canvas farbling, so even the warning count changed
+    between runs). Each test gets its own stream, the same in every run and
+    whatever ran before it; a test that wants a particular draw seeds again."""
+    random.seed(request.node.nodeid)
+
+
+@pytest.fixture(autouse=True)
+def host_cores(monkeypatch):
+    """The launch reports the host's core count, and a Mac's GPU is drawn to
+    fit it, so the identities a test draws depended on the machine running it
+    (an Apple Silicon Mac needs 8 cores; CI runners have 4). Tests run as a
+    16-core host; a test about the host's count patches it again."""
+    from camoucore.camouwolf import fingerprints
+
+    monkeypatch.setattr(fingerprints, 'host_cpu_count', lambda: 16)
+
+
+@pytest.fixture(autouse=True)
 def isolated_environment(monkeypatch, tmp_path):
     """No test reaches the real desktop, the network for a browser download, or
-    another test's cache: the display variables are removed and the install
-    directory is a temporary one."""
+    another test's cache: the display variables are removed, the install
+    directory is a temporary one, and the host GPU is not probed."""
     for name in ('DISPLAY', 'WAYLAND_DISPLAY', 'CAMOUWOLF_EXECUTABLE_PATH', 'CAMOUWOLF_GPU'):
         monkeypatch.delenv(name, raising=False)
     # No test sends telemetry (one with a fake sender turns it back on), and
@@ -56,6 +78,8 @@ def isolated_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(utils, 'INSTALL_DIR', tmp_path / 'cache')
     monkeypatch.setattr(addons, 'ADDONS_DIR', tmp_path / 'cache' / 'addons')
     monkeypatch.setattr(utils, 'warn_if_package_outdated', lambda: None)
+    # The fake bundle cannot render, so its canvas is no recorded GPU's.
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: None)
 
 
 @pytest.fixture

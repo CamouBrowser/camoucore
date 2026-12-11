@@ -2,6 +2,7 @@
 
 import json
 import random
+import re
 import warnings
 
 import pytest
@@ -14,9 +15,11 @@ from camoucore.camouwolf.exceptions import (
     InvalidOS,
     NonChromeFingerprint,
     UnknownIPLocation,
+    UnknownProperty,
     UnsupportedOSSpoof,
 )
 from camoucore.camouwolf.fingerprints import Screen, chrome_viewport_width, chrome_window_reports
+from camoucore.camouwolf.webgl import chrome_gpus
 
 
 @pytest.fixture(autouse=True)
@@ -168,13 +171,113 @@ def test_the_reported_core_count_is_the_hosts_unless_pinned(options, monkeypatch
     assert config_of(options(os='windows'))['navigator.hardwareConcurrency'] == 8
 
 
-def test_stock_chrome_canvas_by_default_and_noise_on_request(options):
-    config = config_of(options(os='linux'))
-    assert config['canvas:seed'] == 0 and config['canvas:randomizeReadback'] is False
+LINUX_GPU = sorted(chrome_gpus('linux'))[0]
 
-    with pytest.warns(LeakWarning, match='canvas_noise'):
-        noisy = config_of(options(os='linux', canvas_noise=True))
-    assert noisy['canvas:seed'] > 0 and noisy['canvas:randomizeReadback'] is True
+
+def test_on_the_hosts_os_the_identity_claims_the_hosts_gpu_and_is_not_farbled(options, monkeypatch):
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: LINUX_GPU)
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', LeakWarning)
+        config = config_of(options(os='linux'))
+    assert (config['webGl:vendor'], config['webGl:renderer']) == LINUX_GPU
+    assert 'canvas:farblingToken' not in config
+
+
+@pytest.mark.parametrize('host', [None, ('Google Inc. (Example)', 'ANGLE (Example, unrecorded GPU)')])
+def test_on_the_hosts_os_a_gpu_fpgen_never_recorded_is_not_farbled(options, monkeypatch, host):
+    # A farbled canvas is caught client-side; a hash from another GPU needs a database.
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: host)
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', LeakWarning)
+        config = config_of(options(os='linux'))
+    assert 'canvas:farblingToken' not in config
+
+
+def test_a_host_gpu_fpgen_never_recorded_with_the_constraints_keeps_the_first_draw(options, monkeypatch):
+    intel = next(gpu for gpu in sorted(chrome_gpus('linux')) if 'Intel' in gpu[1])
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: intel)
+    config = config_of(options(os='linux', cpu={'manufacturer': 'amd'}))
+    assert (config['webGl:vendor'], config['webGl:renderer']) != intel
+    assert 'canvas:farblingToken' not in config
+
+
+def test_another_os_is_farbled_with_a_token_per_launch(options, monkeypatch):
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: LINUX_GPU)
+    with pytest.warns(LeakWarning, match='farbled'):
+        tokens = {config_of(options(os='windows'))['canvas:farblingToken'] for _ in range(2)}
+    assert len(tokens) == 2
+
+
+@pytest.mark.parametrize('canvas_noise', [True, False])
+def test_canvas_noise_forces_farbling_without_probing_the_host(options, monkeypatch, canvas_noise):
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: pytest.fail('probed the host GPU'))
+    config = config_of(options(os='linux', canvas_noise=canvas_noise))
+    assert ('canvas:farblingToken' in config) is canvas_noise
+
+
+def test_a_display_the_launcher_starts_is_not_probed_or_farbled(options, monkeypatch):
+    from camoucore.virtdisplay import VirtualDisplay
+    from camoucore.camouwolf.product import PRODUCT
+
+    display = VirtualDisplay(PRODUCT)
+    monkeypatch.setattr(display, 'get', lambda: ':99')
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: pytest.fail('probed before the display started'))
+    config = config_of(options(os='linux', headless=False, virtual_display=display))
+    assert 'canvas:farblingToken' not in config
+
+
+def test_a_farbled_browsers_contexts_each_get_their_own_token(options):
+    launch = options(os='linux', canvas_noise=True)
+    tokens = {utils.context_identity(launch, locale='en-US')[0]['canvas:farblingToken'] for _ in range(2)}
+    assert config_of(launch)['canvas:farblingToken'] not in tokens and len(tokens) == 2
+
+
+def test_an_unfarbled_browsers_contexts_claim_its_gpu(options, monkeypatch):
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: LINUX_GPU)
+    launch = options(os='linux')
+    identity = utils.context_identity(launch, locale='en-US')[0]
+    assert (identity['webGl:vendor'], identity['webGl:renderer']) == LINUX_GPU
+    assert 'canvas:farblingToken' not in identity
+    other = next(gpu for gpu in sorted(chrome_gpus('linux')) if gpu != LINUX_GPU)
+    identity = utils.context_identity(launch, locale='en-US', webgl_config=other)[0]
+    assert (identity['webGl:vendor'], identity['webGl:renderer']) == other
+    assert 'canvas:farblingToken' not in identity
+
+
+def test_an_unfarbled_browsers_context_draws_when_no_machine_has_its_gpu_beside_its_screen(options, monkeypatch):
+    launch = options(os='linux')
+    draw = utils.draw_fingerprint
+
+    def no_machine_with_a_pinned_gpu(os, screen, window, webgl_config, *args, **kwargs):
+        if webgl_config:
+            raise ValueError('impossible with constraint')
+        return draw(os, screen, window, webgl_config, *args, **kwargs)
+
+    monkeypatch.setattr(utils, 'draw_fingerprint', no_machine_with_a_pinned_gpu)
+    identity = utils.context_identity(launch, locale='en-US')[0]
+    assert 'canvas:farblingToken' not in identity
+
+
+def test_a_context_draws_on_a_launch_screen_no_recorded_machine_has(options, monkeypatch):
+    # A launch screen rescaled from a zoomed ratio is no record's.
+    launch = options(os='linux')
+    draw = utils.draw_fingerprint
+
+    def no_machine_with_that_screen(os, screen, *args, **kwargs):
+        if screen is not None:
+            raise ValueError('impossible with constraint')
+        return draw(os, screen, *args, **kwargs)
+
+    monkeypatch.setattr(utils, 'draw_fingerprint', no_machine_with_that_screen)
+    identity = utils.context_identity(launch, locale='en-US')[0]
+    launched = config_of(launch)
+    assert all(identity[k] == launched[k] for k in launched if k.startswith(('screen.', 'window.')))
+
+
+def test_the_old_noise_keys_are_gone(options):
+    for key in ('canvas:seed', 'canvas:randomizeReadback', 'AudioContext:randomizeSamples'):
+        with pytest.raises(UnknownProperty, match=key):
+            options(os='linux', config={key: 1})
 
 
 # ---- geometry --------------------------------------------------------------
@@ -456,8 +559,9 @@ def test_the_block_options_and_the_cache(options):
     assert 'imagesEnabled=false' in blink_settings(args)
     assert '--force-webrtc-ip-handling-policy=disable_non_proxied_udp' in args
     assert '--disable-webgl' in args and '--disable-webgl2' in args
-    assert '--disk-cache-size=1' in args
-    assert '--disk-cache-size=1' not in options(os='linux', enable_cache=True)['args']
+    # The cache is kept unless asked off: a page sees a browser with none.
+    assert not any(a.startswith('--disk-cache-size') for a in args)
+    assert '--disk-cache-size=1' in options(os='linux', enable_cache=False)['args']
 
 
 
@@ -690,6 +794,24 @@ def test_cpu_is_sec_ch_ua_arch_beside_a_gpu_that_machine_has(options, os_name, c
     assert gpu_arch == arch
     assert not cpu.get('manufacturer') or not makers or cpu['manufacturer'] in makers
     assert not [v for v in coherence.validate(config, utils.OS_KEYS[os_name]) if v.rule == 'architecture']
+    assert config.get('cpu:identity') == coherence.cpu_identity(
+        config['webGl:renderer'], config['navigator.hardwareConcurrency'], utils.OS_KEYS[os_name], arch,
+        cpu.get('manufacturer'))
+    assert arch == 'x86' or config['cpu:identity'] == 'arm64'
+
+
+@pytest.mark.parametrize('machine, cpu, warns', [
+    ('aarch64', {'manufacturer': 'intel'}, True),
+    ('arm64', {'manufacturer': 'amd'}, True),
+    ('arm64', {'arch': 'arm'}, False),
+    ('x86_64', {'manufacturer': 'intel'}, False),
+])
+def test_an_x86_identity_on_an_arm_host_warns(options, monkeypatch, machine, cpu, warns):
+    monkeypatch.setattr(utils.platform, 'machine', lambda: machine)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter('always', LeakWarning)
+        options(os='windows', cpu=cpu)
+    assert any('this host is ARM' in str(w.message) for w in seen) is warns
 
 
 @pytest.mark.parametrize('os_name, cpu, match', [
@@ -847,3 +969,93 @@ def test_a_language_fpgen_never_recorded_draws_another_machine(monkeypatch):
 
     monkeypatch.setattr(utils, 'generate_fingerprint', generate)
     assert utils.draw_fingerprint('windows', None, None, None, 'ja-JP') is real
+
+
+def test_memory_is_drawn_for_the_cores_the_identity_reports(options, monkeypatch):
+    # The draw's own cores are replaced by the host's, and its memory was the
+    # drawn machine's: 16 cores beside 0.5 GB shipped in a launch.
+    from camoucore.camouwolf import fingerprints
+
+    monkeypatch.setattr(fingerprints, 'host_cpu_count', lambda: 16)
+    generate = utils.generate_fingerprint
+
+    def drawn(*args, **kwargs):
+        fingerprint = generate(*args, **kwargs)
+        fingerprint['navigator'].update(hardwareConcurrency=4, deviceMemory=0.5)
+        return fingerprint
+
+    monkeypatch.setattr(utils, 'generate_fingerprint', drawn)
+    for _ in range(10):
+        config = config_of(options(os='windows'))
+        assert config['navigator.hardwareConcurrency'] == 16
+        assert config['navigator.deviceMemory'] in (4, 8, 16, 32)
+        assert coherence.device_memory_misfit(config, 'win') is None
+
+
+@pytest.mark.parametrize('recorded', [(1152, 648), (1280, 960), (1366, 768), (1280, 800)])
+def test_a_mac_identity_claims_a_screen_macs_report(options, monkeypatch, recorded):
+    # 1366x768 is a Windows laptop's panel. The floor turned the records under
+    # it into sizes such as 1366x768 and 1366x960, which no Mac reports either.
+    from camoucore.camouwolf import fingerprints
+
+    monkeypatch.setattr(utils, 'OS_NAME', 'mac')
+    generate = utils.generate_fingerprint
+    width, height = recorded
+
+    def drawn(*args, **kwargs):
+        fingerprint = generate(*args, **kwargs)
+        # At ratio 1: a record taken at a browser zoom is rescaled first
+        # (repair_device_pixel_ratio), which scales the menu bar with it.
+        fingerprint['screen'].update(width=width, height=height, availWidth=width, availHeight=height - 25)
+        fingerprint['window']['devicePixelRatio'] = 1
+        return fingerprint
+
+    monkeypatch.setattr(utils, 'generate_fingerprint', drawn)
+    config = config_of(options(os='macos'))
+    assert (config['screen.width'], config['screen.height']) in fingerprints.MAC_SCREEN_SIZES
+    assert config['screen.height'] - config['screen.availHeight'] == 25
+    assert not {'mac-screen', 'mac-hardware'} & {v.rule for v in coherence.validate(config, 'mac')}
+
+
+def test_an_apple_cpu_on_a_host_with_fewer_cores_than_any_apple_silicon_mac_is_refused(options, monkeypatch):
+    from camoucore.camouwolf import fingerprints
+
+    monkeypatch.setattr(utils, 'OS_NAME', 'mac')
+    monkeypatch.setattr(fingerprints, 'host_cpu_count', lambda: 4)
+    with pytest.raises(ValueError, match='no Mac with that CPU reports hardwareConcurrency 4'):
+        options(os='macos', cpu={'arch': 'arm', 'manufacturer': 'apple'})
+
+
+@pytest.mark.parametrize(('host_cores', 'reported'), [(2, 4), (4, 4), (6, 6)])
+def test_a_mac_identity_fits_the_cores_the_host_reports(options, monkeypatch, host_cores, reported):
+    # The launch reports the host's core count, so on a host with fewer cores
+    # than any Apple Silicon Mac the drawn Mac has to be an Intel one: its GPU
+    # is checked against the reported count, not the record's.
+    from camoucore.camouwolf import fingerprints
+
+    monkeypatch.setattr(utils, 'OS_NAME', 'mac')
+    monkeypatch.setattr(fingerprints, 'host_cpu_count', lambda: host_cores)
+    for seed in range(12):
+        random.seed(seed)
+        config = config_of(options(os='macos'))
+        assert config['navigator.hardwareConcurrency'] == reported
+        assert 'Apple M' not in config['webGl:renderer']
+        assert 'mac-hardware' not in {v.rule for v in coherence.validate(config, 'mac')}
+
+
+def test_a_mac_screen_moves_to_the_nearest_mac_screen_inside_the_display():
+    from camoucore.camouwolf.fingerprints import fit_mac_screen
+
+    apple = 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)'
+    intel = 'ANGLE (Intel, ANGLE Metal Renderer: Intel(R) Iris(TM) Plus Graphics 655, Unspecified Version)'
+
+    def fitted(bound, renderer):
+        config = {'screen.width': 1366, 'screen.height': 768, 'screen.availWidth': 1366, 'screen.availHeight': 743}
+        fit_mac_screen(config, *bound, renderer)
+        return config['screen.width'], config['screen.height'], config['screen.availHeight']
+
+    assert fitted((None, None), intel) == (1440, 900, 875)
+    # Inside a 1366x768 display only a notched MacBook's scaled mode fits, and
+    # only an Apple Silicon Mac has one; an Intel Mac stays for the check to report.
+    assert fitted((1366, 768), apple) == (1147, 745, 720)
+    assert fitted((1366, 768), intel) == (1366, 768, 743)

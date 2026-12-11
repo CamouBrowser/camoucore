@@ -29,10 +29,10 @@ export class CONSTRAINTS {
 	 * MIN_INTERFACE when this library can no longer drive older browsers.
 	 * Releases from before manifests carried the field are interface 1.
 	 */
-	static readonly INTERFACE: number = 1;
+	static readonly INTERFACE: number = 2;
 	static readonly MIN_INTERFACE: number = 1;
 }
 
 /** Version of this launcher library. Kept in step with package.json and
  *  pythonlib's pyproject.toml. */
-export const LIBRARY_VERSION = "0.6.3";
+export const LIBRARY_VERSION = "0.7.0";

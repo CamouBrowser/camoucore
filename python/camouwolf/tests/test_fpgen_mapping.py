@@ -271,3 +271,23 @@ def test_a_linux_record_encodes_no_aac_and_an_old_record_claims_nothing():
     assert 'aac' not in from_fpgen(linux)['media:platformEncoders']
     assert not any(key.startswith('media:') for key in from_fpgen(WINDOWS_FINGERPRINT))
 
+
+
+def test_the_mac_screens_are_the_ones_fpgen_records_on_macs():
+    # Recorded Chrome-on-macOS sizes, less the Windows-laptop panels a Mac
+    # never has built in: 1366x768 and anything under the screen floor that is
+    # not one of Apple's own panel modes.
+    from camoucore.fpgen_model import load_fpgen
+    from camoucore.camouwolf.pkgman import LAUNCHER_CONSTANTS
+
+    recorded = {
+        (t.value['width'], t.value['height'])
+        for t in load_fpgen().Generator().trace(target='screen', browser='Chrome', os='macOS')
+    }
+    floor_w, floor_h = fingerprints.MODERN_SCREEN_FLOOR
+    expected = sorted(
+        size for size in recorded
+        if size in fingerprints.APPLE_SILICON_PANELS
+        or (size != (1366, 768) and size[0] >= floor_w and size[1] >= floor_h)
+    )
+    assert [tuple(size) for size in LAUNCHER_CONSTANTS['macScreenSizes']] == expected

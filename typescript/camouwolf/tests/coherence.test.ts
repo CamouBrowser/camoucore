@@ -238,6 +238,31 @@ describe("coherence", () => {
 		).toEqual([null, []]);
 	});
 
+	it("names the CPU whose arithmetic the browser reproduces", () => {
+		const intelIgpu =
+			"ANGLE (Intel, Intel(R) UHD Graphics 770 Direct3D11 vs_5_0 ps_5_0, D3D11)";
+		const discrete = windows()["webGl:renderer"];
+		expect(
+			coherence.cpuIdentity(
+				"ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
+				8,
+				"mac",
+				"arm",
+				null,
+			),
+		).toBe("arm64");
+		expect(coherence.cpuIdentity(intelIgpu, 8, "win", "x86", null)).toBe(
+			"intel",
+		);
+		expect(coherence.cpuIdentity(discrete, 14, "win", "x86", null)).toBe(
+			"intel",
+		);
+		expect(coherence.cpuIdentity(discrete, 16, "win", "x86", "amd")).toBe(
+			"amd",
+		);
+		expect(coherence.cpuIdentity(discrete, 16, "win", "x86", null)).toBeNull();
+	});
+
 	it("names a CPU the machine cannot have", () => {
 		const intelIgpu =
 			"ANGLE (Intel, Intel(R) UHD Graphics 770 Direct3D11 vs_5_0 ps_5_0, D3D11)";
@@ -265,5 +290,55 @@ describe("coherence", () => {
 		expect(() => coherence.resolveCpu({ model: "i7" }, "win")).toThrow(
 			"cpu takes 'arch' and 'manufacturer', not 'model'",
 		);
+	});
+
+	it("keeps memory to what a machine with those cores has", () => {
+		// A record's 0.5 GB beside the host's 16 cores was a launch's identity.
+		const config: Record<string, any> = {
+			"navigator.hardwareConcurrency": 16,
+			"navigator.deviceMemory": 0.5,
+		};
+		expect(coherence.validate(config, "win").map((v) => v.rule)).toEqual([
+			"device-memory",
+		]);
+		coherence.apply(config, "win");
+		expect(config["navigator.deviceMemory"]).toBe(4);
+		expect(
+			coherence.validate(
+				{ "navigator.hardwareConcurrency": 4, "navigator.deviceMemory": 2 },
+				"lin",
+			),
+		).toEqual([]);
+		expect(
+			coherence.validate(
+				{ "navigator.hardwareConcurrency": 4, "navigator.deviceMemory": 1 },
+				"lin",
+			),
+		).not.toEqual([]);
+		// Every Apple Silicon Mac has 8 GB or more.
+		const mac: Record<string, any> = {
+			"navigator.hardwareConcurrency": 8,
+			"navigator.deviceMemory": 4,
+			"webGl:renderer":
+				"ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)",
+		};
+		coherence.apply(mac, "mac");
+		expect(mac["navigator.deviceMemory"]).toBe(8);
+	});
+
+	it.each([
+		[1366, 768],
+		[1280, 960],
+		[1152, 648],
+		[1366, 800],
+	])("refuses a %ix%i Mac screen", (width, height) => {
+		const screen = { "screen.width": width, "screen.height": height };
+		expect(coherence.validate(screen, "mac").map((v) => v.rule)).toEqual([
+			"mac-screen",
+		]);
+		expect(coherence.validate(screen, "win")).toEqual([]);
+		expect(
+			coherence.validate({ "screen.width": 1512, "screen.height": 982 }, "mac"),
+		).toEqual([]);
 	});
 });

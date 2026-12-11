@@ -1,23 +1,22 @@
 import base64
 import hashlib
-import inspect
 import ipaddress
 import json
 import math
 import os
+import platform
 import re
 import secrets
 import subprocess  # nosec
-from functools import wraps
+from functools import partial, wraps
 from importlib.metadata import version as package_version
 from os import environ
 from os.path import abspath
 from pathlib import Path
 from pprint import pprint
-from typing import Any, Callable, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
+from typing import AbstractSet, Any, Callable, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
 
 import orjson
-from typing_extensions import TypeAlias
 
 from . import clienthints, coherence, driver_defaults
 from ._warnings import WARNINGS_DATA, LeakWarning, _warn_from_caller
@@ -41,18 +40,22 @@ from .fingerprints import (
     clamp_screen_to_display,
     clamp_window_dimensions,
     clamp_window_position,
+    draw_device_memory,
     fingerprint_os,
+    fit_mac_screen,
     fix_hardware_concurrency,
     fix_screen_no_taskbar,
     from_fpgen,
     generate_fingerprint,
     handle_window_size,
     raise_screen_to_modern_floor,
+    reported_cores,
     snap_window_to_device_pixels,
     window_switch_bounds,
 )
 from camoucore.geolocation import geoip_allowed, get_geolocation
-from .gpudisplay import GPU_SWITCHES, GpuDisplay, async_prove_gpu, prove_gpu, select_gpu
+from .gpudisplay import GPU_SWITCHES, GpuDisplay, select_gpu
+from .host_rendering import host_gpu
 from .humanize import HumanizeSetting
 from .humanize import normalize as normalize_humanize
 from camoucore.ip import Proxy, public_ip, public_ipv6, valid_ipv4
@@ -60,6 +63,17 @@ from camoucore.locales import handle_locales
 from camoucore.passthrough import IDENTITY_OPTIONS, check_passthrough, warn_passthrough
 from camoucore.settings import apply_defaults, load_defaults
 from camoucore.telemetry import Telemetry, telemetry_enabled
+from camoucore.launcher.utils import (  # noqa: F401 -- part of this module's API
+    STOCK_MEDIA_DEFAULTS,
+    ListOrString,
+    async_attach_vd,
+    driver_pid,
+    is_domain_set,
+    merge_into,
+    sync_attach_vd,
+)
+from camoucore.launcher.utils import wrap_context_factories as _wrap_context_factories
+
 from .product import PRODUCT
 from .pkgman import (
     INSTALL_DIR,
@@ -83,7 +97,6 @@ from .switches import (
 from camoucore.virtdisplay import VirtualDisplay
 from .webgl import chrome_gpus, readout_names, usable_gpu
 
-ListOrString: TypeAlias = Union[Tuple[str, ...], List[str], str]
 
 # The schema of the config the browser reads: every key, with its type.
 PROPERTIES_FILE: Path = LOCAL_DATA / 'data' / 'properties.json'
@@ -372,28 +385,25 @@ def check_os_policy(names: List[str], allow_os_mismatch: Optional[bool]) -> None
         )
 
 
-def merge_into(target: Dict[str, Any], source: Dict[str, Any]) -> None:
-    """
-    Merges new keys/values from the source dictionary into the target dictionary.
-    Given that the key does not exist in the target dictionary.
-    """
-    for key, value in source.items():
-        if key not in target:
-            target[key] = value
+def redraw_device_memory(
+    config: Dict[str, Any], target_os: str, drawn_cores: Any, caller_keys: AbstractSet[str]
+) -> None:
+    """Draw navigator.deviceMemory again when the core count it was drawn beside changed.
 
-
-def is_domain_set(config: Dict[str, Any], *properties: str) -> bool:
+    Memory and cores are one machine's: a record's 0.5 GB beside the host's 16
+    cores is a machine nobody owns. A memory the caller set is theirs, and the
+    coherence check reports it.
     """
-    Checks if a domain is set in the config.
-    """
-    for prop in properties:
-        # A trailing . or : makes it a prefix
-        if prop[-1] in ('.', ':'):
-            if any(key.startswith(prop) for key in config):
-                return True
-        elif prop in config:
-            return True
-    return False
+    if 'navigator.deviceMemory' in caller_keys or config.get('navigator.deviceMemory') is None:
+        return
+    cores = config.get('navigator.hardwareConcurrency')
+    if cores == drawn_cores and not coherence.device_memory_misfit(config, target_os):
+        return
+    floor = coherence.min_device_memory(target_os, cores, config.get('webGl:renderer'))
+    memory = draw_device_memory(
+        target_os, cores, lambda value: value in coherence.PLAUSIBLE_DEVICE_MEMORY and value >= floor
+    )
+    config['navigator.deviceMemory'] = memory if memory is not None else floor
 
 
 def warn_kept_incoherent(violations: List[coherence.Violation]) -> None:
@@ -612,32 +622,10 @@ def pinned_core_count(from_options: Dict[str, Any]) -> Optional[int]:
     return None
 
 
-def driver_pid(playwright: Any) -> Optional[int]:
-    """PID of the Playwright driver that will spawn the browser (its children
-    inherit the CPU affinity we set on it)."""
-    try:
-        impl = getattr(playwright, '_impl_obj', playwright)
-        return int(impl._connection._transport._proc.pid)
-    except Exception:
-        return None
-
-
 """
 Context defaults
 """
 
-# Playwright emulates four media features on every context it creates, whether
-# or not the caller asked: `colorScheme` defaults to "light" and reducedMotion /
-# forcedColors / contrast to their no-preference values. That is an override,
-# not a passthrough: the page then reports it whatever the host is set to.
-# "no-override" is Playwright's own opt-out: it sends no emulation at all and
-# the browser answers for itself.
-STOCK_MEDIA_DEFAULTS = {
-    'color_scheme': 'no-override',
-    'reduced_motion': 'no-override',
-    'forced_colors': 'no-override',
-    'contrast': 'no-override',
-}
 
 # Playwright context options that would make one context's pages a different
 # machine from its workers and request headers, which answer from the
@@ -649,40 +637,6 @@ PER_CONTEXT_IDENTITY_OPTIONS: Dict[str, str] = {
     'screen': 'the screen comes from the launch identity; use the `screen` launch option',
     'has_touch': 'the launch identity reports no touchscreen',
 }
-
-
-def _wrap_context_factories(target: Any, adjust: Any = None, created: Any = None) -> Any:
-    """Run `adjust(kwargs)` before every new_page()/new_context() call on
-    `target`, and `created(context)` with the context each one made."""
-    for name in ('new_page', 'new_context'):
-        original = getattr(target, name, None)
-        if original is None:
-            continue
-
-        def wrap(original: Any, name: str) -> Any:
-            def made(result: Any) -> Any:
-                created(result.context if name == 'new_page' else result)
-                return result
-
-            @wraps(original)
-            def wrapper(*args: Any, **kwargs: Any) -> Any:
-                if adjust:
-                    adjust(kwargs)
-                result = original(*args, **kwargs)
-                if not created:
-                    return result
-                if inspect.isawaitable(result):
-
-                    async def finish() -> Any:
-                        return made(await result)
-
-                    return finish()
-                return made(result)
-
-            return wrapper
-
-        setattr(target, name, wrap(original, name))
-    return target
 
 
 def per_context_identity_problems(kwargs: Dict[str, Any]) -> List[str]:
@@ -851,6 +805,10 @@ def context_identity(
             if key == 'timezone' or key.startswith(('geolocation:', 'webrtc:')):
                 config.setdefault(key, value)
         locale = locale or launch_languages(from_options)
+    canvas_noise = 'canvas:farblingToken' in launch
+    # An unfarbled canvas is the host's, so a context claims the launch's GPU
+    # (the host's, where fpgen has it) as a launch claims the host's.
+    launch_gpu = (launch.get('webGl:vendor'), launch.get('webGl:renderer'))
     identity, languages, _ = draw_identity(
         config,
         os=target_os,
@@ -865,7 +823,6 @@ def context_identity(
         window=None,
         fonts=fonts,
         custom_fonts_only=custom_fonts_only,
-        canvas_noise=bool(launch.get('canvas:randomizeReadback')),
         pin_cpu_cores=None,
         full_version=launch_full_version(from_options),
         # The launch's OS already passed the policy.
@@ -873,6 +830,8 @@ def context_identity(
         i_know_what_im_doing=i_know_what_im_doing,
         browser_binary=from_options['executable_path'],
         launch=launch,
+        canvas_noise=canvas_noise,
+        host_canvas=None if canvas_noise else (lambda: launch_gpu),
     )
     identity.update({k: launch[k] for k in BROWSER_KEYS if k in launch})
     # The browser serves navigator.languages from the context's language pref.
@@ -1051,62 +1010,6 @@ def start_virtual_display(
     return display, False
 
 
-async def async_attach_vd(browser: Any, virtual_display: Optional[VirtualDisplay] = None) -> Any:
-    """
-    Attaches the virtual display to the async browser cleanup, and on a GPU
-    display checks the browser renders on the GPU.
-    """
-    if not virtual_display:  # Skip if no virtual display is provided
-        return browser
-
-    _close = browser.close
-
-    async def new_close(*args: Any, **kwargs: Any):
-        try:
-            await _close(*args, **kwargs)
-        finally:
-            virtual_display.kill()
-
-    browser.close = new_close
-
-    if isinstance(virtual_display, GpuDisplay):
-        try:
-            await async_prove_gpu(browser, virtual_display)
-        except BaseException:
-            await browser.close()
-            raise
-
-    return browser
-
-
-def sync_attach_vd(browser: Any, virtual_display: Optional[VirtualDisplay] = None) -> Any:
-    """
-    Attaches the virtual display to the sync browser cleanup, and on a GPU
-    display checks the browser renders on the GPU.
-    """
-    if not virtual_display:  # Skip if no virtual display is provided
-        return browser
-
-    _close = browser.close
-
-    def new_close(*args: Any, **kwargs: Any):
-        try:
-            _close(*args, **kwargs)
-        finally:
-            virtual_display.kill()
-
-    browser.close = new_close
-
-    if isinstance(virtual_display, GpuDisplay):
-        try:
-            prove_gpu(browser, virtual_display)
-        except BaseException:
-            browser.close()
-            raise
-
-    return browser
-
-
 """
 The launch
 """
@@ -1243,6 +1146,10 @@ def speaks(language: str) -> Callable[[Any], bool]:
     return condition
 
 
+# What fpgen raises when no recorded machine fits the constraints.
+NO_RECORDED_MACHINE = (ValueError, RuntimeError)
+
+
 def draw_fingerprint(
     os: Optional[ListOrString],
     screen: Optional[Screen],
@@ -1250,6 +1157,9 @@ def draw_fingerprint(
     webgl_config: Optional[Tuple[str, str]],
     language: Optional[str] = None,
     cpu: Optional[Dict[str, str]] = None,
+    host_canvas: Optional[Callable[[], Optional[Tuple[str, str]]]] = None,
+    cores: Optional[Callable[[Any], Optional[int]]] = None,
+    fixed_cores: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Draw an fpgen Chrome fingerprint whose GPU the identity may claim.
 
@@ -1261,7 +1171,29 @@ def draw_fingerprint(
     Without `webgl_config`, any recorded hardware GPU on a backend its OS uses.
     With it, a record of exactly that device: its limits, screen and fonts are
     then the ones a machine with that GPU reported.
+
+    `host_canvas` reads the GPU this host's canvas renders on. A draw on this
+    host's OS then claims it where fpgen recorded it beside the other
+    constraints, so the canvas is the claimed machine's and needs no farbling
+    (draw_identity).
+
+    `cores` maps a record's hardwareConcurrency to the count the launch will
+    report (the host's, unless pinned). A Mac's GPU is checked against that
+    count, not the record's: an Apple Silicon GPU on a 4-core host would claim
+    a Mac no one makes. `fixed_cores` is that count when no record changes it
+    (the host's, unpinned); fpgen then samples only Mac GPUs that fit it.
     """
+    if host_canvas and not webgl_config:
+        fingerprint = draw_fingerprint(os, screen, window, None, language, cpu, cores=cores, fixed_cores=fixed_cores)
+        host = host_canvas() if fingerprint_os(fingerprint) == OS_NAME else None
+        if host not in chrome_gpus(OS_NAMES[OS_NAME]):
+            return fingerprint
+        # fpgen may have the host's GPU but no machine with it that also fits
+        # the screen, window or CPU; the first draw then stands, farbled.
+        try:
+            return draw_fingerprint(OS_NAMES[OS_NAME], screen, window, host, language, cpu, cores=cores, fixed_cores=fixed_cores)
+        except NO_RECORDED_MACHINE:
+            return fingerprint
     names = [os] if isinstance(os, str) else list(os or [])
     if webgl_config:
         vendor, renderer = webgl_config
@@ -1296,6 +1228,27 @@ def draw_fingerprint(
                 not coherence.cpu_misfit(value.get('renderer'), None, os_key, *claim) for os_key, claim in claims
             )
 
+    if fixed_cores is not None and (not names or 'mac' in {OS_KEYS.get(name, name) for name in names}):
+        # fpgen hands a predicate the recorded value lowercased.
+        misfits = frozenset(
+            renderer.lower() for _vendor, renderer in chrome_gpus('mac')
+            if coherence.machine_misfit(renderer, 'mac', fixed_cores, None, None)
+        )
+        if misfits:
+            fitting_gpu = gpu
+
+            def gpu(value: Any) -> bool:
+                return fitting_gpu(value) and str(value.get('renderer')).lower() not in misfits
+
+            if cpu is not None and names and not any(
+                gpu({'vendor': vendor.lower(), 'renderer': renderer.lower()})
+                for name in names for vendor, renderer in chrome_gpus(name)
+            ):
+                raise ValueError(
+                    f'cpu={cpu!r}: no Mac with that CPU reports hardwareConcurrency {fixed_cores}, the core '
+                    f'count this launch reports (the host\'s, unless pin_cpu_cores keeps a drawn one)'
+                )
+
     conditions: Dict[str, Any] = {'gpu': gpu}
     if language:
         conditions['languages'] = speaks(language)
@@ -1321,13 +1274,15 @@ def draw_fingerprint(
             continue
         if not readout_names(fingerprint, fingerprint['gpu']['renderer']):
             continue
+        recorded_cores = (fingerprint.get('navigator') or {}).get('hardwareConcurrency')
+        reported = cores(recorded_cores) if cores else None
         if coherence.machine_misfit(
-            fingerprint['gpu']['renderer'], drawn_os, (fingerprint.get('navigator') or {}).get('hardwareConcurrency'),
+            fingerprint['gpu']['renderer'], drawn_os, recorded_cores if reported is None else reported,
             (fingerprint.get('screen') or {}).get('width'), (fingerprint.get('screen') or {}).get('height'),
         ):
             continue
         if cpu is not None and coherence.cpu_misfit(
-            fingerprint['gpu']['renderer'], (fingerprint.get('navigator') or {}).get('hardwareConcurrency'),
+            fingerprint['gpu']['renderer'], recorded_cores if reported is None else reported,
             drawn_os, *coherence.resolve_cpu(cpu, drawn_os),
         ):
             continue
@@ -1358,7 +1313,6 @@ def draw_identity(
     window: Optional[Tuple[int, int]],
     fonts: Optional[List[str]],
     custom_fonts_only: Optional[bool],
-    canvas_noise: Optional[bool],
     pin_cpu_cores: Optional[bool],
     full_version: str,
     allow_os_mismatch: Optional[bool],
@@ -1369,6 +1323,8 @@ def draw_identity(
     launch: Optional[Dict[str, Any]] = None,
     cpu: Optional[Dict[str, str]] = None,
     recorded: Optional[Dict[str, Any]] = None,
+    canvas_noise: Optional[bool] = None,
+    host_canvas: Optional[Callable[[], Optional[Tuple[str, str]]]] = None,
 ) -> Tuple[Dict[str, Any], Optional[List[str]], str]:
     """A whole identity: the config, its language list, and its OS.
 
@@ -1377,6 +1333,10 @@ def draw_identity(
     and core count are the launch's, which one browser process cannot vary.
     `recorded` holds a preset's values, which stand as a caller's would except
     the core count.
+
+    The canvas is farbled when `canvas_noise` says so or, left None, when the
+    identity is on another OS than this host. `host_canvas` reads the host's
+    GPU, which an identity on the host's OS claims where fpgen recorded it.
     """
     _caller_keys = frozenset(config)
     _user_set_screen_window = is_domain_set(config, 'screen.', 'window.')
@@ -1430,16 +1390,45 @@ def draw_identity(
     # A caller who names the user agent themselves has pinned the identity.
     if launch is not None:
         # The window, and so the screen it sits on, is the browser's: a
-        # context's machine is drawn with the launch's screen.
+        # context's machine is drawn with the launch's screen where fpgen has
+        # one. A screen rescaled from a zoomed ratio (repair_device_pixel_ratio)
+        # may be no record's, and any machine then stands under that geometry.
         screen = Screen(
             min_width=launch.get('screen.width'), max_width=launch.get('screen.width'),
             min_height=launch.get('screen.height'), max_height=launch.get('screen.height'),
         )
         window = None
     if fingerprint is None and 'navigator.userAgent' not in config:
-        fingerprint = draw_fingerprint(
-            os, screen or display_bound, window, webgl_config, languages[0] if languages else None, cpu
+        # The core count the identity ends up reporting (below), which a drawn
+        # Mac's GPU has to fit.
+        from camoucore.cpu_affinity import supported as can_pin
+
+        if launch is not None:
+            fixed_cores = launch.get('navigator.hardwareConcurrency')
+        elif 'navigator.hardwareConcurrency' in _caller_keys:
+            fixed_cores = config['navigator.hardwareConcurrency']
+        elif not (pin_cpu_cores and can_pin()):
+            fixed_cores = reported_cores(None, can_pin=False)
+        else:
+            fixed_cores = None  # the pinned draw keeps its own count, capped
+
+        def final_cores(drawn: Any) -> Optional[int]:
+            if fixed_cores is not None:
+                return fixed_cores
+            return reported_cores(drawn, can_pin=bool(pin_cpu_cores))
+
+        draw = partial(
+            draw_fingerprint, os, window=window, webgl_config=webgl_config,
+            language=languages[0] if languages else None, cpu=cpu, host_canvas=host_canvas,
+            cores=final_cores,
+            fixed_cores=fixed_cores if isinstance(fixed_cores, int) and not isinstance(fixed_cores, bool) else None,
         )
+        try:
+            fingerprint = draw(screen or display_bound)
+        except NO_RECORDED_MACHINE:
+            if launch is None:
+                raise
+            fingerprint = draw(None)
     elif fingerprint is not None:
         if webgl_config:
             raise ValueError('webgl_config draws the fingerprint; it cannot be combined with `fingerprint`')
@@ -1488,11 +1477,13 @@ def draw_identity(
 
     # The core count a page can measure is the host's, unless the browser is
     # pinned to the drawn one.
+    drawn_cores = config.get('navigator.hardwareConcurrency')
     if launch is not None:
         # Measurable parallelism is the process's, pinned or not.
         config['navigator.hardwareConcurrency'] = launch.get('navigator.hardwareConcurrency')
     elif 'navigator.hardwareConcurrency' not in _caller_keys:
         fix_hardware_concurrency(config, can_pin=bool(pin_cpu_cores))
+    redraw_device_memory(config, target_os, drawn_cores, _caller_keys)
     if cpu_claim:
         misfit = coherence.cpu_misfit(
             config.get('webGl:renderer'), config.get('navigator.hardwareConcurrency'), target_os, *cpu_claim
@@ -1524,16 +1515,15 @@ def draw_identity(
         config.setdefault('systemColors', dict(colors))
 
     # ---- canvas ------------------------------------------------------------
+    # Canvas pixels are the host's rendering. On another OS Brave's farbling
+    # (patch 0047) hides the host's hash; on the host's OS farbling is itself
+    # the tell a page can see (ci/tribal-rules.yml: no-readback-noise).
+    if canvas_noise is None:
+        canvas_noise = target_os != OS_NAME
+        if canvas_noise:
+            LeakWarning.warn(WARNINGS_DATA['canvas_noise'], i_know_what_im_doing)
     if canvas_noise:
-        LeakWarning.warn(WARNINGS_DATA['canvas_noise'], i_know_what_im_doing)
-        config.setdefault('canvas:seed', secrets.randbelow(2**32 - 1) + 1)
-        config.setdefault('canvas:randomizeReadback', True)
-    else:
-        # Stock Chrome returns the pixels it drew.
-        config.setdefault('canvas:seed', 0)
-        config.setdefault('canvas:randomizeReadback', False)
-    config.setdefault('canvas:quantizeTextMetrics', False)
-    config.setdefault('AudioContext:randomizeSamples', False)
+        config.setdefault('canvas:farblingToken', secrets.token_hex(16))
 
     # ---- geometry ----------------------------------------------------------
     if launch is not None:
@@ -1546,13 +1536,15 @@ def draw_identity(
         )
         raise_screen_to_modern_floor(config)
         coherence.repair_screen_orientation(config)
+        bound_w = bound_h = None
         if display_bound is not None:
             # A virtual display is measured in device pixels, and the window
             # renders at the identity's ratio.
             scale = float(config.get('window.devicePixelRatio') or 1) if virtual_display else 1.0
-            clamp_screen_to_display(
-                config, int(display_bound.max_width / scale), int(display_bound.max_height / scale)
-            )
+            bound_w, bound_h = int(display_bound.max_width / scale), int(display_bound.max_height / scale)
+            clamp_screen_to_display(config, bound_w, bound_h)
+        if target_os == 'mac':
+            fit_mac_screen(config, bound_w, bound_h, config.get('webGl:renderer'))
         fix_screen_no_taskbar(config, target_os)
         clamp_window_dimensions(config)
         clamp_window_position(config)
@@ -1571,6 +1563,15 @@ def draw_identity(
             + '\n  - '.join(v.detail for v in fatal)
             + '\nFix `config`, or pass i_know_what_im_doing=True to launch anyway.'
         )
+
+    identity_cpu = coherence.cpu_identity(
+        config.get('webGl:renderer'), config.get('navigator.hardwareConcurrency'), target_os,
+        config.get('userAgentData.architecture'), cpu_claim[1] if cpu_claim else None,
+    )
+    if identity_cpu:
+        config.setdefault('cpu:identity', identity_cpu)
+    if config.get('cpu:identity') in ('intel', 'amd') and platform.machine().lower() in ('arm64', 'aarch64'):
+        LeakWarning.warn(WARNINGS_DATA['x86_identity_on_arm'], i_know_what_im_doing)
 
     validate_config(config, path=browser_binary)
 
@@ -1736,7 +1737,8 @@ def launch_options(
             answers the proxy's RFC 1929 challenge with them. They travel in
             the config's environment variables, never on the command line.
         enable_cache (Optional[bool]):
-            Keep the HTTP disk cache. Off by default.
+            Keep the HTTP cache. On by default: every real browser has one, and
+            a page sees a missing cache in what it re-fetches and revalidates.
         args (Optional[List[str]]):
             Arguments to pass to the browser. Automation markers and switches
             that change web-visible behaviour are dropped; a switch that would
@@ -1768,8 +1770,12 @@ def launch_options(
             intel, arm apple; linux x86 intel or amd. The browser still computes
             as the host's x86-64 CPU does.
         canvas_noise (Optional[bool]):
-            Perturb canvas readback with a per-identity seed (canvas:seed and
-            canvas:randomizeReadback). Stock Chrome does not, so it warns. Off by default.
+            Farble canvas readback as Brave does (canvas:farblingToken). Left
+            None, it is on, with a warning, only when the identity is on
+            another OS than this host. On the host's OS the identity claims
+            the host's GPU where fpgen recorded it, which the launcher reads
+            by starting the browser once (not for a headless='virtual' or
+            'virtual-gpu' display, which starts only after the draw).
         allow_os_mismatch (Optional[bool]):
             Allow an identity on an OS this host cannot pass for.
         i_know_what_im_doing (Optional[bool]):
@@ -1916,7 +1922,6 @@ def launch_options(
             window=window,
             fonts=fonts,
             custom_fonts_only=custom_fonts_only,
-            canvas_noise=canvas_noise,
             pin_cpu_cores=pin_cpu_cores,
             full_version=full_version,
             allow_os_mismatch=allow_os_mismatch,
@@ -1926,6 +1931,12 @@ def launch_options(
             virtual_display=bool(virtual_display),
             cpu=cpu,
             recorded=preset.config if preset else None,
+            canvas_noise=canvas_noise,
+            # A display the launcher owns is sized to the identity, so it cannot
+            # render the probe before the draw.
+            host_canvas=None if canvas_noise is not None or owned_display else (
+                lambda: host_gpu(browser_binary, headless is True, env, args)
+            ),
         )
 
     # ---- browser behaviour ------------------------------------------------
@@ -1949,7 +1960,7 @@ def launch_options(
     if block_webgl:
         LeakWarning.warn(WARNINGS_DATA['block_webgl'], i_know_what_im_doing)
         args.extend(['--disable-webgl', '--disable-webgl2'])
-    if not enable_cache:
+    if enable_cache is False:
         args.append('--disk-cache-size=1')
 
     add_default_addons(addons, exclude_addons)

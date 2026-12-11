@@ -1,13 +1,14 @@
 /**
  * Platform constants, install paths and the bundled data files. A leaf of the
  * module graph: pkgman.ts and multiversion.ts import each other, and both need
- * these values while they are still being evaluated.
+ * these values while they are still being evaluated. Binds
+ * core/src/launcher/paths.ts.
  */
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { setModelDir } from "fpgen-js";
-import { parse as parseYaml } from "yaml";
 import { localData } from "../../core/src/data.js";
+import {
+	dataFileLoader,
+	useFpgenModelDir,
+} from "../../core/src/launcher/paths.js";
 import { PRODUCT } from "./product.js";
 
 export { rprint, style } from "../../core/src/download.js";
@@ -50,10 +51,7 @@ export const DATA_FILES: readonly string[] = [
 export const LOCAL_DATA: string = localData(import.meta.dirname, "camoufox");
 
 /** A data file (relative to LOCAL_DATA), parsed as YAML or JSON by its extension. */
-export function loadDataFile<T = any>(file: string): T {
-	const text = fs.readFileSync(path.resolve(LOCAL_DATA, file), "utf-8");
-	return (file.endsWith(".yml") ? parseYaml(text) : JSON.parse(text)) as T;
-}
+export const loadDataFile = dataFileLoader(LOCAL_DATA);
 
 /** Values both launchers use, kept in one file (python/camoufox/src/launcher-constants.json). */
 export interface LauncherConstants {
@@ -88,17 +86,9 @@ export const LAUNCHER_CONSTANTS: Readonly<LauncherConstants> = loadDataFile(
 	"launcher-constants.json",
 );
 
-// Camoufox keeps the fpgen model in its cache, beside the browsers.
-setModelDir(process.env.CAMOUFOX_FPGEN_DATA || path.join(INSTALL_DIR, "fpgen"));
+useFpgenModelDir(PRODUCT);
 
-export const OS_ARCH_MATRIX: Record<string, string[]> = {
-	win: ["x86_64", "i686"],
-	mac: ["x86_64", "arm64"],
-	lin: ["x86_64", "arm64", "i686"],
-};
+export { OS_ARCH_MATRIX } from "../../core/src/launcher/pkgman.js";
 
-export const LAUNCH_FILE: Record<string, string> = {
-	win: "camoufox.exe",
-	mac: "../MacOS/camoufox",
-	lin: "camoufox-bin",
-};
+/** The executable a build launches, by OS (Product.launchFiles). */
+export const LAUNCH_FILE: Record<string, string> = PRODUCT.launchFiles;

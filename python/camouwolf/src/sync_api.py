@@ -5,10 +5,10 @@ from playwright.sync_api import (
     Browser,
     BrowserContext,
     Playwright,
-    PlaywrightContextManager,
 )
 from typing_extensions import Literal
 
+from camoucore.launcher.sync_api import BrowserManager
 from camoucore.virtdisplay import VirtualDisplay
 
 from . import _humanize_playwright, driver_defaults
@@ -31,41 +31,14 @@ from .utils import (
 )
 
 
-class Camouwolf(PlaywrightContextManager):
+class Camouwolf(BrowserManager):
     """
     Wrapper around playwright.sync_api.PlaywrightContextManager that automatically
     launches a browser and closes it when the context manager is exited.
     """
 
-    def __init__(self, **launch_options):
-        super().__init__()
-        self.launch_options = launch_options
-        self.browser: Optional[Union[Browser, BrowserContext]] = None
-
-    def __enter__(self) -> Union[Browser, BrowserContext]:
-        super().__enter__()
-        try:
-            self.browser = NewBrowser(self._playwright, **self.launch_options)
-        except BaseException as e:
-            # Any launch failure (InvalidProxy, missing browser, bad options, ...)
-            # must tear down the playwright session started above. Leaking it leaves
-            # the sync API's event loop in a "running" state, so every later sync
-            # Camouwolf/Playwright start in this thread fails with "Sync API inside
-            # the asyncio loop" until the process restarts (#82).
-            super().__exit__(type(e), e, e.__traceback__)
-            raise
-        return self.browser
-
-    def __exit__(self, *args: Any):
-        # Run the base teardown even if browser.close() raises (e.g. the browser
-        # process already crashed). Skipping it leaks the sync API's event loop in a
-        # "running" state, so every later sync Camouwolf/Playwright start in the same
-        # thread fails with "Sync API inside the asyncio loop" until process restart.
-        try:
-            if self.browser:
-                self.browser.close()
-        finally:
-            super().__exit__(*args)
+    def _new_browser(self, playwright: Playwright) -> Union[Browser, BrowserContext]:
+        return NewBrowser(playwright, **self.launch_options)
 
 
 @overload
