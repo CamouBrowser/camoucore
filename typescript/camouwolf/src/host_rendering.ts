@@ -15,45 +15,26 @@
  * loop); Node has no such limit, so the probe runs in-process under the same
  * deadline.
  */
+
 import { chromium } from "playwright-core";
+import {
+	type Gpu,
+	HOST_GPU_PROBE_TIMEOUT_MS,
+	remembered,
+	within,
+} from "../../core/src/launcher/host_rendering.js";
 import { isSoftwareRenderer } from "./fingerprints.js";
 
-/** A GPU as WEBGL_debug_renderer_info reports it: [vendor, renderer]. */
-export type Gpu = [string, string];
+export {
+	type Gpu,
+	HOST_GPU_PROBE_TIMEOUT_MS,
+} from "../../core/src/launcher/host_rendering.js";
 
 // What the launcher adds to the environment, which the probe leaves out: it
 // reads the device, not an identity's claim about it.
 const LAUNCHER_ENV = ["CAMOU_", "CAMOUWOLF_UCRT_MATH", "FONTCONFIG_FILE"];
 
-/**
- * A display that accepts TCP but never completes the X handshake leaves the
- * browser's launch waiting forever; the probe is given this long.
- */
-export const HOST_GPU_PROBE_TIMEOUT_MS = 30_000;
 const HOST_GPU_CLOSE_TIMEOUT_MS = 1_000;
-
-const probes = new Map<string, Promise<Gpu | null>>();
-
-function within<T>(
-	promise: Promise<T>,
-	timeoutMs: number,
-	message: string,
-): Promise<T> {
-	return new Promise<T>((resolve, reject) => {
-		const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-		timer.unref();
-		promise.then(
-			(value) => {
-				clearTimeout(timer);
-				resolve(value);
-			},
-			(error) => {
-				clearTimeout(timer);
-				reject(error);
-			},
-		);
-	});
-}
 
 /**
  * The [vendor, renderer] the browser reports on this machine with no identity
@@ -78,16 +59,11 @@ export function hostGpu(
 		.map(([key, value]) => [key, String(value)])
 		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 	const key = JSON.stringify([executablePath, headless, hostEnv, args]);
-	let gpu = probes.get(key);
-	if (!gpu) {
-		gpu = readHostGpu(executablePath, headless, Object.fromEntries(hostEnv), [
+	return remembered(key, () =>
+		readHostGpu(executablePath, headless, Object.fromEntries(hostEnv), [
 			...args,
-		]);
-		// Remember a reading, not a failure: the next call tries again.
-		gpu.catch(() => probes.delete(key));
-		probes.set(key, gpu);
-	}
-	return gpu;
+		]),
+	);
 }
 
 /** Launch the binary once and read its WebGL vendor and renderer. */

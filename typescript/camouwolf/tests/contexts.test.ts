@@ -7,6 +7,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as random from "python-random";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	IncoherentIdentity,
@@ -32,6 +33,7 @@ import {
 const { NewBrowser, NewContext } = await import("../src/sync_api.js");
 const { VirtualDisplay } = await import("../../core/src/virtdisplay.js");
 const { PRODUCT } = await import("../src/product.js");
+const coherence = await import("../src/coherence.js");
 
 class FakeBrowser {
 	closed = false;
@@ -645,6 +647,47 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		utils.utilsDeps.hostCpu = () => ({ cpuCount: 6, canPinHost: true });
 		expect(await cores(false)).toBe(6);
 		expect(await cores(true)).toBeLessThanOrEqual(6);
+	});
+
+	it("refuses an Apple CPU on a host with fewer cores than any Apple Silicon Mac", async () => {
+		stubHost("mac");
+		utils.utilsDeps.hostCpu = () => ({ cpuCount: 4 });
+		await expect(
+			utils.launchOptions({
+				...base(),
+				os: "macos",
+				cpu: { arch: "arm", manufacturer: "apple" },
+			}),
+		).rejects.toThrow(/no Mac with that CPU reports hardwareConcurrency 4/);
+	});
+
+	it.each([
+		[2, 4],
+		[4, 4],
+		[6, 6],
+	])("fits a Mac identity to the %i cores the host reports", async (hostCores, reported) => {
+		// The launch reports the host's core count, so on a host with fewer
+		// cores than any Apple Silicon Mac the drawn Mac has to be an Intel one:
+		// its GPU is checked against the reported count, not the record's.
+		stubHost("mac");
+		utils.utilsDeps.hostCpu = () => ({ cpuCount: hostCores });
+		const realRandom = Math.random;
+		Math.random = () => random.random();
+		try {
+			for (let seed = 0; seed < 12; seed++) {
+				random.seed(seed);
+				const config = configOf(
+					await quietly(() => utils.launchOptions({ ...base(), os: "macos" })),
+				);
+				expect(config["navigator.hardwareConcurrency"]).toBe(reported);
+				expect(config["webGl:renderer"]).not.toContain("Apple M");
+				expect(
+					coherence.validate(config, "mac").map((v) => v.rule),
+				).not.toContain("mac-hardware");
+			}
+		} finally {
+			Math.random = realRandom;
+		}
 	});
 
 	it("claims the host's GPU on the host's OS and does not farble", async () => {

@@ -3,6 +3,7 @@
  * launch_options() does (tests/launch-golden.test.ts). `utilsDeps` holds what the
  * Python tests monkeypatch.
  */
+
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -25,6 +26,17 @@ import {
 	validIPv4,
 	validIPv6,
 } from "../../core/src/ip.js";
+import {
+	chunkCodePoints,
+	configJson,
+	type GpuDisplayOptions,
+	type Headless,
+	isDir,
+	isDomainSet,
+	type ListOrString,
+	mergeInto,
+	STOCK_MEDIA_DEFAULTS,
+} from "../../core/src/launcher/utils.js";
 import { handleLocales } from "../../core/src/locales.js";
 import { VirtualDisplay } from "../../core/src/virtdisplay.js";
 import { addDefaultAddons, confirmPaths, type DefaultAddon } from "./addons.js";
@@ -65,7 +77,7 @@ import {
 	targetOsFromPlatform,
 	WINDOWS_11_MARKER_FONTS,
 } from "./fingerprints.js";
-import { GPU_PREFS, GpuDisplay, proveGpu, selectGpu } from "./gpudisplay.js";
+import { GPU_PREFS, GpuDisplay, selectGpu } from "./gpudisplay.js";
 import {
 	addCanvasPlaceholder,
 	type Gpu,
@@ -100,7 +112,6 @@ import {
 	formatPyFloatRepr,
 	isPlainObject,
 	isPyError,
-	orjsonDumps,
 	PyFloat,
 	pyRepr,
 	pyStr,
@@ -116,7 +127,16 @@ import {
 } from "./warnings.js";
 import { firefoxGpus, sampleWebglForScreen, webglForGpu } from "./webgl.js";
 
-type ListOrString = string | string[];
+export {
+	attachVirtualDisplay,
+	configJson,
+	driverPid,
+	type GpuDisplayOptions,
+	type Headless,
+	isDomainSet,
+	mergeInto,
+	STOCK_MEDIA_DEFAULTS,
+} from "../../core/src/launcher/utils.js";
 
 /** The value a persistent profile's prefs.js holds for `pref` (undefined when none). Mirrors Python's saved_pref. */
 export function savedPref(
@@ -390,32 +410,6 @@ export function pyJsonDumpsAscii(value: unknown): string {
 	return encode(value);
 }
 
-/**
- * orjson.dumps(config): compact, UTF-8, insertion order. JavaScript has one
- * number type, so the Python int/float split is carried the way pycompat
- * carries it: a safe-integer number is an int, a bigint is an int beyond
- * 2**53, a PyFloat is an integral float, and any other number is a float.
- */
-export function configJson(value: unknown): string {
-	return orjsonDumps(value, false);
-}
-
-/** Slice `s` into chunks of `size` code points (Python str slicing). */
-function chunkCodePoints(s: string, size: number): string[] {
-	// Fast path: no astral characters, so UTF-16 units == code points.
-	if (!/[\ud800-\udfff]/.test(s)) {
-		const out: string[] = [];
-		for (let i = 0; i < s.length; i += size) out.push(s.slice(i, i + size));
-		return out;
-	}
-	const cps = Array.from(s);
-	const out: string[] = [];
-	for (let i = 0; i < cps.length; i += size) {
-		out.push(cps.slice(i, i + size).join(""));
-	}
-	return out;
-}
-
 /*
  * Environment
  */
@@ -494,14 +488,6 @@ function generateFontconfig(
 		fs.writeFileSync(runtimeConf, confContent);
 	}
 	return runtimeConf;
-}
-
-function isDir(p: string): boolean {
-	try {
-		return fs.statSync(p).isDirectory();
-	} catch {
-		return false;
-	}
 }
 
 /**
@@ -1013,19 +999,6 @@ export function checkValidOs(osValue: ListOrString): void {
 }
 
 /**
- * Merges new keys/values from the source into the target, given that the key
- * does not exist in the target.
- */
-export function mergeInto(
-	target: Record<string, any>,
-	source: Record<string, any>,
-): void {
-	for (const [key, value] of Object.entries(source)) {
-		if (!(key in target)) target[key] = value;
-	}
-}
-
-/**
  * Sets a new key/value into the target, given that the key does not exist.
  */
 export function setInto(
@@ -1034,25 +1007,6 @@ export function setInto(
 	value: any,
 ): void {
 	if (!(key in target)) target[key] = value;
-}
-
-/**
- * Checks if a domain is set in the config.
- */
-export function isDomainSet(
-	config: Record<string, any>,
-	...properties: string[]
-): boolean {
-	for (const prop of properties) {
-		// If the . prefix exists, check if the domain is a prefix of any key
-		if (prop.endsWith(".") || prop.endsWith(":")) {
-			if (Object.keys(config).some((key) => key.startsWith(prop))) return true;
-		} else if (prop in config) {
-			// Otherwise, check if the domain is a direct key in the config
-			return true;
-		}
-	}
-	return false;
 }
 
 /** The host of a SOCKS5 proxy, or null when `proxy` is not one. */
@@ -1293,15 +1247,6 @@ export function pinnedCoreCount(
 }
 
 /**
- * PID of the process that will spawn the browser (its children inherit the
- * CPU affinity set on it). Python's driver is a separate Node process;
- * playwright-core runs in this one.
- */
-export function driverPid(): number {
-	return process.pid;
-}
-
-/**
  * Whether the CAMOU_CONFIG in a set of launch options spoofs any window
  * dimension. The config is chunked across CAMOU_CONFIG_<n> env vars, so
  * reassemble it in index order before looking.
@@ -1313,21 +1258,6 @@ export function spoofsWindowDimensions(
 	if (!blob) return false;
 	return WINDOW_DIM_KEYS.some((key) => blob.includes(key));
 }
-
-/**
- * Playwright emulates four media features on every context it creates, whether
- * or not the caller asked: `colorScheme` defaults to "light" and reducedMotion /
- * forcedColors / contrast to their no-preference values. That is an override,
- * not a passthrough -- the page then reports it whatever the host is set to. The
- * JS API's `null` (Python's "no-override") is Playwright's own opt-out: it sends
- * no emulation at all and the browser answers from the host.
- */
-export const STOCK_MEDIA_DEFAULTS = {
-	colorScheme: null,
-	reducedMotion: null,
-	forcedColors: null,
-	contrast: null,
-} as const;
 
 /** Fill STOCK_MEDIA_DEFAULTS into any media option the caller left unset. */
 function withStockMediaDefaults(
@@ -1566,20 +1496,6 @@ export function attachNoViewportDefault<T>(target: T): T {
 	return target;
 }
 
-/** The headless modes NewBrowser and launchServer accept. */
-export type Headless = boolean | "virtual" | "virtual-gpu";
-
-/** The options of the display headless="virtual-gpu" starts. */
-export interface GpuDisplayOptions {
-	/** The GPU for headless="virtual-gpu": an index, a render or card node, a
-	 * PCI address, vendor:device ids or a vendor name. Defaults to
-	 * $CAMOUFOX_GPU, or the host's only GPU. */
-	gpu?: string | number;
-	/** Fail the launch (the default) when the browser on the GPU display does
-	 * not render on the GPU; false warns instead. */
-	require_gpu?: boolean;
-}
-
 /**
  * Start the display headless="virtual" or "virtual-gpu" asks for.
  *
@@ -1617,45 +1533,6 @@ export async function startVirtualDisplay(
 	}
 	options.virtual_display = await display.get();
 	return [display, false];
-}
-
-/**
- * Attaches the virtual display to the browser's cleanup, and on a GPU display
- * checks the browser renders on the GPU. (Python has an async and a sync
- * variant; playwright-core has one API.)
- */
-export async function attachVirtualDisplay<T>(
-	browser: T,
-	virtualDisplay?: VirtualDisplay | null,
-): Promise<T> {
-	if (!virtualDisplay) return browser; // Skip if no virtual display is provided
-
-	const target = browser as any;
-	const originalClose = target.close.bind(target);
-
-	target.close = async (...args: any[]) => {
-		try {
-			return await originalClose(...args);
-		} finally {
-			virtualDisplay.kill();
-		}
-	};
-	// close() never runs on an unexpected disconnect/close, so wire teardown
-	// directly too; kill() is idempotent.
-	target.on?.(target.contexts ? "disconnected" : "close", () =>
-		virtualDisplay.kill(),
-	);
-	target._virtualDisplay = virtualDisplay;
-
-	if (virtualDisplay instanceof GpuDisplay) {
-		try {
-			await proveGpu(target, virtualDisplay);
-		} catch (error) {
-			await target.close();
-			throw error;
-		}
-	}
-	return browser;
 }
 
 /**

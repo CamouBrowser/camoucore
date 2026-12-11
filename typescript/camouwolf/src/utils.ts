@@ -4,6 +4,7 @@
  * (tests/launch-golden.test.ts). `utilsDeps` holds what the Python tests
  * monkeypatch.
  */
+
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
@@ -21,6 +22,17 @@ import {
 	publicIPv6,
 	validIPv4,
 } from "../../core/src/ip.js";
+import {
+	chunkCodePoints,
+	configJson,
+	type GpuDisplayOptions,
+	type Headless,
+	isDir,
+	isDomainSet,
+	type ListOrString,
+	mergeInto,
+	STOCK_MEDIA_DEFAULTS,
+} from "../../core/src/launcher/utils.js";
 import { handleLocales } from "../../core/src/locales.js";
 import {
 	checkPassthrough,
@@ -64,11 +76,12 @@ import {
 	OS_KEYS,
 	OS_NAMES,
 	raiseScreenToModernFloor,
+	reportedCores,
 	Screen,
 	snapWindowToDevicePixels,
 	windowSwitchBounds,
 } from "./fingerprints.js";
-import { GPU_SWITCHES, GpuDisplay, proveGpu, selectGpu } from "./gpudisplay.js";
+import { GPU_SWITCHES, GpuDisplay, selectGpu } from "./gpudisplay.js";
 import { hostGpu } from "./host_rendering.js";
 import { type HumanizeSetting, normalize } from "./humanize.js";
 import { DEFAULTS_FILE, INSTALL_DIR, loadDataFile, OS_NAME } from "./paths.js";
@@ -86,7 +99,6 @@ import {
 	comparePyStr,
 	isPlainObject,
 	num,
-	orjsonDumps,
 	PyFloat,
 	pyRepr,
 	pyStr,
@@ -105,7 +117,17 @@ import {
 import { LeakWarning, loadWarnings, warn } from "./warnings.js";
 import { chromeGpus, readoutNames, usableGpu } from "./webgl.js";
 
-type ListOrString = string | readonly string[];
+export {
+	attachVirtualDisplay,
+	configJson,
+	driverPid,
+	type GpuDisplayOptions,
+	type Headless,
+	isDomainSet,
+	mergeInto,
+	STOCK_MEDIA_DEFAULTS,
+} from "../../core/src/launcher/utils.js";
+
 type Config = Record<string, any>;
 export type TargetOS = clienthints.OsKey;
 export type OsName = "windows" | "macos" | "linux";
@@ -189,16 +211,6 @@ export const utilsDeps = {
  * Environment: the identity travels in CAMOU_CONFIG_<n>, never in argv.
  */
 
-/**
- * orjson.dumps(config): compact, UTF-8, insertion order. JavaScript has one
- * number type, so the Python int/float split is carried the way pycompat
- * carries it: a safe-integer number is an int, a bigint is an int beyond
- * 2**53, a PyFloat is an integral float, and any other number is a float.
- */
-export function configJson(value: unknown): string {
-	return orjsonDumps(value, false);
-}
-
 /** What orjson.dumps refuses, as its error text; null when serializable. */
 function unserializable(value: unknown): string | null {
 	if (value === undefined) return "Type is not JSON serializable: undefined";
@@ -222,30 +234,6 @@ function unserializable(value: unknown): string | null {
 		if (problem) return problem;
 	}
 	return null;
-}
-
-/** Slice `s` into chunks of `size` code points (Python str slicing). */
-function chunkCodePoints(s: string, size: number): string[] {
-	// Fast path: no astral characters, so UTF-16 units == code points.
-	if (!/[\ud800-\udfff]/.test(s)) {
-		const out: string[] = [];
-		for (let i = 0; i < s.length; i += size) out.push(s.slice(i, i + size));
-		return out;
-	}
-	const cps = Array.from(s);
-	const out: string[] = [];
-	for (let i = 0; i < cps.length; i += size) {
-		out.push(cps.slice(i, i + size).join(""));
-	}
-	return out;
-}
-
-function isDir(p: string): boolean {
-	try {
-		return fs.statSync(p).isDirectory();
-	} catch {
-		return false;
-	}
 }
 
 /**
@@ -605,32 +593,9 @@ export function checkOsPolicy(
 	}
 }
 
-/**
- * Merges new keys/values from the source into the target, given that the key
- * does not exist in the target.
- */
-export function mergeInto(target: Config, source: Config): void {
-	for (const [key, value] of Object.entries(source)) {
-		if (!(key in target)) target[key] = value;
-	}
-}
-
 /** dict.setdefault() */
 function setDefault(target: Config, key: string, value: unknown): void {
 	if (!(key in target)) target[key] = value;
-}
-
-/** Checks if a domain is set in the config. */
-export function isDomainSet(config: Config, ...properties: string[]): boolean {
-	for (const prop of properties) {
-		// A trailing . or : makes it a prefix
-		if (prop.endsWith(".") || prop.endsWith(":")) {
-			if (Object.keys(config).some((key) => key.startsWith(prop))) return true;
-		} else if (prop in config) {
-			return true;
-		}
-	}
-	return false;
 }
 
 /**
@@ -988,33 +953,9 @@ export function pinnedCoreCount(fromOptions: Config): number | null {
 	return null;
 }
 
-/**
- * PID of the process that will spawn the browser (its children inherit the
- * CPU affinity set on it). Python's driver is a separate Node process;
- * playwright-core runs in this one.
- */
-export function driverPid(): number {
-	return process.pid;
-}
-
 /*
  * Context defaults
  */
-
-/**
- * Playwright emulates four media features on every context it creates, whether
- * or not the caller asked: `colorScheme` defaults to "light" and reducedMotion
- * / forcedColors / contrast to their no-preference values. That is an
- * override, not a passthrough: the page then reports it whatever the host is
- * set to. `null` is Playwright's own opt-out (Python's "no-override"): it
- * sends no emulation at all and the browser answers for itself.
- */
-export const STOCK_MEDIA_DEFAULTS = {
-	colorScheme: null,
-	reducedMotion: null,
-	forcedColors: null,
-	contrast: null,
-} as const;
 
 /**
  * Playwright context options that would make one context's pages a different
@@ -1519,20 +1460,6 @@ export function launchOptionsOf(browser: unknown): Config {
  * Virtual displays
  */
 
-/** The headless modes NewBrowser and launchServer accept. */
-export type Headless = boolean | "virtual" | "virtual-gpu";
-
-/** The options of the display headless="virtual-gpu" starts. */
-export interface GpuDisplayOptions {
-	/** The GPU for headless="virtual-gpu": an index, a render or card node, a
-	 * PCI address, vendor:device ids or a vendor name. Defaults to
-	 * $CAMOUWOLF_GPU, or the host's only GPU. */
-	gpu?: string | number;
-	/** Fail the launch (the default) when the browser on the GPU display does
-	 * not render on the GPU; false warns instead. */
-	require_gpu?: boolean;
-}
-
 /**
  * Start the display headless="virtual" or "virtual-gpu" asks for.
  *
@@ -1572,45 +1499,6 @@ export async function startVirtualDisplay(
 	// launchOptions sizes the display to the identity and starts it.
 	options.virtual_display = display;
 	return [display, false];
-}
-
-/**
- * Attaches the virtual display to the browser's cleanup, and on a GPU display
- * checks the browser renders on the GPU. (Python has an async and a sync
- * variant; playwright-core has one API.)
- */
-export async function attachVirtualDisplay<T>(
-	browser: T,
-	virtualDisplay?: VirtualDisplay | null,
-): Promise<T> {
-	if (!virtualDisplay) return browser; // Skip if no virtual display is provided
-
-	const target = browser as any;
-	const originalClose = target.close.bind(target);
-
-	target.close = async (...args: any[]) => {
-		try {
-			return await originalClose(...args);
-		} finally {
-			virtualDisplay.kill();
-		}
-	};
-	// close() never runs on an unexpected disconnect/close, so wire teardown
-	// directly too; kill() is idempotent.
-	target.on?.(target.contexts ? "disconnected" : "close", () =>
-		virtualDisplay.kill(),
-	);
-	target._virtualDisplay = virtualDisplay;
-
-	if (virtualDisplay instanceof GpuDisplay) {
-		try {
-			await proveGpu(target, virtualDisplay);
-		} catch (error) {
-			await target.close();
-			throw error;
-		}
-	}
-	return browser;
 }
 
 /*
@@ -1851,6 +1739,12 @@ function noRecordedMachine(err: unknown): boolean {
  * host's OS then claims it where fpgen recorded it beside the other
  * constraints, so the canvas is the claimed machine's and needs no farbling
  * (drawIdentity).
+ *
+ * `cores` maps a record's hardwareConcurrency to the count the launch will
+ * report (the host's, unless pinned). A Mac's GPU is checked against that
+ * count, not the record's: an Apple Silicon GPU on a 4-core host would claim
+ * a Mac no one makes. `fixedCores` is that count when no record changes it
+ * (the host's, unpinned); fpgen then samples only Mac GPUs that fit it.
  */
 export async function drawFingerprint(
 	os: ListOrString | null | undefined,
@@ -1860,6 +1754,8 @@ export async function drawFingerprint(
 	language?: string,
 	cpu?: Record<string, string> | null,
 	hostCanvas?: HostCanvas | null,
+	cores?: ((drawn: unknown) => number | null) | null,
+	fixedCores?: number | null,
 ): Promise<Config> {
 	if (hostCanvas && !webglConfig?.length) {
 		const fingerprint = await drawFingerprint(
@@ -1869,6 +1765,9 @@ export async function drawFingerprint(
 			null,
 			language,
 			cpu,
+			null,
+			cores,
+			fixedCores,
 		);
 		const host =
 			fingerprintOs(fingerprint) === utilsDeps.osName()
@@ -1886,7 +1785,17 @@ export async function drawFingerprint(
 		// fpgen may have the host's GPU but no machine with it that also fits
 		// the screen, window or CPU; the first draw then stands, farbled.
 		try {
-			return await drawFingerprint(hostOs, screen, window, host, language, cpu);
+			return await drawFingerprint(
+				hostOs,
+				screen,
+				window,
+				host,
+				language,
+				cpu,
+				null,
+				cores,
+				fixedCores,
+			);
 		} catch (err) {
 			if (noRecordedMachine(err)) return fingerprint;
 			throw err;
@@ -1949,6 +1858,50 @@ export async function drawFingerprint(
 			);
 	}
 
+	if (
+		fixedCores !== undefined &&
+		fixedCores !== null &&
+		(!names.length || names.some((name) => (OS_KEYS[name] ?? name) === "mac"))
+	) {
+		// fpgen hands a predicate the recorded value lowercased.
+		const misfits = new Set(
+			utilsDeps
+				.chromeGpus("mac")
+				.filter(([, renderer]) =>
+					coherence.machineMisfit(renderer, "mac", fixedCores, null, null),
+				)
+				.map(([, renderer]) => renderer.toLowerCase()),
+		);
+		if (misfits.size) {
+			const fittingGpu = gpu;
+			gpu = (value) =>
+				fittingGpu(value) &&
+				!misfits.has(
+					pyStr(
+						isPlainObject(value) ? (value.renderer ?? null) : null,
+					).toLowerCase(),
+				);
+			if (
+				cpu !== undefined &&
+				cpu !== null &&
+				names.length &&
+				!names.some((name) =>
+					utilsDeps.chromeGpus(name).some(([vendor, renderer]) =>
+						gpu({
+							vendor: vendor.toLowerCase(),
+							renderer: renderer.toLowerCase(),
+						}),
+					),
+				)
+			) {
+				throw new ValueError(
+					`cpu=${pyRepr(cpu)}: no Mac with that CPU reports hardwareConcurrency ${fixedCores}, the core ` +
+						"count this launch reports (the host's, unless pin_cpu_cores keeps a drawn one)",
+				);
+			}
+		}
+	}
+
 	const conditions: Record<string, unknown> = { gpu };
 	if (language) conditions.languages = speaks(language);
 	for (let i = 0; i < MAX_FINGERPRINT_DRAWS; i++) {
@@ -1981,11 +1934,15 @@ export async function drawFingerprint(
 		if (!usableGpu(fingerprint.gpu, drawnOs)) continue;
 		if (!readoutNames(fingerprint, fingerprint.gpu.renderer)) continue;
 		const drawnScreen = pyTruthy(fingerprint.screen) ? fingerprint.screen : {};
+		const recordedCores = navigator.hardwareConcurrency;
+		const reported = cores ? cores(recordedCores) : null;
+		const claimedCores =
+			reported === null || reported === undefined ? recordedCores : reported;
 		if (
 			coherence.machineMisfit(
 				fingerprint.gpu.renderer,
 				drawnOs ?? "",
-				navigator.hardwareConcurrency,
+				claimedCores,
 				drawnScreen.width,
 				drawnScreen.height,
 			)
@@ -1996,7 +1953,7 @@ export async function drawFingerprint(
 			cpu !== null &&
 			coherence.cpuMisfit(
 				fingerprint.gpu.renderer,
-				navigator.hardwareConcurrency,
+				claimedCores,
 				drawnOs ?? "",
 				...coherence.resolveCpu(cpu, drawnOs as TargetOS),
 			)
@@ -2316,6 +2273,25 @@ export async function drawIdentity(
 		(fingerprint === undefined || fingerprint === null) &&
 		!("navigator.userAgent" in config)
 	) {
+		// The core count the identity ends up reporting (below), which a drawn
+		// Mac's GPU has to fit.
+		const hostCpu = utilsDeps.hostCpu();
+		const canPin = hostCpu.canPinHost ?? cpuAffinity.supported();
+		let fixedCores: unknown;
+		if (launch) {
+			fixedCores = launch["navigator.hardwareConcurrency"];
+		} else if (callerKeys.has("navigator.hardwareConcurrency")) {
+			fixedCores = config["navigator.hardwareConcurrency"];
+		} else if (!(pin_cpu_cores && canPin)) {
+			fixedCores = reportedCores(null, false, hostCpu);
+		} else {
+			fixedCores = null; // the pinned draw keeps its own count, capped
+		}
+		const finalCores = (drawn: unknown): number | null => {
+			if (fixedCores !== null && fixedCores !== undefined)
+				return fixedCores as number;
+			return reportedCores(drawn, Boolean(pin_cpu_cores), hostCpu);
+		};
 		const draw = (bound: Screen | null | undefined) =>
 			drawFingerprint(
 				osOption,
@@ -2325,6 +2301,10 @@ export async function drawIdentity(
 				languages?.[0],
 				cpu,
 				hostCanvas,
+				finalCores,
+				typeof fixedCores === "number" && Number.isInteger(fixedCores)
+					? fixedCores
+					: null,
 			);
 		try {
 			fingerprint = await draw(screen ?? displayBound);

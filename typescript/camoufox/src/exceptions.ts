@@ -1,75 +1,14 @@
 /**
- * TypeScript twin of python/camoufox/src/exceptions.py. The errors the core
- * raises are camoucore's, re-exported so `catch` sites keep one import.
- *
- * The Python hierarchy leans on builtin bases (FileNotFoundError, ValueError,
- * ImportError) that have no JS analogue; those become plain Error subclasses
- * here. Every relationship that callers actually catch on -- LocaleError,
- * VirtualDisplayError -- is preserved.
+ * The errors this launcher throws. Most are camoucore's
+ * (core/src/exceptions.ts), re-exported so a caller catches the same class
+ * whichever launcher threw it; the ones named for this launcher or its engine
+ * are defined here. TypeScript twin of python/camoufox/src/exceptions.py.
  */
 
-import { VirtualDisplayError } from "../../core/src/exceptions.js";
+import { BrowserNotInstalled } from "../../core/src/exceptions.js";
 
-export {
-	CannotExecuteXvfb,
-	CannotFindXvfb,
-	CorruptedDownload,
-	InvalidIP,
-	InvalidLocale,
-	InvalidProxy,
-	LocaleError,
-	NotInstalledGeoIPExtra,
-	UnknownIPLocation,
-	UnknownLanguage,
-	UnknownTerritory,
-	UnsupportedOS,
-	VirtualDisplayError,
-	VirtualDisplayNotSupported,
-} from "../../core/src/exceptions.js";
-
-/** The Python twin relies on the builtin FileNotFoundError; JS has no such
- *  class, so version-lookup misses raise this instead. */
-export class FileNotFoundError extends Error {
-	constructor(message?: string) {
-		super(message ?? "File couldn't be found.");
-		this.name = "FileNotFoundError";
-	}
-}
-
-export class UnsupportedVersion extends Error {
-	constructor(message?: string) {
-		super(message ?? "The Camoufox executable is outdated.");
-		this.name = "UnsupportedVersion";
-	}
-}
-
-export class MissingRelease extends Error {
-	constructor(message?: string) {
-		super(message ?? "A required GitHub release asset is missing.");
-		this.name = "MissingRelease";
-	}
-}
-
-export class UnsupportedArchitecture extends Error {
-	constructor(message?: string) {
-		super(message ?? "The architecture is not supported.");
-		this.name = "UnsupportedArchitecture";
-	}
-}
-
-export class InvalidPropertyType extends Error {
-	constructor(message?: string) {
-		super(message ?? "The property type is invalid.");
-		this.name = "InvalidPropertyType";
-	}
-}
-
-export class InvalidAddonPath extends FileNotFoundError {
-	constructor(message?: string) {
-		super(message ?? "The addon path is invalid.");
-		this.name = "InvalidAddonPath";
-	}
-}
+// Every one of them is part of this module's API.
+export * from "../../core/src/exceptions.js";
 
 export class NonFirefoxFingerprint extends Error {
 	constructor(message?: string) {
@@ -78,99 +17,9 @@ export class NonFirefoxFingerprint extends Error {
 	}
 }
 
-export class InvalidOS extends Error {
-	constructor(message?: string) {
-		super(message ?? "The target OS is invalid.");
-		this.name = "InvalidOS";
-	}
-}
-
-export class GpuDisplayError extends VirtualDisplayError {
-	constructor(message?: string) {
-		super(message ?? "The headless='virtual-gpu' display cannot be used.");
-		this.name = "GpuDisplayError";
-	}
-}
-
-export class NoGpuFound extends GpuDisplayError {
-	constructor(message?: string) {
-		super(message ?? "No GPU render node with a PCI address was found.");
-		this.name = "NoGpuFound";
-	}
-}
-
-export class AmbiguousGpuSelection extends GpuDisplayError {
-	constructor(message?: string) {
-		super(
-			message ?? "Several GPUs match, or several exist and none was named.",
-		);
-		this.name = "AmbiguousGpuSelection";
-	}
-}
-
-export class GpuNotFound extends GpuDisplayError {
-	constructor(message?: string) {
-		super(message ?? "The GPU selector matches no GPU.");
-		this.name = "GpuNotFound";
-	}
-}
-
-export class CannotFindXorg extends GpuDisplayError {
-	constructor(message?: string) {
-		super(message ?? "Xorg cannot be found.");
-		this.name = "CannotFindXorg";
-	}
-}
-
-export class CannotExecuteXorg extends GpuDisplayError {
-	constructor(message?: string) {
-		super(message ?? "Xorg cannot be started, or exited right after starting.");
-		this.name = "CannotExecuteXorg";
-	}
-}
-
-export class GpuVtTakeover extends GpuDisplayError {
-	constructor(message?: string) {
-		super(message ?? "The Xorg server switched the active console VT.");
-		this.name = "GpuVtTakeover";
-	}
-}
-
-export class GpuSoftwareFallback extends GpuDisplayError {
-	constructor(message?: string) {
-		super(message ?? "The browser on a GPU display never rendered on the GPU.");
-		this.name = "GpuSoftwareFallback";
-	}
-}
-
-export class CamoufoxNotInstalled extends FileNotFoundError {
+export class CamoufoxNotInstalled extends BrowserNotInstalled {
 	constructor(message?: string) {
 		super(message ?? "Camoufox is not installed.");
 		this.name = "CamoufoxNotInstalled";
-	}
-}
-
-/** Raised when Camoufox's required runtime directory cannot be prepared. */
-export class ProfileDirectoryError extends Error {
-	constructor(message?: string, options?: ErrorOptions) {
-		super(
-			message ?? "Camoufox's runtime directory could not be prepared.",
-			options,
-		);
-		this.name = "ProfileDirectoryError";
-	}
-}
-
-/**
- * Thrown in strict mode (CAMOUFOX_STRICT_CONFIG=1) when the launcher writes a
- * config key the browser's properties.json does not declare. Outside strict
- * mode such a key is reported and skipped, so a newer library still launches
- * an older build. (A KeyError in Python; pycompat imports this module, so it
- * cannot extend pycompat's KeyError here.)
- */
-export class UnknownProperty extends Error {
-	constructor(message?: string) {
-		super(message ?? "The property is unknown to this browser build.");
-		this.name = "UnknownProperty";
 	}
 }

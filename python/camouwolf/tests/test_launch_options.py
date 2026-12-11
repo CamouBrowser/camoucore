@@ -1004,7 +1004,10 @@ def test_a_mac_identity_claims_a_screen_macs_report(options, monkeypatch, record
 
     def drawn(*args, **kwargs):
         fingerprint = generate(*args, **kwargs)
+        # At ratio 1: a record taken at a browser zoom is rescaled first
+        # (repair_device_pixel_ratio), which scales the menu bar with it.
         fingerprint['screen'].update(width=width, height=height, availWidth=width, availHeight=height - 25)
+        fingerprint['window']['devicePixelRatio'] = 1
         return fingerprint
 
     monkeypatch.setattr(utils, 'generate_fingerprint', drawn)
@@ -1012,6 +1015,32 @@ def test_a_mac_identity_claims_a_screen_macs_report(options, monkeypatch, record
     assert (config['screen.width'], config['screen.height']) in fingerprints.MAC_SCREEN_SIZES
     assert config['screen.height'] - config['screen.availHeight'] == 25
     assert not {'mac-screen', 'mac-hardware'} & {v.rule for v in coherence.validate(config, 'mac')}
+
+
+def test_an_apple_cpu_on_a_host_with_fewer_cores_than_any_apple_silicon_mac_is_refused(options, monkeypatch):
+    from camoucore.camouwolf import fingerprints
+
+    monkeypatch.setattr(utils, 'OS_NAME', 'mac')
+    monkeypatch.setattr(fingerprints, 'host_cpu_count', lambda: 4)
+    with pytest.raises(ValueError, match='no Mac with that CPU reports hardwareConcurrency 4'):
+        options(os='macos', cpu={'arch': 'arm', 'manufacturer': 'apple'})
+
+
+@pytest.mark.parametrize(('host_cores', 'reported'), [(2, 4), (4, 4), (6, 6)])
+def test_a_mac_identity_fits_the_cores_the_host_reports(options, monkeypatch, host_cores, reported):
+    # The launch reports the host's core count, so on a host with fewer cores
+    # than any Apple Silicon Mac the drawn Mac has to be an Intel one: its GPU
+    # is checked against the reported count, not the record's.
+    from camoucore.camouwolf import fingerprints
+
+    monkeypatch.setattr(utils, 'OS_NAME', 'mac')
+    monkeypatch.setattr(fingerprints, 'host_cpu_count', lambda: host_cores)
+    for seed in range(12):
+        random.seed(seed)
+        config = config_of(options(os='macos'))
+        assert config['navigator.hardwareConcurrency'] == reported
+        assert 'Apple M' not in config['webGl:renderer']
+        assert 'mac-hardware' not in {v.rule for v in coherence.validate(config, 'mac')}
 
 
 def test_a_mac_screen_moves_to_the_nearest_mac_screen_inside_the_display():

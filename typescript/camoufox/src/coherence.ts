@@ -9,6 +9,18 @@
  *
  * `validate()` reports what is still broken; `apply()` repairs what it can.
  */
+import {
+	Coherence,
+	CSS_GEOMETRY_KEYS,
+	changed,
+	checkAvailBounds,
+	checkScreenShape,
+	isNone,
+	type Rule,
+	renderer,
+	repairAvailBounds,
+	type Violation,
+} from "../../core/src/launcher/coherence.js";
 import { LAUNCHER_CONSTANTS } from "./paths.js";
 import {
 	comparePyStr,
@@ -20,6 +32,15 @@ import {
 	pyTruthy,
 	ValueError,
 } from "./pycompat.js";
+
+export {
+	Coherence,
+	CSS_GEOMETRY_KEYS,
+	type Rule,
+	repairScreenOrientation,
+	screenIsImplausible,
+	type Violation,
+} from "../../core/src/launcher/coherence.js";
 
 type Config = Record<string, any>;
 
@@ -71,39 +92,6 @@ export const APPLE_SILICON_PANELS: ReadonlySet<string> = new Set(
 		panels.map(([w, h]) => `${w}x${h}`),
 	),
 );
-
-export interface Violation {
-	rule: string;
-	detail: string;
-	/**
-	 * The caller's own keys that the repair would have changed, and which were
-	 * kept as passed instead. Absent when nothing of the caller's is involved.
-	 */
-	kept?: string[];
-}
-
-export interface Rule {
-	name: string;
-	/** Returns a description of the breakage, or null when the identity holds. */
-	check: (config: Config, targetOs: string) => string | null;
-	/** Repairs the identity in place. null where no correct value is determined. */
-	repair: ((config: Config, targetOs: string) => void) | null;
-	/**
-	 * Keys the repair only adjusts to stay consistent with what it repairs. A
-	 * caller who set any of them keeps all of them as they were, the repair
-	 * itself still runs, and they never block it.
-	 */
-	adjusts?: readonly string[];
-}
-
-function isNone(value: unknown): boolean {
-	return value === null || value === undefined;
-}
-
-function renderer(config: Config): string {
-	const r = config["webGl:renderer"];
-	return pyTruthy(r) ? pyStr(r) : "";
-}
 
 function isAppleSilicon(config: Config): boolean {
 	return renderer(config).includes("Apple M");
@@ -301,22 +289,6 @@ function checkDevicePixelRatio(
 	return null;
 }
 
-// The CSS geometry a ratio scales: device pixels / devicePixelRatio.
-const CSS_GEOMETRY_KEYS = [
-	"screen.width",
-	"screen.height",
-	"screen.availWidth",
-	"screen.availHeight",
-	"screen.availLeft",
-	"screen.availTop",
-	"window.outerWidth",
-	"window.outerHeight",
-	"window.innerWidth",
-	"window.innerHeight",
-	"window.screenX",
-	"window.screenY",
-] as const;
-
 /** Python's round(): half to even, so both launchers draw the same geometry. */
 export function roundHalfEven(v: number): number {
 	const r = Math.round(v);
@@ -399,46 +371,6 @@ function repairWindowChrome(config: Config, _targetOs: string): void {
 		num(outer) - BROWSER_CHROME_HEIGHT,
 		1,
 	);
-}
-
-function checkScreenShape(config: Config, _targetOs: string): string | null {
-	const width = config["screen.width"];
-	const height = config["screen.height"];
-	if (!pyTruthy(width) || !pyTruthy(height)) return null;
-	if (num(height) > num(width)) {
-		return `portrait screen ${pyStr(width)}x${pyStr(height)}; desktop panels are landscape`;
-	}
-	if (num(width) < 1024) {
-		return `screen ${pyStr(width)}x${pyStr(height)} is smaller than any current desktop panel`;
-	}
-	return null;
-}
-
-function checkAvailBounds(config: Config, _targetOs: string): string | null {
-	const width = config["screen.width"];
-	const height = config["screen.height"];
-	const availW = config["screen.availWidth"];
-	const availH = config["screen.availHeight"];
-	if (pyTruthy(width) && pyTruthy(availW) && num(availW) > num(width)) {
-		return `screen.availWidth ${pyStr(availW)} exceeds screen.width ${pyStr(width)}`;
-	}
-	if (pyTruthy(height) && pyTruthy(availH) && num(availH) > num(height)) {
-		return `screen.availHeight ${pyStr(availH)} exceeds screen.height ${pyStr(height)}`;
-	}
-	return null;
-}
-
-function repairAvailBounds(config: Config, _targetOs: string): void {
-	const width = config["screen.width"];
-	const height = config["screen.height"];
-	const availW =
-		"screen.availWidth" in config ? config["screen.availWidth"] : 0;
-	const availH =
-		"screen.availHeight" in config ? config["screen.availHeight"] : 0;
-	if (pyTruthy(width) && num(availW) > num(width))
-		config["screen.availWidth"] = width;
-	if (pyTruthy(height) && num(availH) > num(height))
-		config["screen.availHeight"] = height;
 }
 
 function checkArchAgreement(config: Config, _targetOs: string): string | null {
@@ -758,44 +690,11 @@ export const RULES: readonly Rule[] = [
 	{ name: "cpu-matches-hardware", check: checkCpu, repair: repairCpu },
 ];
 
-/** Whether the screen is one no desktop reports (portrait, or tiny). */
-export function screenIsImplausible(config: Config): boolean {
-	return checkScreenShape(config, "") !== null;
-}
-
-/**
- * Turn a portrait screen landscape, keeping the panel's own dimensions. Run
- * before the window clamps, which then bound the window to the new screen.
- */
-export function repairScreenOrientation(config: Config): boolean {
-	const width = config["screen.width"];
-	const height = config["screen.height"];
-	if (!pyTruthy(width) || !pyTruthy(height) || num(height) <= num(width))
-		return false;
-	config["screen.width"] = height;
-	config["screen.height"] = width;
-	const availW = config["screen.availWidth"];
-	const availH = config["screen.availHeight"];
-	if (pyTruthy(availW) && pyTruthy(availH)) {
-		config["screen.availWidth"] = availH;
-		config["screen.availHeight"] = availW;
-	}
-	return true;
-}
-
-function changed(
-	before: Config,
-	after: Config,
-	keys: ReadonlySet<string>,
-): string[] {
-	return [...keys]
-		.filter(
-			(k) =>
-				k in before !== k in after ||
-				JSON.stringify(before[k]) !== JSON.stringify(after[k]),
-		)
-		.sort();
-}
+export const COHERENCE = new Coherence(RULES);
+/** Every invariant this identity breaks. Empty means coherent. */
+export const validate = COHERENCE.validate;
+/** Repair what is determined, and report what is left (Coherence.apply). */
+export const apply = COHERENCE.apply;
 
 /**
  * Discard values a source supplied that this identity cannot keep (a preset's
@@ -832,55 +731,11 @@ export function dropIncoherentSourceValues(
 	}
 	delete config["webGl:renderer"];
 	delete config["webGl:vendor"];
-	return [{ rule, detail: `dropped ${pyRepr(r)} for a ${targetOs} identity` }];
-}
-
-/** Every invariant this identity breaks. Empty means coherent. */
-export function validate(config: Config, targetOs: string): Violation[] {
-	const violations: Violation[] = [];
-	for (const rule of RULES) {
-		const detail = rule.check(config, targetOs);
-		if (detail) violations.push({ rule: rule.name, detail });
-	}
-	return violations;
-}
-
-/**
- * Repair what is determined, and report what is left. A rule with no repair
- * cannot be corrected without inventing a machine, so it is returned for the
- * caller to decide about.
- *
- * `keep` names the keys the caller set. A repair that would change one of
- * them is not made: the caller's value stands, and the violation comes back
- * with those keys in `kept` so the launcher can warn about it (#956). A repair
- * that only touches other keys still runs.
- */
-export function apply(
-	config: Config,
-	targetOs: string,
-	keep: ReadonlySet<string> = new Set(),
-): Violation[] {
-	const kept = new Map<string, string[]>();
-	for (const rule of RULES) {
-		if (!rule.repair || !rule.check(config, targetOs)) continue;
-		const repaired: Config = { ...config };
-		rule.repair(repaired, targetOs);
-		if (rule.adjusts?.some((key) => keep.has(key))) {
-			for (const key of rule.adjusts) {
-				if (key in config) repaired[key] = config[key];
-				else delete repaired[key];
-			}
-		}
-		const blocked = changed(config, repaired, keep);
-		if (blocked.length) {
-			kept.set(rule.name, blocked);
-		} else {
-			for (const key of Object.keys(config))
-				if (!(key in repaired)) delete config[key];
-			Object.assign(config, repaired);
-		}
-	}
-	return validate(config, targetOs).map((v) =>
-		kept.has(v.rule) ? { ...v, kept: kept.get(v.rule) } : v,
-	);
+	return [
+		{
+			rule,
+			detail: `dropped ${pyRepr(r)} for a ${targetOs} identity`,
+			kept: [],
+		},
+	];
 }

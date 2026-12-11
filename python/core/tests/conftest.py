@@ -38,3 +38,16 @@ def isolated_environment(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     for key in ('VIRTUAL_DISPLAY_SIZE', 'VIRTUAL_DISPLAY_COMPOSITE'):
         monkeypatch.delenv(PRODUCT.env_var(key), raising=False)
+
+
+@pytest.fixture(params=[('camoutestfox', 'FIREFOX'), ('camoutestwolf', 'CHROMIUM')], ids=['firefox', 'chromium'])
+def launcher(request, tmp_path, monkeypatch):
+    """A launcher bound as launchers.py binds it, for a Firefox and a Chromium launcher.
+    HOME is tmp_path/home, so an install's profile directory is made there."""
+    import camoucore
+    from launchers import bind
+
+    name, engine = request.param
+    (tmp_path / 'home').mkdir()
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    return bind(tmp_path, name, getattr(camoucore, engine))

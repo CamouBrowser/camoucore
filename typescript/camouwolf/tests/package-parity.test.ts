@@ -6,8 +6,6 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { LIBRARY_VERSION } from "../src/__version__.js";
-import { FRAME_ORIGIN, VIEWPORT } from "../src/_humanize_playwright.js";
-import { FILL_NEEDS_CLICK } from "../src/driver_defaults.js";
 import { DATA_FILES, LOCAL_DATA } from "../src/paths.js";
 import { prerequisite } from "./prereq.js";
 
@@ -75,23 +73,5 @@ describe("package.json tracks pyproject.toml", () => {
 	});
 });
 
-describe("the page scripts are the Python package's, byte for byte", () => {
-	const constant = (file: string, name: string) => {
-		const source = fs.readFileSync(
-			path.join(PYTHON, "camouwolf", "src", file),
-			"utf-8",
-		);
-		const match =
-			source.match(new RegExp(`^${name} = """([^]*?)"""$`, "m")) ??
-			source.match(new RegExp(`^${name} = '([^'\n]*)'$`, "m"));
-		return match?.[1];
-	};
-
-	it.each([
-		["driver_defaults.py", "FILL_NEEDS_CLICK", FILL_NEEDS_CLICK],
-		["_humanize_playwright.py", "_VIEWPORT", VIEWPORT],
-		["_humanize_playwright.py", "_FRAME_ORIGIN", FRAME_ORIGIN],
-	])("%s %s", (file, name, script) => {
-		expect(script).toBe(constant(file, name));
-	});
-});
+// The page scripts (driver_defaults FILL_NEEDS_CLICK, _humanize_playwright
+// _VIEWPORT and _FRAME_ORIGIN) are camoucore's: core/tests/launcher-parity.test.ts.

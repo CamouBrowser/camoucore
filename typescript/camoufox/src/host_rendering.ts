@@ -12,9 +12,21 @@
  * WebGPU hands the page the host's adapter, so the identity gets it only when it
  * claims the host's GPU.
  */
+
 import { firefox } from "playwright-core";
+import {
+	type Gpu,
+	HOST_GPU_PROBE_TIMEOUT_MS,
+	remembered,
+	within,
+} from "../../core/src/launcher/host_rendering.js";
 import { isSoftwareRenderer } from "./fingerprints.js";
 import { GPU_PREFS } from "./gpudisplay.js";
+
+export {
+	type Gpu,
+	HOST_GPU_PROBE_TIMEOUT_MS,
+} from "../../core/src/launcher/host_rendering.js";
 
 export const BASELINE_OVERRIDES_PREF =
 	"privacy.baselineFingerprintingProtection.overrides";
@@ -37,9 +49,6 @@ export const FEATURE_BLOCKED_DEVICE = 4;
 // What the launcher itself adds to the browser's environment; none of it
 // changes which device Firefox renders on.
 const LAUNCHER_ENV = ["CAMOU_", "FONTCONFIG_FILE"];
-
-/** A GPU as WEBGL_debug_renderer_info reports it: [vendor, renderer]. */
-export type Gpu = [string, string];
 
 /** Turn on the canvas placeholder, keeping any baseline overrides already set. */
 export function addCanvasPlaceholder(prefs: Record<string, any>): void {
@@ -90,32 +99,6 @@ export function setWebgpu(
 	}
 }
 
-const probes = new Map<string, Promise<Gpu | null>>();
-
-/** A browser that cannot answer a WebGL probe must not hold the launch forever. */
-export const HOST_GPU_PROBE_TIMEOUT_MS = 30_000;
-
-function within<T>(
-	promise: Promise<T>,
-	timeoutMs: number,
-	message: string,
-): Promise<T> {
-	return new Promise<T>((resolve, reject) => {
-		const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-		timer.unref();
-		promise.then(
-			(value) => {
-				clearTimeout(timer);
-				resolve(value);
-			},
-			(error) => {
-				clearTimeout(timer);
-				reject(error);
-			},
-		);
-	});
-}
-
 /**
  * The [vendor, renderer] this machine's Firefox reports, or null without WebGL.
  *
@@ -138,19 +121,14 @@ export function hostGpu(
 		.filter((key) => key in prefs)
 		.map((key) => [key, prefs[key]]);
 	const key = JSON.stringify([executablePath, headless, hostEnv, hostPrefs]);
-	let gpu = probes.get(key);
-	if (!gpu) {
-		gpu = readGpu(
+	return remembered(key, () =>
+		readGpu(
 			executablePath,
 			headless,
 			Object.fromEntries(hostEnv),
 			Object.fromEntries(hostPrefs),
-		);
-		// Remember a reading, not a failure: the next launch tries again.
-		gpu.catch(() => probes.delete(key));
-		probes.set(key, gpu);
-	}
-	return gpu;
+		),
+	);
 }
 
 async function readGpu(

@@ -6,20 +6,30 @@ import secrets
 import unicodedata
 from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
-from random import Random, choice, randrange
+from random import Random, choice
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from ._warnings import WARNINGS_DATA, FallbackWarning, _warn_from_caller
 from .coherence import hardware_cpu, intel_mac_cores
 from camoucore.ip import valid_ipv4, validate_ip
+from camoucore.launcher.fingerprints import (  # noqa: F401 -- part of this module's API
+    MODERN_SCREEN_FLOOR,
+    OS_KEYS,
+    OS_NAMES,
+    clamp_screen_to_display,
+    clamp_window_dimensions,
+    handle_screenXY,
+    handle_window_size,
+    host_cpu_count,
+    raise_screen_to_modern_floor,
+)
+from camoucore.launcher.fingerprints import FPGEN_OS as _FPGEN_OS
+from camoucore.launcher.fingerprints import SOFTWARE_RENDERERS as _SOFTWARE_RENDERERS
+from camoucore.launcher.fingerprints import generator as _generator
 from .pkgman import LAUNCHER_CONSTANTS, load_yaml
 
 # Load the fpgen mapping file
 FPGEN_DATA = load_yaml('fpgen.yml')
-
-# Camoufox's OS names, and the short keys the bundled data files use.
-OS_KEYS = {'macos': 'mac', 'windows': 'win', 'linux': 'lin'}
-OS_NAMES = {key: name for name, key in OS_KEYS.items()}
 
 
 def platform_to_os(platform: str) -> str:
@@ -36,25 +46,6 @@ def oscpu_for_platform(platform: str) -> Optional[str]:
     if platform == 'MacIntel':
         return 'Intel Mac OS X 10.15'
     return {'windows': 'Windows NT 10.0; Win64; x64', 'linux': 'Linux x86_64'}.get(platform_to_os(platform))
-
-
-# fpgen's OS names, from Camoufox's.
-_FPGEN_OS = {'lin': 'Linux', 'linux': 'Linux', 'mac': 'macOS', 'macos': 'macOS',
-             'win': 'Windows', 'windows': 'Windows'}
-
-# fpgen unpacks ~7 MB of model data on first use, so the generator is built on
-# demand rather than at import: `import camoufox` must stay cheap for callers
-# who never generate a fingerprint (they passed their own, or a preset).
-_FP_GENERATOR = None
-
-
-def _generator():
-    global _FP_GENERATOR
-    if _FP_GENERATOR is None:
-        from camoucore.fpgen_model import load_fpgen
-
-        _FP_GENERATOR = load_fpgen().Generator()
-    return _FP_GENERATOR
 
 
 @dataclass
@@ -760,14 +751,6 @@ def _normalize_preset_voices(
     return result
 
 
-def host_cpu_count() -> Optional[int]:
-    """Logical CPUs this process may actually run on (cgroup/affinity aware)."""
-    try:
-        return len(os.sched_getaffinity(0)) or None  # type: ignore[attr-defined]
-    except (AttributeError, OSError):
-        return os.cpu_count()
-
-
 # Core counts real desktop machines ship with, from the recorded presets. 2 is
 # excluded although the scraped corpus has it: no Apple Silicon part has fewer
 # than 8 cores, so 2 beside the common "Apple M1" renderer is a machine that
@@ -917,68 +900,6 @@ def follow_baseline_protection(config: Dict[str, Any], target_os: str) -> None:
         config['screen.availHeight'] = height - BASELINE_TASKBAR_HEIGHT[target_os]
     if (config.get('navigator.maxTouchPoints') or 0) > 1:
         config['navigator.maxTouchPoints'] = BASELINE_MULTI_TOUCH_POINTS
-
-
-def clamp_window_dimensions(config: Dict[str, Any]) -> None:
-    """Enforce inner <= outer <= avail <= screen on BOTH axes.
-
-    The browser faithfully reports whatever we inject, so a generated
-    fingerprint that ships e.g. outerWidth > screen.width or innerWidth >
-    outerWidth leaks as an impossible geometry. Shrink each level down to its
-    container, preserving the chrome delta between outer and inner where
-    possible.
-    """
-    for axis in ('Width', 'Height'):
-        screen = config.get(f'screen.{axis.lower()}')
-        avail = config.get(f'screen.avail{axis}')
-        outer = config.get(f'window.outer{axis}')
-        inner = config.get(f'window.inner{axis}')
-
-        # avail must not exceed screen
-        if screen and avail and avail > screen:
-            config[f'screen.avail{axis}'] = screen
-        avail_clamped = config.get(f'screen.avail{axis}', screen)
-
-        # outer must not exceed avail (or screen if avail is unknown)
-        outer_cap = avail_clamped if avail_clamped is not None else screen
-        if outer and outer_cap and outer > outer_cap:
-            chrome = max(0, outer - inner) if inner else 0
-            config[f'window.outer{axis}'] = outer_cap
-            if inner:
-                config[f'window.inner{axis}'] = max(1, outer_cap - chrome)
-
-        # inner must not exceed outer
-        outer_clamped = config.get(f'window.outer{axis}', outer)
-        inner_now = config.get(f'window.inner{axis}')
-        if inner_now and outer_clamped and inner_now > outer_clamped:
-            config[f'window.inner{axis}'] = outer_clamped
-
-
-def clamp_screen_to_display(
-    config: Dict[str, Any],
-    max_width: Optional[int],
-    max_height: Optional[int],
-) -> None:
-    """Shrink screen.width/height down to the bounds of the real display.
-
-    The Screen bound passed to generate_fingerprint() is dropped when the model
-    has nothing that fits it, and a preset or a caller's fingerprint is not
-    bounded at all. CamoufoxWindow.sys.mjs resizes the real chrome window to window.outerWidth/outerHeight, so an unbounded value
-    renders past the edge of the monitor (daijro/camoufox#499).
-
-    Keeps the taskbar delta (screen - avail) intact. Callers must run
-    clamp_window_dimensions afterwards to cascade the new bounds down to
-    avail/outer/inner.
-    """
-    for axis, cap in (('width', max_width), ('height', max_height)):
-        screen = config.get(f'screen.{axis}')
-        if not (screen and cap) or screen <= cap:
-            continue
-        avail_key = 'screen.availWidth' if axis == 'width' else 'screen.availHeight'
-        avail = config.get(avail_key)
-        config[f'screen.{axis}'] = cap
-        if avail:
-            config[avail_key] = max(1, cap - max(0, screen - avail))
 
 
 def clamp_window_position(config: Dict[str, Any], keys: Iterable[str] = ('window.screenX', 'window.screenY')) -> None:
@@ -1144,16 +1065,6 @@ def draw_media_devices(os_key: str, seed: Optional[int]) -> Dict[str, Any]:
 # (dom/canvas/SanitizeRenderer.cpp), not the model, so the rule below holds only
 # what is true of every part behind a bucket.
 
-# Software rasterizers. A VM or headless host reports whatever resolution the
-# window manager hands it, so no screen constrains them -- and the sampler
-# must never come to *prefer* them, because a software renderer is a far
-# stronger "this is a bot" signal than any GPU/screen mismatch.
-_SOFTWARE_RENDERERS: Tuple[str, ...] = (
-    'llvmpipe',
-    'Microsoft Basic Render Driver',
-    'SwiftShader',
-    'Generic Renderer',
-)
 
 # Discrete NVIDIA, plus the AMD R5/R7/R9/RX/Vega bucket. Every other GPU
 # Firefox reports reaches down into netbook territory and gets no floor at all:
@@ -1204,43 +1115,6 @@ def _renderer_bucket(renderer: str) -> str:
     # SanitizeRenderer re-adds the "NVIDIA " prefix only when the raw string
     # carried it, so one bucket arrives both with and without it.
     return core.removeprefix('NVIDIA ')
-
-
-# The smallest screen mainstream hardware still ships. Netbook-era geometry is a
-# tell on its own, whatever GPU sits behind it.
-MODERN_SCREEN_FLOOR: Tuple[int, int] = (1366, 768)
-
-
-def raise_screen_to_modern_floor(config: Dict[str, Any]) -> None:
-    """Lift netbook-era screen geometry to something current hardware reports.
-
-    Panels like 1024x600 left production a decade and a half ago, so the
-    screen is what has to move: no GPU choice makes that profile look current.
-
-    Keeps the screen-to-avail gap intact; the window box is reconciled by
-    clamp_window_dimensions and clamp_window_position, which run after this.
-    Call BEFORE clamp_screen_to_display so a genuinely small real monitor
-    still wins.
-    """
-    min_w, min_h = MODERN_SCREEN_FLOOR
-    sw = config.get('screen.width')
-    sh = config.get('screen.height')
-    if not (sw and sh) or (sw >= min_w and sh >= min_h):
-        return
-
-    # Measure the gaps before mutating, or they get folded into themselves.
-    aw = config.get('screen.availWidth')
-    ah = config.get('screen.availHeight')
-    gap_w = sw - aw if aw else None
-    gap_h = sh - ah if ah else None
-
-    new_w, new_h = max(sw, min_w), max(sh, min_h)
-    config['screen.width'] = new_w
-    config['screen.height'] = new_h
-    if gap_w is not None:
-        config['screen.availWidth'] = max(1, new_w - max(0, gap_w))
-    if gap_h is not None:
-        config['screen.availHeight'] = max(1, new_h - max(0, gap_h))
 
 
 def is_software_renderer(renderer: Optional[str]) -> bool:
@@ -1783,37 +1657,6 @@ def _cast_to_properties(
         camoufox_data[type_key] = data
 
 
-def handle_screenXY(camoufox_data: Dict[str, Any], fingerprint: Dict[str, Any]) -> None:
-    """
-    Helper method to set window.screenY based on the generated screenX value.
-    """
-    # Skip if manually provided
-    if 'window.screenY' in camoufox_data:
-        return
-    screen = fingerprint.get('screen') or {}
-    window = fingerprint.get('window') or {}
-    # Default screenX to 0 if not provided
-    screenX = window.get('screenX')
-    if not screenX:
-        camoufox_data['window.screenX'] = 0
-        camoufox_data['window.screenY'] = 0
-        return
-
-    # If screenX is within [-50, 50], use the same value for screenY
-    if screenX in range(-50, 51):
-        camoufox_data['window.screenY'] = screenX
-        return
-
-    # The generator thinks the browser is windowed. Randomly generate a screenY.
-    screenY = (screen.get('availHeight') or 0) - (window.get('outerHeight') or 0)
-    if screenY == 0:
-        camoufox_data['window.screenY'] = 0
-    elif screenY > 0:
-        camoufox_data['window.screenY'] = randrange(0, screenY)  # nosec
-    else:
-        camoufox_data['window.screenY'] = randrange(screenY, 0)  # nosec
-
-
 def from_fpgen(fingerprint: Dict[str, Any], ff_version: Optional[str] = None) -> Dict[str, Any]:
     """
     Converts an fpgen fingerprint to a Camoufox config.
@@ -1829,34 +1672,6 @@ def from_fpgen(fingerprint: Dict[str, Any], ff_version: Optional[str] = None) ->
     _set_app_version(camoufox_data)
 
     return camoufox_data
-
-
-def handle_window_size(fp: Dict[str, Any], outer_width: int, outer_height: int) -> None:
-    """
-    Helper method to set a custom outer window size, and center it in the screen
-    """
-    screen = fp.setdefault('screen', {})
-    window = fp.setdefault('window', {})
-
-    # Center the window on the screen
-    window['screenX'] = (window.get('screenX') or 0) + (
-        (screen.get('width') or outer_width) - outer_width
-    ) // 2
-    window['screenY'] = ((screen.get('height') or outer_height) - outer_height) // 2
-
-    # Update inner dimensions if set
-    if window.get('innerWidth'):
-        window['innerWidth'] = max(
-            outer_width - (window.get('outerWidth') or 0) + window['innerWidth'], 0
-        )
-    if window.get('innerHeight'):
-        window['innerHeight'] = max(
-            outer_height - (window.get('outerHeight') or 0) + window['innerHeight'], 0
-        )
-
-    # Set outer dimensions
-    window['outerWidth'] = outer_width
-    window['outerHeight'] = outer_height
 
 
 def generate_fingerprint(

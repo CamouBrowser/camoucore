@@ -11,20 +11,31 @@ import math
 import os
 import struct
 from dataclasses import dataclass
-from random import random, randrange
+from random import random
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import orjson
+
+from camoucore.launcher.fingerprints import (  # noqa: F401 -- part of this module's API
+    MODERN_SCREEN_FLOOR,
+    OS_KEYS,
+    OS_NAMES,
+    clamp_screen_to_display,
+    clamp_window_dimensions,
+    handle_screenXY,
+    handle_window_size,
+    host_cpu_count,
+    raise_screen_to_modern_floor,
+)
+from camoucore.launcher.fingerprints import FPGEN_OS as _FPGEN_OS
+from camoucore.launcher.fingerprints import SOFTWARE_RENDERERS as _SOFTWARE_RENDERERS
+from camoucore.launcher.fingerprints import generator as _generator
 
 from .clienthints import retarget_user_agent
 from .pkgman import LAUNCHER_CONSTANTS, LOCAL_DATA, load_yaml
 
 # Load the fpgen mapping file
 FPGEN_DATA = load_yaml('fpgen.yml')
-
-# Camouwolf's OS names and the keys the rest of the launcher uses for them.
-OS_KEYS = {'macos': 'mac', 'windows': 'win', 'linux': 'lin'}
-OS_NAMES = {key: name for name, key in OS_KEYS.items()}
 
 
 def platform_to_os(platform: str) -> str:
@@ -34,26 +45,6 @@ def platform_to_os(platform: str) -> str:
     if platform.startswith('Win'):
         return 'windows'
     return 'linux'
-
-
-
-# fpgen's OS names, from Camouwolf's.
-_FPGEN_OS = {'lin': 'Linux', 'linux': 'Linux', 'mac': 'macOS', 'macos': 'macOS',
-             'win': 'Windows', 'windows': 'Windows'}
-
-# fpgen unpacks ~7 MB of model data on first use, so the generator is built on
-# demand rather than at import: `import camouwolf` must stay cheap for callers
-# who never generate a fingerprint (they passed their own, or a preset).
-_FP_GENERATOR = None
-
-
-def _generator():
-    global _FP_GENERATOR
-    if _FP_GENERATOR is None:
-        from camoucore.fpgen_model import load_fpgen
-
-        _FP_GENERATOR = load_fpgen().Generator()
-    return _FP_GENERATOR
 
 
 @dataclass
@@ -86,14 +77,6 @@ class Screen:
         return conditions
 
 
-def host_cpu_count() -> Optional[int]:
-    """Logical CPUs this process may actually run on (cgroup/affinity aware)."""
-    try:
-        return len(os.sched_getaffinity(0)) or None  # type: ignore[attr-defined]
-    except (AttributeError, OSError):
-        return os.cpu_count()
-
-
 # Core counts real desktop machines ship with, from the recorded presets. 2 is
 # excluded although the scraped corpus has it: no Apple Silicon part has fewer
 # than 8 cores, so 2 beside the common "Apple M1" renderer is a machine that
@@ -101,20 +84,20 @@ def host_cpu_count() -> Optional[int]:
 PLAUSIBLE_CORE_COUNTS = tuple(LAUNCHER_CONSTANTS['plausibleCoreCounts'])
 
 
-def fix_hardware_concurrency(config: Dict[str, Any], can_pin: Optional[bool] = None) -> None:
-    """navigator.hardwareConcurrency = the host's parallelism, snapped DOWN
-    into PLAUSIBLE_CORE_COUNTS.
+def reported_cores(drawn: Any, can_pin: Optional[bool] = None) -> Optional[int]:
+    """The navigator.hardwareConcurrency a launch reports for a drawn count:
+    the host's parallelism, snapped DOWN into PLAUSIBLE_CORE_COUNTS, or None
+    when the host's count is unknown (the drawn value then stands).
 
     A drawn value that differs from the machine the browser runs on is
     measurable from a page: timing N parallel workers reveals how many cores
     are really usable. So the drawn value is kept only when the browser can be
     pinned to that many cores (cpu_affinity: Linux, Windows, with
-    pin_cpu_cores); otherwise the host's own snapped count is reported. A
-    caller that sets navigator.hardwareConcurrency themselves is left alone.
+    pin_cpu_cores); otherwise the host's own snapped count is reported.
     """
     n = host_cpu_count()
     if not n:
-        return
+        return None
     # The fingerprint's own value survives when the browser can be pinned to
     # that many cores (cpu_affinity: Linux, Windows): reported and measurable
     # then agree by construction, and the identity keeps its diversity. A draw
@@ -129,10 +112,6 @@ def fix_hardware_concurrency(config: Dict[str, Any], can_pin: Optional[bool] = N
     pinnable = _can_pin() and can_pin is not False
 
     cap = int(n)
-    host_allowed = [c for c in PLAUSIBLE_CORE_COUNTS if c <= cap]
-    host_value = host_allowed[-1] if host_allowed else PLAUSIBLE_CORE_COUNTS[0]
-
-    drawn = config.get('navigator.hardwareConcurrency')
     if pinnable and isinstance(drawn, int) and drawn >= 1:
         # The draw is kept for diversity, snapped down into the table and capped
         # by the host so pinning can honour it.
@@ -140,12 +119,18 @@ def fix_hardware_concurrency(config: Dict[str, Any], can_pin: Optional[bool] = N
         allowed = [c for c in PLAUSIBLE_CORE_COUNTS if c <= target]
         # The floor is the table's even on a 1-3 core host: reporting the host's
         # own 1, 2 or 3 would contradict the drawn GPU (see the table above).
-        config['navigator.hardwareConcurrency'] = (
-            allowed[-1] if allowed else PLAUSIBLE_CORE_COUNTS[0]
-        )
-        return
-    config['navigator.hardwareConcurrency'] = host_value
+        return allowed[-1] if allowed else PLAUSIBLE_CORE_COUNTS[0]
+    host_allowed = [c for c in PLAUSIBLE_CORE_COUNTS if c <= cap]
+    return host_allowed[-1] if host_allowed else PLAUSIBLE_CORE_COUNTS[0]
 
+
+def fix_hardware_concurrency(config: Dict[str, Any], can_pin: Optional[bool] = None) -> None:
+    """Set navigator.hardwareConcurrency to what the launch reports
+    (reported_cores). A caller that sets it themselves is left alone by the
+    launcher, which does not call this then."""
+    cores = reported_cores(config.get('navigator.hardwareConcurrency'), can_pin)
+    if cores is not None:
+        config['navigator.hardwareConcurrency'] = cores
 
 
 def draw_device_memory(target_os: str, cores: int, allowed: Callable[[Any], bool]) -> Optional[float]:
@@ -179,68 +164,6 @@ def draw_device_memory(target_os: str, cores: int, allowed: Callable[[Any], bool
     return None
 
 
-def clamp_window_dimensions(config: Dict[str, Any]) -> None:
-    """Enforce inner <= outer <= avail <= screen on BOTH axes.
-
-    The browser faithfully reports whatever we inject, so a generated
-    fingerprint that ships e.g. outerWidth > screen.width or innerWidth >
-    outerWidth leaks as an impossible geometry. Shrink each level down to its
-    container, preserving the chrome delta between outer and inner where
-    possible.
-    """
-    for axis in ('Width', 'Height'):
-        screen = config.get(f'screen.{axis.lower()}')
-        avail = config.get(f'screen.avail{axis}')
-        outer = config.get(f'window.outer{axis}')
-        inner = config.get(f'window.inner{axis}')
-
-        # avail must not exceed screen
-        if screen and avail and avail > screen:
-            config[f'screen.avail{axis}'] = screen
-        avail_clamped = config.get(f'screen.avail{axis}', screen)
-
-        # outer must not exceed avail (or screen if avail is unknown)
-        outer_cap = avail_clamped if avail_clamped is not None else screen
-        if outer and outer_cap and outer > outer_cap:
-            chrome = max(0, outer - inner) if inner else 0
-            config[f'window.outer{axis}'] = outer_cap
-            if inner:
-                config[f'window.inner{axis}'] = max(1, outer_cap - chrome)
-
-        # inner must not exceed outer
-        outer_clamped = config.get(f'window.outer{axis}', outer)
-        inner_now = config.get(f'window.inner{axis}')
-        if inner_now and outer_clamped and inner_now > outer_clamped:
-            config[f'window.inner{axis}'] = outer_clamped
-
-
-def clamp_screen_to_display(
-    config: Dict[str, Any],
-    max_width: Optional[int],
-    max_height: Optional[int],
-) -> None:
-    """Shrink screen.width/height down to the bounds of the real display.
-
-    The Screen bound passed to generate_fingerprint() is dropped when the model
-    has nothing that fits it, and a preset or a caller's fingerprint is not
-    bounded at all. The launcher sizes the real window to window.outerWidth/outerHeight, so an
-    unbounded value renders past the edge of the monitor.
-
-    Keeps the taskbar delta (screen - avail) intact. Callers must run
-    clamp_window_dimensions afterwards to cascade the new bounds down to
-    avail/outer/inner.
-    """
-    for axis, cap in (('width', max_width), ('height', max_height)):
-        screen = config.get(f'screen.{axis}')
-        if not (screen and cap) or screen <= cap:
-            continue
-        avail_key = 'screen.availWidth' if axis == 'width' else 'screen.availHeight'
-        avail = config.get(avail_key)
-        config[f'screen.{axis}'] = cap
-        if avail:
-            config[avail_key] = max(1, cap - max(0, screen - avail))
-
-
 def clamp_window_position(config: Dict[str, Any]) -> None:
     """Keep the window box inside the screen: 0 <= screenX/Y <= screen - outer.
 
@@ -255,8 +178,6 @@ def clamp_window_position(config: Dict[str, Any]) -> None:
         if pos is None or not (screen and outer):
             continue
         config[pos_key] = max(0, min(pos, screen - outer))
-
-
 
 
 def _f32(value: float) -> float:
@@ -345,8 +266,6 @@ def window_switch_bounds(position: int, size: int, dpr: float) -> Tuple[int, int
     return position, size
 
 
-MODERN_SCREEN_FLOOR: Tuple[int, int] = (1366, 768)
-
 # The screens a Mac reports: the sizes fpgen records for Chrome on macOS, less
 # the Windows-laptop panels a Mac never has built in (1366x768 and everything
 # under the floor), plus the scaled modes of Apple's own panels.
@@ -388,47 +307,6 @@ def fit_mac_screen(
         config[f'screen.{axis.lower()}'] = new
         if avail:
             config[f'screen.avail{axis}'] = max(1, new - max(0, old - avail))
-
-
-def raise_screen_to_modern_floor(config: Dict[str, Any]) -> None:
-    """Lift netbook-era screen geometry to something current hardware reports.
-
-    Panels like 1024x600 left production a decade and a half ago, so the
-    screen is what has to move: no GPU choice makes that profile look current.
-
-    Keeps the screen-to-avail gap intact; the window box is reconciled by
-    clamp_window_dimensions and clamp_window_position, which run after this.
-    Call BEFORE clamp_screen_to_display so a genuinely small real monitor
-    still wins.
-    """
-    min_w, min_h = MODERN_SCREEN_FLOOR
-    sw = config.get('screen.width')
-    sh = config.get('screen.height')
-    if not (sw and sh) or (sw >= min_w and sh >= min_h):
-        return
-
-    # Measure the gaps before mutating, or they get folded into themselves.
-    aw = config.get('screen.availWidth')
-    ah = config.get('screen.availHeight')
-    gap_w = sw - aw if aw else None
-    gap_h = sh - ah if ah else None
-
-    new_w, new_h = max(sw, min_w), max(sh, min_h)
-    config['screen.width'] = new_w
-    config['screen.height'] = new_h
-    if gap_w is not None:
-        config['screen.availWidth'] = max(1, new_w - max(0, gap_w))
-    if gap_h is not None:
-        config['screen.availHeight'] = max(1, new_h - max(0, gap_h))
-
-
-
-_SOFTWARE_RENDERERS: Tuple[str, ...] = (
-    'llvmpipe',
-    'Microsoft Basic Render Driver',
-    'SwiftShader',
-    'Generic Renderer',
-)
 
 
 def is_software_renderer(renderer: Optional[str]) -> bool:
@@ -666,38 +544,6 @@ def _cast_to_properties(
         camouwolf_data[type_key] = data
 
 
-def handle_screenXY(camouwolf_data: Dict[str, Any], fingerprint: Dict[str, Any]) -> None:
-    """
-    Helper method to set window.screenY based on the generated screenX value.
-    """
-    # Skip if manually provided
-    if 'window.screenY' in camouwolf_data:
-        return
-    screen = fingerprint.get('screen') or {}
-    window = fingerprint.get('window') or {}
-    # Default screenX to 0 if not provided
-    screenX = window.get('screenX')
-    if not screenX:
-        camouwolf_data['window.screenX'] = 0
-        camouwolf_data['window.screenY'] = 0
-        return
-
-    # If screenX is within [-50, 50], use the same value for screenY
-    if screenX in range(-50, 51):
-        camouwolf_data['window.screenY'] = screenX
-        return
-
-    # The generator thinks the browser is windowed. Randomly generate a screenY.
-    screenY = (screen.get('availHeight') or 0) - (window.get('outerHeight') or 0)
-    if screenY == 0:
-        camouwolf_data['window.screenY'] = 0
-    elif screenY > 0:
-        camouwolf_data['window.screenY'] = randrange(0, screenY)  # nosec
-    else:
-        camouwolf_data['window.screenY'] = randrange(screenY, 0)  # nosec
-
-
-
 def fingerprint_os(fingerprint: Dict[str, Any]) -> Optional[str]:
     """The OS key ('win', 'mac', 'lin') an fpgen fingerprint was recorded on."""
     from .clienthints import ua_os
@@ -746,35 +592,6 @@ def from_fpgen(
             camouwolf_data['fonts'] = fonts
 
     return camouwolf_data
-
-
-def handle_window_size(fp: Dict[str, Any], outer_width: int, outer_height: int) -> None:
-    """
-    Helper method to set a custom outer window size, and center it in the screen
-    """
-    screen = fp.setdefault('screen', {})
-    window = fp.setdefault('window', {})
-
-    # Center the window on the screen
-    window['screenX'] = (window.get('screenX') or 0) + (
-        (screen.get('width') or outer_width) - outer_width
-    ) // 2
-    window['screenY'] = ((screen.get('height') or outer_height) - outer_height) // 2
-
-    # Update inner dimensions if set
-    if window.get('innerWidth'):
-        window['innerWidth'] = max(
-            outer_width - (window.get('outerWidth') or 0) + window['innerWidth'], 0
-        )
-    if window.get('innerHeight'):
-        window['innerHeight'] = max(
-            outer_height - (window.get('outerHeight') or 0) + window['innerHeight'], 0
-        )
-
-    # Set outer dimensions
-    window['outerWidth'] = outer_width
-    window['outerHeight'] = outer_height
-
 
 
 def generate_fingerprint(

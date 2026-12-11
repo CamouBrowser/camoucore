@@ -1,3 +1,9 @@
+/**
+ * This launcher's binding of core/src/launcher/pkgman.ts: its CONSTRAINTS,
+ * its repos.yml, its pin and its fpgen model directory. How builds are
+ * ordered, found, fetched and resolved is camoucore's
+ * (core/tests/launcher-pkgman.test.ts, launcher-multiversion.test.ts).
+ */
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -9,42 +15,9 @@ import {
 	OS_ARCH_MATRIX,
 	OS_NAME,
 } from "../src/paths.js";
-import {
-	AvailableVersion,
-	formatAssetDate,
-	pkgmanDeps,
-	RepoConfig,
-	Version,
-} from "../src/pkgman.js";
+import { pkgmanDeps, RepoConfig, Version } from "../src/pkgman.js";
 
-describe("Version ordering", () => {
-	it("orders alpha < beta < numeric builds", () => {
-		const alpha = new Version("alpha.5");
-		const beta = new Version("beta.5");
-		expect(alpha.lessThan(beta)).toBe(true);
-		expect(beta.lessThan(alpha)).toBe(false);
-	});
-
-	it("orders numerically within a channel", () => {
-		expect(new Version("beta.9").lessThan(new Version("beta.20"))).toBe(true);
-		expect(new Version("beta.20").lessThan(new Version("beta.9"))).toBe(false);
-	});
-
-	it("treats equal builds as equal", () => {
-		expect(new Version("beta.20").equals(new Version("beta.20"))).toBe(true);
-	});
-
-	it("reports the full version string", () => {
-		expect(new Version("beta.28", "152.0.4").fullString).toBe(
-			"152.0.4-beta.28",
-		);
-	});
-
-	it("detects the alpha channel", () => {
-		expect(new Version("alpha.26").isAlpha).toBe(true);
-		expect(new Version("beta.26").isAlpha).toBe(false);
-	});
-
+describe("this launcher's Version", () => {
 	it("accepts builds inside the supported range", () => {
 		// CONSTRAINTS is alpha.1 <= v < 1, with no Playwright floor: Camouwolf is
 		// driven over CDP.
@@ -144,25 +117,6 @@ describe("platform matrix", () => {
 	});
 });
 
-describe("formatAssetDate", () => {
-	it("omits the year for the current year", () => {
-		const now = new Date("2026-08-02T00:00:00Z");
-		expect(formatAssetDate("2026-03-14T10:00:00Z", now)).toMatch(/^Mar 1[34]$/);
-	});
-
-	it("includes the year for another year", () => {
-		const now = new Date("2026-08-02T00:00:00Z");
-		expect(formatAssetDate("2024-03-14T10:00:00Z", now)).toMatch(
-			/^Mar 1[34], 2024$/,
-		);
-	});
-
-	it("returns empty for missing or unparseable input", () => {
-		expect(formatAssetDate(undefined)).toBe("");
-		expect(formatAssetDate("not-a-date")).toBe("");
-	});
-});
-
 describe("the fpgen model directory", () => {
 	/** fpgen's model directory once paths.ts is imported with this env. */
 	async function modelDirWith(env: string): Promise<[string, string]> {
@@ -201,31 +155,10 @@ describe("repos.yml", () => {
 	});
 });
 
-describe("AvailableVersion.toMetadata", () => {
-	it("writes unknown fields as null, as orjson does for None", () => {
-		const v = new AvailableVersion({
-			version: new Version("beta.30", "152.0.4"),
-			url: "u",
-			isPrerelease: false,
-		});
-		expect(JSON.stringify(v.toMetadata())).toBe(
-			'{"version":"152.0.4","build":"beta.30","prerelease":false,"asset_id":null,"asset_size":null,"asset_updated_at":null,"sha256":null,"created_at":null,"interface":1}',
-		);
-	});
-});
-
-describe("parseSemver", () => {
-	// Mirrors test_prerelease_library_versions_parse_as_their_release.
-	it.each([
-		["0.5.8", [0, 5, 8]],
-		["0.5.8b1", [0, 5, 8]],
-		["0.5.8rc2", [0, 5, 8]],
-		["0.5.8.dev3", [0, 5, 8]],
-		["0.5.8-beta.1", [0, 5, 8]],
-		["^0.5.0", [0, 5, 0]],
-		["1", [1, 0, 0]],
-	])("%s parses as its release", async (raw, expected) => {
-		const { parseSemver } = await import("../src/pkgman.js");
-		expect(parseSemver(raw)).toEqual(expected);
-	});
+it("the checked-in pin is empty: only the release workflow writes one", () => {
+	const file = path.resolve(
+		__dirname,
+		"../../../python/camouwolf/src/browser-pin.json",
+	);
+	expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toEqual({});
 });
