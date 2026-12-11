@@ -1,7 +1,7 @@
 """
-A launcher bound to camoucore.launcher's pkgman and multiversion, its messages
-and its virtual-gpu display, as a real launcher binds them
-(python/<launcher>/src/pkgman.py, gpudisplay.py), for the tests: one per
+A launcher bound to camoucore.launcher's pkgman and multiversion, its messages,
+its virtual-gpu display and its CLI, as a real launcher binds them
+(python/<launcher>/src/pkgman.py, gpudisplay.py, __main__.py), for the tests: one per
 engine, everything it reads and writes in a temporary directory.
 """
 
@@ -12,6 +12,7 @@ from camoucore.exceptions import BrowserNotInstalled
 from camoucore.launcher import gpudisplay as core_gpudisplay
 from camoucore.launcher import pkgman as core
 from camoucore.launcher._warnings import LauncherWarnings
+from camoucore.launcher.cli import BrowserUpdate, Cli
 from camoucore.launcher.browser_pin import BrowserPins
 
 REPOS_YML = """\
@@ -55,6 +56,7 @@ def bind(tmp_path, name, engine):
     (package / 'repos.yml').write_text(REPOS_YML)
     (package / 'browser-pin.json').write_text('{}')
     (package / 'warnings.yml').write_text('{}')
+    (package / f'{name}.defaults.json').write_text('{"headless": false}\n')
     product = Product(name, name.title(), engine, package=package)
 
     class RepoConfig(core.RepoConfig):
@@ -89,6 +91,22 @@ def bind(tmp_path, name, engine):
         pass
 
     GpuDisplay.virtual_gpu = virtual_gpu
+
+    class Update(BrowserUpdate, Fetcher):
+        pass
+
+    def no_hook():
+        raise AssertionError('a test reached a hook it did not set')
+
+    cli = Cli(
+        pkgman,
+        update=Update,
+        defaults_file=package / f'{name}.defaults.json',
+        example_version='156.0.1-beta.33',
+        browser=no_hook,
+        launch_server=no_hook,
+        virtual_gpu=lambda: virtual_gpu,
+    )
     return SimpleNamespace(
         product=product,
         name=name,
@@ -103,4 +121,6 @@ def bind(tmp_path, name, engine):
         messages=messages,
         virtual_gpu=virtual_gpu,
         GpuDisplay=GpuDisplay,
+        Update=Update,
+        cli=cli,
     )

@@ -1,6 +1,6 @@
 """
 Tests for camoufox.gpudisplay (headless='virtual-gpu') that need no GPU and go
-through this launcher: its CLI, the launch's display, environment and
+through this launcher: the launch's display, environment and
 prefs, the identity's GPU probe, and the launch kept or failed on the
 GPU proof. The display itself is camoucore's (core/tests/test_gpudisplay.py).
 
@@ -22,9 +22,7 @@ from camoucore.camoufox.gpudisplay import (
     GPU_PREFS,
     GpuDevice,
     GpuDisplay,
-    xorg_config,
 )
-from camoucore.launcher import gpudisplay as core_gpudisplay
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="virtual-gpu is Linux-only")
 
@@ -37,45 +35,6 @@ NVIDIA = GpuDevice(
     kernel_driver='nvidia',
     nvidia_node='/dev/nvidia0',
 )
-AMD = GpuDevice(
-    pci_address='0000:6f:00.0',
-    render_node='/dev/dri/renderD128',
-    card_node='/dev/dri/card0',
-    vendor_id='0x1002',
-    device_id='0x744c',
-    kernel_driver='amdgpu',
-)
-AMD_IGPU = GpuDevice(
-    pci_address='0000:70:00.0',
-    render_node='/dev/dri/renderD130',
-    card_node='/dev/dri/card3',
-    vendor_id='0x1002',
-    device_id='0x13c0',
-    kernel_driver='amdgpu',
-)
-HOST = [NVIDIA, AMD, AMD_IGPU]
-
-
-class TestCli:
-    @pytest.fixture(autouse=True)
-    def host(self, monkeypatch):
-        monkeypatch.setattr(core_gpudisplay, 'enumerate_gpus', lambda: HOST)
-
-    def test_gpu_xorg_config_prints_the_config(self, capsys):
-        from camoucore.camoufox.__main__ import cli
-
-        with pytest.raises(SystemExit) as exit:
-            cli(['gpu-xorg-config', '01:00.0'])
-        assert exit.value.code == 0
-        assert capsys.readouterr().out == xorg_config(NVIDIA)
-
-    def test_gpu_setup_prints_the_script(self, capsys):
-        from camoucore.camoufox.__main__ import cli
-
-        with pytest.raises(SystemExit) as exit:
-            cli(['gpu-setup', '01:00.0'])
-        assert exit.value.code == 0
-        assert capsys.readouterr().out == gpudisplay.setup_script(NVIDIA)
 
 
 class TestLaunch:

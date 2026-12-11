@@ -209,6 +209,30 @@ class TestXorgConfig:
 
 
 
+class TestCli:
+    @pytest.fixture(autouse=True)
+    def host(self, monkeypatch):
+        monkeypatch.setattr(gpudisplay, 'enumerate_gpus', lambda: HOST)
+
+    def test_gpu_xorg_config_prints_the_config(self, launcher, capsys):
+        with pytest.raises(SystemExit) as exit:
+            launcher.cli.group(['gpu-xorg-config', '01:00.0'])
+        assert exit.value.code == 0
+        assert capsys.readouterr().out == launcher.virtual_gpu.xorg_config(NVIDIA)
+
+    def test_gpu_setup_prints_the_script(self, launcher, capsys):
+        with pytest.raises(SystemExit) as exit:
+            launcher.cli.group(['gpu-setup', '01:00.0'])
+        assert exit.value.code == 0
+        assert capsys.readouterr().out == launcher.virtual_gpu.setup_script(NVIDIA)
+
+    def test_a_selection_error_is_the_commands_error(self, launcher, capsys):
+        with pytest.raises(SystemExit) as exit:
+            launcher.cli.group(['gpu-setup', 'intel'])
+        assert exit.value.code == 1
+        assert 'intel' in capsys.readouterr().err
+
+
 @pytest.fixture
 def xwrapper(monkeypatch, tmp_path):
     config = tmp_path / 'Xwrapper.config'
