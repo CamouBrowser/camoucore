@@ -93,8 +93,13 @@ def check_python(pin_tag: Optional[str], exact: bool, scratch: Path) -> List[str
     from importlib.resources import files
 
     ours = Path(str(files(PIN_PACKAGE) / "browser-pin.json"))
-    if Path(browser_pin.pin_file()).resolve() != ours.resolve():
-        problems.append(f"the launcher reads {browser_pin.pin_file()}, not the wrapper's {ours}")
+    # The wrapper's pin wins when it names a build. An empty one (`{}`, the
+    # repository's copy before the release stamps it) leaves the driver's own
+    # pin in force when that names one (camoucore's browser_pin.pin_file).
+    expected = expected_pin_file(ours, Path(str(browser_pin.PIN_FILE)))
+    if Path(browser_pin.pin_file()).resolve() != expected.resolve():
+        problems.append(f"the launcher reads {browser_pin.pin_file()}, not {expected}: "
+                        "the wrapper's pin wins when it names a build, else the driver's")
     if pin_tag is not None:
         pin = browser_pin.load_pin()
         if pin is None or pin.tag != pin_tag:
@@ -127,6 +132,21 @@ def check_python(pin_tag: Optional[str], exact: bool, scratch: Path) -> List[str
     return problems
 
 
+def pin_names_build(path: Path) -> bool:
+    """Whether the pin file at `path` names a build (has a tag); an empty,
+    missing or unreadable one does not."""
+    try:
+        return bool(json.loads(path.read_text()).get("tag"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def expected_pin_file(wrapper: Path, driver: Path) -> Path:
+    """The pin file the launcher must read: the wrapper's when it names a
+    build, or when the driver's does not either; else the driver's."""
+    return wrapper if pin_names_build(wrapper) or not pin_names_build(driver) else driver
+
+
 NODE_PROBE = r"""
 import { createRequire } from "node:module";
 const require = createRequire(process.cwd() + "/");
@@ -140,7 +160,8 @@ for (const k of a) if (wrapper[k] !== impl[k]) problems.push(`${launcher}.${k} i
 const pin = require(`${launcher}/${launcher}_pin/browser-pin.json`);
 const { loadPin } = await import(`camoucore/${launcher}/browser-pin.js`);
 const read = loadPin();
-if ((read?.tag ?? null) !== (pin.tag ?? null)) problems.push(`the launcher reads pin ${read?.tag}, the wrapper ships ${pin.tag}`);
+// The wrapper's pin wins when it names a build; an empty one leaves the driver's in force.
+if (pin.tag && read?.tag !== pin.tag) problems.push(`the launcher reads pin ${read?.tag}, the wrapper ships ${pin.tag}`);
 if (pinTag && pin.tag !== pinTag) problems.push(`the wrapper pins ${pin.tag}, expected ${pinTag}`);
 const ours = require(`${launcher}/package.json`), core = require("camoucore/package.json");
 if (ours.dependencies?.camoucore !== core.version) problems.push(`camoucore ${core.version} is installed; the wrapper pins ${ours.dependencies?.camoucore}`);
