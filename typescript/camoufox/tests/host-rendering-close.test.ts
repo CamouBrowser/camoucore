@@ -40,7 +40,7 @@ it("a browser.close that never returns fails at the shared deadline", async () =
 		} as any);
 		const pending = hostGpu("/nonexistent/stuck-close-camoufox", true, {}, {});
 		const rejected = expect(pending).rejects.toThrow(
-			"Host GPU probe timed out after 30000 ms",
+			"Host GPU probe timed out after 30 s",
 		);
 
 		await vi.advanceTimersByTimeAsync(HOST_GPU_PROBE_TIMEOUT_MS - 1);

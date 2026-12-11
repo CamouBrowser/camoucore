@@ -23,6 +23,7 @@ from camoucore.launcher.host_rendering import (  # noqa: F401 -- part of this mo
 )
 
 from .fingerprints import is_software_renderer
+from .product import PRODUCT
 
 # What the launcher adds to the environment, which the probe leaves out: it
 # reads the device, not an identity's claim about it.
@@ -62,7 +63,7 @@ def _host_gpu(
     args: Tuple[str, ...],
 ) -> Optional[Gpu]:
     request = {'executable_path': executable_path, 'headless': headless, 'env': dict(env), 'args': list(args)}
-    return probe_host_gpu(__name__, request, HOST_GPU_PROBE_TIMEOUT_S)
+    return probe_host_gpu(PRODUCT, __name__, request, HOST_GPU_PROBE_TIMEOUT_S)
 
 
 def _read_host_gpu(
@@ -70,8 +71,10 @@ def _read_host_gpu(
     headless: bool,
     env: Dict[str, str],
     args: List[str],
+    timeout: float,
 ) -> Optional[List[str]]:
-    """Launch the binary once and read its WebGL vendor and renderer."""
+    """Launch the binary once, given `timeout` seconds to start, and read its
+    WebGL vendor and renderer."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
@@ -80,6 +83,8 @@ def _read_host_gpu(
             headless=headless,
             env=env,
             args=args,
+            # Playwright's own 30 s would end a probe that was given longer.
+            timeout=timeout * 1000,
         )
         try:
             return browser.new_page().evaluate(_READ_GPU)
