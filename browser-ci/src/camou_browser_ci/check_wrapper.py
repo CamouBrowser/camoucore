@@ -134,7 +134,7 @@ def check_python(pin_tag: Optional[str], exact: bool, scratch: Path) -> List[str
     requires = metadata.requires(LAUNCHER) or []
     if renamed:
         want = f"{current}=={metadata.version(LAUNCHER)}"
-        if [re.sub(r"[\s()]", "", r) for r in requires if not re.match(r"\S+\s*;\s*extra", r)] != [want]:
+        if dependencies(requires) != [want]:
             problems.append(f"{LAUNCHER} depends on {requires}; an old name's wrapper depends on {want} alone")
         requires = metadata.requires(current) or []
     pinned = [r for r in requires if re.match(r"camoucore\s*\(?==", r)]
@@ -173,6 +173,13 @@ def pin_names_build(path: Path) -> bool:
         return bool(json.loads(path.read_text()).get("tag"))
     except (OSError, ValueError, AttributeError):
         return False
+
+
+def dependencies(requires: List[str]) -> List[str]:
+    """A distribution's requirements outside its extras, without spaces or
+    parentheses: `camoucat (==1.0)` (poetry) and `camoucat==1.0` (setuptools)
+    are both `camoucat==1.0`."""
+    return [re.sub(r"[\s()]", "", r) for r in requires if not re.search(r";\s*extra\s*==", r)]
 
 
 def same_pin(read: Path, expected: Path) -> bool:

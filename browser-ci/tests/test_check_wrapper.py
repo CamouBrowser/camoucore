@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from camou_browser_ci.check_wrapper import RENAMED, expected_pin_file, pin_names_build, public_modules, same_pin
+from camou_browser_ci.check_wrapper import RENAMED, dependencies, expected_pin_file, pin_names_build, public_modules, same_pin
 
 STAMPED = {"tag": "v159.0-beta.44", "repo": "daijro/camoufox", "repo_name": "official",
            "version": "159.0", "build": "beta.44"}
@@ -78,3 +78,13 @@ def test_an_alias_is_checked_against_the_launchers_modules(tmp_path, monkeypatch
 ])
 def test_the_rename_warning_is_counted_in_either_language(stderr, count):
     assert len(RENAMED.findall(stderr)) == count
+
+
+@pytest.mark.parametrize("requires", [
+    # setuptools
+    ["camoucat==0.7.1", 'camoucat[geoip]==0.7.1; extra == "geoip"'],
+    # poetry
+    ["camoucat (==0.7.1)", 'camoucat[geoip] (==0.7.1) ; extra == "geoip"'],
+])
+def test_an_extras_requirement_is_not_a_dependency(requires):
+    assert dependencies(requires) == ["camoucat==0.7.1"]
