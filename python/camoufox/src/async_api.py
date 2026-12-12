@@ -158,6 +158,9 @@ async def _new_browser(
     pin_to = pinned_core_count(from_options)
     pid = driver_pid(playwright) if pin_to else None
     if not pid:
+        if pin_to:
+            # No driver process to pin: warns that the browser runs unpinned.
+            cpu_affinity.pin_driver(None, pin_to)
         return await _launch(
             playwright, from_options, persistent_context, no_viewport_default, virtual_display, canvas_noise,
             reporter, passthrough,
@@ -166,7 +169,7 @@ async def _new_browser(
     # on one driver must not interleave pin/restore: the second pin would land on
     # the first browser, and the first restore would leave the driver pinned.
     async with _pin_lock(pid):
-        previous = cpu_affinity.pin(pid, pin_to)
+        previous = cpu_affinity.pin_driver(pid, pin_to)
         try:
             return await _launch(
                 playwright, from_options, persistent_context, no_viewport_default, virtual_display, canvas_noise,

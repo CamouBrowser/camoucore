@@ -153,7 +153,7 @@ def _launch(
 
     pin_to = pinned_core_count(from_options)
     pid = driver_pid(playwright) if pin_to else None
-    previous = cpu_affinity.pin(pid, pin_to) if pid else None
+    previous = cpu_affinity.pin_driver(pid, pin_to) if pin_to else None
     try:
         if persistent_context:
             context = playwright.firefox.launch_persistent_context(
