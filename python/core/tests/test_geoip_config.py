@@ -8,6 +8,7 @@ import pytest
 from yaml import safe_dump
 
 from camoucore import geolocation
+from camoucore.exceptions import UnknownIPLocation
 
 DEFAULT = "GeoIP AIO by daijro"
 DEPRECATED = "MaxMind GeoLite2"
@@ -134,3 +135,64 @@ def test_the_database_takes_its_directory_permissions_not_the_staging_files(cach
     assert mmdb.read_bytes() == b"db"
     assert mmdb.stat().st_mode & 0o777 == 0o666 & ~umask
     assert not list(mmdb.parent.glob(".*.tmp"))
+
+
+def test_an_interrupted_refresh_leaves_the_database_whole(cache, monkeypatch):
+    """A source served as a bare .mmdb was copied straight over the live file,
+    so a refresh cut short left half a database where the lookups read it."""
+    config = geolocation._get_geoip_config_by_name(DEPRECATED)
+    mmdb = geolocation.get_mmdb_path("ipv4", config)
+    mmdb.parent.mkdir(parents=True)
+    mmdb.write_bytes(b"last week's database")
+
+    def interrupted(src, dst):
+        raise OSError("interrupted before the new database was in place")
+
+    monkeypatch.setattr(geolocation, "webdl", lambda url, buffer, **kw: buffer.write(b"new"))
+    monkeypatch.setattr(os, "replace", interrupted)
+    with pytest.raises(OSError, match="interrupted"):
+        geolocation.download_mmdb(DEPRECATED)
+
+    assert mmdb.read_bytes() == b"last week's database"
+    assert not list(mmdb.parent.glob(".*.tmp"))
+
+
+class _EmptyReader:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get(self, ip):
+        return None
+
+
+def _offline(*args, **kwargs):
+    raise ConnectionError("source unavailable")
+
+
+def test_a_failed_refresh_keeps_the_local_database(cache, monkeypatch):
+    import maxminddb
+
+    config = _database(cache, checked_days_ago=2)
+    monkeypatch.setattr(geolocation, "_build_age_days", lambda path: 9)
+    monkeypatch.setattr(geolocation, "download_mmdb", _offline)
+    monkeypatch.setattr(maxminddb, "open_database", lambda path: _EmptyReader())
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        # The lookup reaching the local database is what this checks
+        with pytest.raises(UnknownIPLocation):
+            geolocation.get_geolocation("203.0.113.7")
+
+    assert [w.category for w in caught] == [RuntimeWarning]
+    assert "source unavailable" in str(caught[0].message)
+    # The next launch waits a day before trying the source again
+    assert geolocation.needs_update(config) is False
+
+
+def test_a_failed_download_without_a_local_database_raises(monkeypatch):
+    monkeypatch.setattr(geolocation, "download_mmdb", _offline)
+    with pytest.raises(ConnectionError):
+        geolocation.get_geolocation("203.0.113.7")

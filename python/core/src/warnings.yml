@@ -13,6 +13,10 @@ geoip_frozen: >-
     stopped publishing and locations may be out of date. The sources are listed in
     camoucore's geoip.yml.
 
+geoip_refresh_failed: >-
+    The "{name}" GeoIP database could not be refreshed ({error}), so the local copy
+    is used. The refresh is tried again in a day.
+
 cpu_pin_failed: >-
     The browser could not be pinned to the {count} CPU cores its identity reports:
     {reason}. It runs on every core this process may use, so a page that times

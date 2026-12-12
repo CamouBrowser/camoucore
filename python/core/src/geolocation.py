@@ -3,7 +3,6 @@ Helpers to fetch geolocation, timezone, and locale data given an IP
 """
 
 import os
-import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -214,9 +213,10 @@ def download_mmdb(
                                 raise ValueError("No .mmdb file found in archive")
                             write_atomic(mmdb_path, mmdb_files[0].read_bytes())
                     else:
+                        # In one step, as above: a copy cut short would leave
+                        # half a database where the lookups read it.
                         tmp.seek(0)
-                        with open(mmdb_path, 'wb') as dst:
-                            shutil.copyfileobj(tmp, dst)
+                        write_atomic(mmdb_path, tmp.read())
                 # The mtime is when we last checked, which needs_update() throttles on
                 os.utime(mmdb_path)
                 break
@@ -297,6 +297,15 @@ def needs_update(config: Optional[Dict] = None) -> bool:
     return build_days is None or build_days > UPDATE_DAYS
 
 
+def _mark_checked(config: Dict) -> None:
+    """
+    Restart the RECHECK_DAYS wait that needs_update() reads from the mtime
+    """
+    ipv4_path = get_mmdb_path('ipv4', config)
+    if ipv4_path.exists():
+        os.utime(ipv4_path)
+
+
 def get_geolocation(ip: str, geoip_db: Optional[str] = None) -> Geolocation:
     """
     Gets the geolocation for an IP address
@@ -311,8 +320,18 @@ def get_geolocation(ip: str, geoip_db: Optional[str] = None) -> Geolocation:
     warn_if_deprecated(config)
     mmdb_path = get_mmdb_path(ip_version, config)
 
-    if not mmdb_path.exists() or needs_update(config):
+    if not mmdb_path.exists():
         download_mmdb(geoip_db, activate=not geoip_db)
+    elif needs_update(config):
+        try:
+            download_mmdb(geoip_db, activate=not geoip_db)
+        except Exception as e:
+            # An outage at the source must not stop a launch that has a database
+            _mark_checked(config)
+            _warn_from_caller(
+                WARNINGS_DATA['geoip_refresh_failed'].format(name=config['name'], error=e),
+                RuntimeWarning,
+            )
     paths = config['paths']
 
     with maxminddb.open_database(str(mmdb_path)) as reader:
