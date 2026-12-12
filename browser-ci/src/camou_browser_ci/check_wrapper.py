@@ -11,10 +11,12 @@ the installed one):
     <venv>/bin/python ci/check_wrapper.py [--pin-tag TAG] [--exact-camoucore] [--npm-dir DIR]
 
   * every public submodule of camoucore.<launcher> is the same module object as
-    <launcher>.<module>, and `<launcher>` exports what camoucore.<launcher> does;
+    <launcher>.<module>, and `<launcher>` exports what camoucore.<launcher> does
+    (for a launcher's alias, such as camoucat, the launcher's modules);
   * the wrapper package holds no module but its __init__ and __main__;
-  * the pin the launcher reads is the wrapper's <launcher>_pin/browser-pin.json
-    (with --pin-tag, naming TAG);
+  * the pin the launcher reads is the wrapper's <launcher>_pin/browser-pin.json,
+    or the same pin from the wrapper of another of its names installed beside
+    it (with --pin-tag, naming TAG);
   * `<launcher> --help` and `python -m <launcher> --help` run camoucore's CLI;
   * --exact-camoucore: the installed camoucore is the release the wrapper pins
     (a ci/driver-ref install is a camoucore ref, whatever its version);
@@ -54,8 +56,13 @@ def _set_launcher(name: str) -> None:
 
 
 def public_modules(impl) -> List[str]:
-    """Every camoucore.<launcher> module a user can import: no leading underscore, plus __version__."""
-    names = {m.name for m in pkgutil.iter_modules(impl.__path__) if not m.name.startswith("_")}
+    """Every camoucore.<launcher> module a user can import: no leading underscore, plus __version__.
+
+    For a launcher's alias (camoucore.camoucat, whose files are only its
+    __init__ and __main__), the modules of the launcher it is.
+    """
+    launcher = importlib.import_module(importlib.import_module(f"{impl.__name__}.__version__").__package__)
+    names = {m.name for m in pkgutil.iter_modules(launcher.__path__) if not m.name.startswith("_")}
     return sorted(names | {"__version__"})
 
 
@@ -96,9 +103,11 @@ def check_python(pin_tag: Optional[str], exact: bool, scratch: Path) -> List[str
     # The wrapper's pin wins when it names a build. An empty one (`{}`, the
     # repository's copy before the release stamps it) leaves the driver's own
     # pin in force when that names one (camoucore's browser_pin.pin_file).
+    # With wrappers for several of the launcher's names installed (camoufox and
+    # camoucat), it reads the first name's pin: one release's, the same as ours.
     expected = expected_pin_file(ours, Path(str(browser_pin.PIN_FILE)))
-    if Path(browser_pin.pin_file()).resolve() != expected.resolve():
-        problems.append(f"the launcher reads {browser_pin.pin_file()}, not {expected}: "
+    if not same_pin(Path(browser_pin.pin_file()), expected):
+        problems.append(f"the launcher reads {browser_pin.pin_file()}, not {expected}'s pin: "
                         "the wrapper's pin wins when it names a build, else the driver's")
     if pin_tag is not None:
         pin = browser_pin.load_pin()
@@ -138,6 +147,14 @@ def pin_names_build(path: Path) -> bool:
     try:
         return bool(json.loads(path.read_text()).get("tag"))
     except (OSError, ValueError, AttributeError):
+        return False
+
+
+def same_pin(read: Path, expected: Path) -> bool:
+    """Whether the pin file at `read` holds the pin at `expected` (both exist)."""
+    try:
+        return json.loads(read.read_text(encoding="utf-8")) == json.loads(expected.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return False
 
 

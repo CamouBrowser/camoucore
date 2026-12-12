@@ -11,5 +11,5 @@
 		"strict": true,
 		"resolveJsonModule": true
 	},
-	"include": ["core/src/**/*.ts", "camoufox/src/**/*.ts", "camouwolf/src/**/*.ts"]
+	"include": ["core/src/**/*.ts", "camoufox/src/**/*.ts", "camoucat/src/**/*.ts", "camouwolf/src/**/*.ts"]
 }

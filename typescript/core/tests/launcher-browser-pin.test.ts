@@ -20,8 +20,10 @@ const PIN = {
 };
 
 const PRODUCTS = [
-	new Product("camoutestfox", "Camoutestfox", FIREFOX),
-	new Product("camoutestwolf", "Camoutestwolf", CHROMIUM),
+	new Product("camoutestfox", "Camoutestfox", FIREFOX, ["camoutestfoxalias"]),
+	new Product("camoutestwolf", "Camoutestwolf", CHROMIUM, [
+		"camoutestwolfalias",
+	]),
 ];
 
 let tmp: string;
@@ -50,10 +52,12 @@ describe.each(PRODUCTS)("$name", (product) => {
 	/**
 	 * A project at `tmp/project` that the pin is resolved from, the driver's
 	 * own pin at `tmp/driver-pin.json`, and, with `wrapperPin`, the browser
-	 * repository's `<launcher>` package installed in its node_modules.
+	 * repository's `<launcher>` package installed in its node_modules (with
+	 * `aliasPin`, its wrapper under the launcher's alias).
 	 */
 	function project(opts: {
 		wrapperPin?: object;
+		aliasPin?: object;
 		exportsPin?: boolean;
 		ownPin?: object;
 	}) {
@@ -62,9 +66,7 @@ describe.each(PRODUCTS)("$name", (product) => {
 		const root = path.join(tmp, "project");
 		fs.mkdirSync(root);
 		const pins = new BrowserPins(product, own, path.join(root, "index.js"));
-		let wrapper = "";
-		if (opts.wrapperPin) {
-			const name = product.name;
+		const install = (name: string, pin: object): string => {
 			const pkg = path.join(root, "node_modules", name);
 			fs.mkdirSync(path.join(pkg, `${name}_pin`), { recursive: true });
 			const exports: Record<string, string> = { ".": "./index.js" };
@@ -75,10 +77,17 @@ describe.each(PRODUCTS)("$name", (product) => {
 				path.join(pkg, "package.json"),
 				JSON.stringify({ name, version: "1.0.0", exports }),
 			);
-			wrapper = path.join(pkg, `${name}_pin`, "browser-pin.json");
-			fs.writeFileSync(wrapper, JSON.stringify(opts.wrapperPin));
-		}
-		return { pins, own, wrapper };
+			const file = path.join(pkg, `${name}_pin`, "browser-pin.json");
+			fs.writeFileSync(file, JSON.stringify(pin));
+			return file;
+		};
+		const wrapper = opts.wrapperPin
+			? install(product.name, opts.wrapperPin)
+			: "";
+		const alias = opts.aliasPin
+			? install(product.aliases[0], opts.aliasPin)
+			: "";
+		return { pins, own, wrapper, alias };
 	}
 
 	it("reads the driver's own pin without the browser repository's package", () => {
@@ -94,6 +103,32 @@ describe.each(PRODUCTS)("$name", (product) => {
 		expect(fs.realpathSync(pins.pinFile())).toBe(fs.realpathSync(wrapper));
 		const pin = pins.loadPin();
 		expect([pin?.tag, pin?.build]).toEqual(["v156.0.1-beta.40", "beta.40"]);
+	});
+
+	it("lets the pin of a wrapper published under an alias win", () => {
+		const { pins, alias } = project({
+			aliasPin: { ...PIN, tag: "v156.0.1-beta.40" },
+		});
+		expect(fs.realpathSync(pins.pinFile())).toBe(fs.realpathSync(alias));
+		expect(pins.loadPin()?.tag).toBe("v156.0.1-beta.40");
+	});
+
+	it("reads the launcher's own name's wrapper before an alias's", () => {
+		const { pins, wrapper } = project({
+			ownPin: {},
+			wrapperPin: { ...PIN, tag: "v1-own" },
+			aliasPin: { ...PIN, tag: "v1-alias" },
+		});
+		expect(fs.realpathSync(pins.pinFile())).toBe(fs.realpathSync(wrapper));
+	});
+
+	it("lets a stamped alias pin win over an empty one under the launcher's name", () => {
+		const { pins, alias } = project({
+			ownPin: {},
+			wrapperPin: {},
+			aliasPin: PIN,
+		});
+		expect(fs.realpathSync(pins.pinFile())).toBe(fs.realpathSync(alias));
 	});
 
 	it("falls back to the driver's when the package does not export the pin", () => {

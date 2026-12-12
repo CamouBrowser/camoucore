@@ -123,7 +123,13 @@ browser's repository.
 
 The launchers' public names (`import camoufox`, the `camoufox` CLI and
 packages) belong to the browser repositories' wrappers; inside camoucore a
-launcher keeps its env vars, cache directory and `Product` name.
+launcher keeps its env vars, cache directory and `Product` name. A launcher
+published under a second name lists it in `Product.aliases` (camoufox:
+`camoucat`); `python/<alias>/src/` is that name's package, its `__init__`
+calling `camoucore.launcher.alias` and its `__main__` the launcher's CLI, and
+npm exports `camoucore/<alias>` from the launcher's files, with a
+`typescript/<alias>/src/cli.ts` of its own. No repos.yml, so it is not a
+launcher: it has no suite, and the launcher's tests cover it.
 
 ## The browsers' shared CI
 

@@ -14,7 +14,8 @@ that the build differs from the one this library was released with.
 
 The pin that wins is the browser repository's: its `<launcher>` package (PyPI
 and npm) depends on exactly one release of this driver and ships
-`<launcher>_pin/browser-pin.json`, naming the browser it released with it. Without
+`<launcher>_pin/browser-pin.json`, naming the browser it released with it; a
+wrapper published under one of the launcher's aliases ships `<alias>_pin`. Without
 that package, the driver reads the launcher's own `browser-pin.json`, which
 camoucore's release workflow stamps with the browser its CI tested
 (scripts/browser-release.py stamp). A development checkout carries an empty pin
@@ -74,6 +75,17 @@ def matches(pin: BrowserPin, repo_name: str, version: str, build: str) -> bool:
     return (repo_name.lower(), version, build) == (pin.repo_name, pin.version, pin.build)
 
 
+def _wrapper_pin(package: str) -> Optional[Path]:
+    """The browser-pin.json in the installed `package`, or None without one."""
+    from importlib.resources import files
+
+    with suppress(ModuleNotFoundError):
+        wrapper = files(package) / "browser-pin.json"
+        if wrapper.is_file():
+            return Path(str(wrapper))
+    return None
+
+
 class BrowserPins:
     """One launcher's pin: where it is read from, and its once-per-process warning."""
 
@@ -81,8 +93,9 @@ class BrowserPins:
         self.product = product
         # The driver's own pin, read when the browser repository's package is not installed.
         self.own_file: Path = product.package / "browser-pin.json"
-        # The browser repository's package ships its pin in this package.
-        self.wrapper_package = f"{product.name}_pin"
+        # The browser repository's wrapper ships its pin in one of these
+        # packages, `<name>_pin`, for the launcher's name and each alias.
+        self.wrapper_packages = tuple(f"{name}_pin" for name in (product.name, *product.aliases))
         # The launcher's channel config (multiversion.load_config).
         self._load_config = load_config
         self.warned = False
@@ -90,7 +103,9 @@ class BrowserPins:
     def pin_file(self) -> Path:
         """
         The browser repository's pin when its package is installed and pins a
-        build, else the driver's.
+        build, else the driver's. With wrappers for more than one of the
+        launcher's names installed, the first in `wrapper_packages` that
+        names a build wins.
 
         An empty `<launcher>_pin` (`{}`) is a development checkout of the browser
         repository, not a choice to run unpinned: it must not hide a driver pin
@@ -100,14 +115,12 @@ class BrowserPins:
         release it tests, fetched the stable channel's newest build instead
         (camoufox#1186).
         """
-        from importlib.resources import files
-
-        with suppress(ModuleNotFoundError):
-            wrapper = files(self.wrapper_package) / "browser-pin.json"
-            if wrapper.is_file():
-                path = Path(str(wrapper))
-                if read_pin(path) is not None or read_pin(self.own_file) is None:
-                    return path
+        wrappers = [path for path in map(_wrapper_pin, self.wrapper_packages) if path]
+        for path in wrappers:
+            if read_pin(path) is not None:
+                return path
+        if wrappers and read_pin(self.own_file) is None:
+            return wrappers[0]
         return self.own_file
 
     def load_pin(self, path: Optional[Path] = None) -> Optional[BrowserPin]:

@@ -8,6 +8,7 @@ launchers built on it, and, on npm, an MCP server.
 |---|---|---|
 | `camoucore` | `camoucore` | The core: product and engine, locales, GeoIP, proxies, the fpgen model pin, virtual displays, passthrough, the defaults file, telemetry. [Its README](python/README.md) lists the modules. |
 | `camoucore.camoufox` | `camoucore/camoufox` | The launcher for Camoufox, an anti-detect Firefox. [Its reference](python/camoufox/docs/README.md) lists every launch option; [the npm one](typescript/camoufox/docs/README.md) covers the TypeScript API. |
+| `camoucore.camoucat` | `camoucore/camoucat` | The Camoufox launcher under Camoucat, the name Camoufox is moving to: the same modules, not a copy. |
 | `camoucore.camouwolf` | `camoucore/camouwolf` | The launcher for Camouwolf, an anti-detect Chromium. [Its reference](python/camouwolf/docs/README.md) covers every launch option. |
 | | `camoucore/mcp` | An MCP server that lets an agent drive a launcher's browser, run as `npx camoufox mcp`. [Its README](typescript/core/docs/mcp.md) shows how. |
 

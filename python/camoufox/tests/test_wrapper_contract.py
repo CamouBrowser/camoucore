@@ -2,11 +2,13 @@
 browser repository's `camoufox` package must contain so that `import camoufox`
 and `camoufox` on the command line keep meaning what they meant before the
 launcher moved into camoucore. This builds that wrapper exactly as documented,
-in a temporary directory, and checks it.
+in a temporary directory, and checks it, once for each name the launcher is
+published under (its Product's name and aliases: `camoucat` too).
 
 The twin is python/camouwolf/tests/test_wrapper_contract.py.
 """
 
+import importlib
 import json
 import os
 import pkgutil
@@ -18,8 +20,9 @@ from pathlib import Path
 import pytest
 
 import camoucore.camoufox as impl
+from camoucore.camoufox.product import PRODUCT
 
-LAUNCHER = 'camoufox'
+NAMES = (PRODUCT.name, *PRODUCT.aliases)
 PACKAGE = Path(__file__).resolve().parents[2]
 # The wrapper's __init__.py, which every browser repository carries byte for
 # byte (their ci/check_no_driver.py checks).
@@ -40,58 +43,61 @@ def public_modules() -> list:
     return sorted(names | {'__version__'})
 
 
-def build_wrapper(root: Path) -> None:
+def build_wrapper(root: Path, name: str) -> None:
     """The wrapper package, file for file as RELEASING.md describes it."""
-    package = root / LAUNCHER
+    package = root / name
     package.mkdir()
     (package / '__init__.py').write_bytes(WRAPPER_INIT.read_bytes())
     (package / '__main__.py').write_text(textwrap.dedent(f'''\
-        from camoucore.{LAUNCHER}.__main__ import cli
+        from camoucore.{name}.__main__ import cli
 
         if __name__ == "__main__":
             cli()
     '''))
-    pin = root / f'{LAUNCHER}_pin'
+    pin = root / f'{name}_pin'
     pin.mkdir()
     (pin / '__init__.py').write_text('')
     (pin / 'browser-pin.json').write_text(json.dumps(PIN))
 
 
-@pytest.fixture
-def wrapper(tmp_path):
-    build_wrapper(tmp_path)
+@pytest.fixture(params=NAMES)
+def wrapper(request, tmp_path):
+    build_wrapper(tmp_path, request.param)
     env = dict(os.environ)
     env['PYTHONPATH'] = str(tmp_path)
-    return tmp_path, env
+    return tmp_path, env, request.param
 
 
-CHECK = f'''
+CHECK = '''
 import importlib, json, sys
-import {LAUNCHER}
-import camoucore.{LAUNCHER} as impl
+LAUNCHER = sys.argv[2]
+wrapper = importlib.import_module(LAUNCHER)
+impl = importlib.import_module("camoucore." + LAUNCHER)
 
 modules = json.loads(sys.argv[1])
 for name in modules:
-    alias = importlib.import_module("{LAUNCHER}." + name)
-    real = importlib.import_module("camoucore.{LAUNCHER}." + name)
+    alias = importlib.import_module(LAUNCHER + "." + name)
+    real = importlib.import_module("camoucore.camoufox." + name)
     assert alias is real, name
-    assert getattr({LAUNCHER}, name) is real, name
+    # Importing it under the wrapper's name leaves its spec camoucore's.
+    assert real.__spec__.name == "camoucore.camoufox." + name, (name, real.__spec__.name)
+    assert importlib.import_module("camoucore." + LAUNCHER + "." + name) is real, name
+    assert getattr(wrapper, name) is real, name
 
-from {LAUNCHER}.sync_api import NewBrowser
-from {LAUNCHER} import utils
-assert NewBrowser is impl.sync_api.NewBrowser
-assert utils is impl.utils
-assert {LAUNCHER}.__all__ == impl.__all__
-assert all(getattr({LAUNCHER}, name) is getattr(impl, name) for name in impl.__all__)
+sync_api = importlib.import_module(LAUNCHER + ".sync_api")
+assert sync_api.NewBrowser is impl.sync_api.NewBrowser
+assert wrapper.utils is impl.utils
+assert wrapper.__all__ == impl.__all__
+assert all(getattr(wrapper, name) is getattr(impl, name) for name in impl.__all__)
 # One copy of each module: nothing was loaded twice under the wrapper's name.
-assert not [m for m in sys.modules if m.startswith("{LAUNCHER}.") and sys.modules[m].__name__ == m]
+assert not [m for m in sys.modules if m.startswith(LAUNCHER + ".") and sys.modules[m].__name__ == m]
 # A module camoucore does not have is an ImportError that says where to look.
 try:
-    import {LAUNCHER}.virtdisplay
+    importlib.import_module(LAUNCHER + ".virtdisplay")
 except ModuleNotFoundError as err:
     assert "imported from camoucore itself" in str(err), err
 else:
-    raise AssertionError("{LAUNCHER}.virtdisplay imported")
+    raise AssertionError(LAUNCHER + ".virtdisplay imported")
 
 print(impl.browser_pin.pin_file())
 print(impl.browser_pin.load_pin().tag)
@@ -99,29 +105,30 @@ print(impl.browser_pin.load_pin().tag)
 
 
 def test_the_wrapper_is_the_launcher(wrapper):
-    root, env = wrapper
+    root, env, name = wrapper
     result = subprocess.run(
-        [sys.executable, '-c', CHECK, json.dumps(public_modules())],
+        [sys.executable, '-c', CHECK, json.dumps(public_modules()), name],
         env=env, cwd=root, capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
     pin_file, tag = result.stdout.split()
     # The wrapper's pin wins over the driver's own.
-    assert Path(pin_file) == root / f'{LAUNCHER}_pin' / 'browser-pin.json'
+    assert Path(pin_file) == root / f'{name}_pin' / 'browser-pin.json'
     assert tag == PIN['tag']
 
 
 def test_python_dash_m_runs_the_cli(wrapper):
-    root, env = wrapper
+    root, env, name = wrapper
     result = subprocess.run(
-        [sys.executable, '-m', LAUNCHER, '--help'], env=env, cwd=root, capture_output=True, text=True,
+        [sys.executable, '-m', name, '--help'], env=env, cwd=root, capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
     assert 'fetch' in result.stdout
 
 
-def test_the_console_script_target_is_the_cli():
-    # The wrapper's console script is `camoufox = "camoucore.camoufox.__main__:cli"`.
+@pytest.mark.parametrize('name', NAMES)
+def test_the_console_script_target_is_the_cli(name):
+    # The wrapper's console script is `<name> = "camoucore.<name>.__main__:cli"`.
     from camoucore.camoufox.__main__ import cli
 
-    assert cli.name == 'cli' and callable(cli)
+    assert importlib.import_module(f'camoucore.{name}.__main__').cli is cli

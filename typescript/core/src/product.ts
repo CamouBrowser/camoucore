@@ -51,6 +51,12 @@ export class Product {
 		/** The name in messages: "Camoufox", "Camouwolf". */
 		readonly title: string,
 		readonly engine: Engine,
+		/**
+		 * Other names the launcher is published under, each exported from
+		 * the launcher's own files (camoucore/<alias>), with a browser
+		 * repository wrapper of its own.
+		 */
+		readonly aliases: readonly string[] = [],
 	) {}
 
 	/**

@@ -14,8 +14,9 @@ Code here never names a launcher. What differs comes in one of three ways:
 
 - The launcher's `Product` (camoucore.product): `name` for the CLI, cache
   and environment variables, `title` for messages, `engine` (FIREFOX or
-  CHROMIUM: Playwright's browser type, the Xvfb screen) and `package`, the
-  directory holding the launcher's data files. A difference that is a fact
+  CHROMIUM: Playwright's browser type, the Xvfb screen), `package`, the
+  directory holding the launcher's data files, and `aliases`, the other names
+  it is published under (alias.py). A difference that is a fact
   about the launcher or its engine belongs on Product or Engine, as data.
 - Hooks: the launcher's own functions, passed to a binding as ordinary
   callables (`launch_options`, `start_virtual_display`, `prove_gpu`, ...).

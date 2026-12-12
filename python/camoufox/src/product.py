@@ -9,4 +9,6 @@ PRODUCT = Product(
     'Camoufox',
     FIREFOX,
     package=Path(__file__).parent,
+    # The name Camoufox is moving to; camoucore.camoucat is this launcher.
+    aliases=('camoucat',),
 )

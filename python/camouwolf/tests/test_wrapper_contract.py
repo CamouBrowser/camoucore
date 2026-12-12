@@ -75,6 +75,8 @@ for name in modules:
     alias = importlib.import_module("{LAUNCHER}." + name)
     real = importlib.import_module("camoucore.{LAUNCHER}." + name)
     assert alias is real, name
+    # Importing it under the wrapper's name leaves its spec camoucore's.
+    assert real.__spec__.name == "camoucore.{LAUNCHER}." + name, (name, real.__spec__.name)
     assert getattr({LAUNCHER}, name) is real, name
 
 from {LAUNCHER}.sync_api import NewBrowser

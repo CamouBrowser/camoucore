@@ -236,12 +236,13 @@ def test_a_checkouts_empty_pin_does_not_turn_a_paired_fetch_into_the_stable_chan
         "version": "156.0.1", "build": "beta.34",
     }))
     checkout = tmp_path / "checkout"
-    (checkout / launcher.pins.wrapper_package).mkdir(parents=True)
-    (checkout / launcher.pins.wrapper_package / "__init__.py").write_text("")
-    (checkout / launcher.pins.wrapper_package / "browser-pin.json").write_text("{}")
+    wrapper_pin = launcher.pins.wrapper_packages[0]
+    (checkout / wrapper_pin).mkdir(parents=True)
+    (checkout / wrapper_pin / "__init__.py").write_text("")
+    (checkout / wrapper_pin / "browser-pin.json").write_text("{}")
     monkeypatch.syspath_prepend(str(checkout))
-    monkeypatch.setitem(sys.modules, launcher.pins.wrapper_package, None)
-    del sys.modules[launcher.pins.wrapper_package]
+    monkeypatch.setitem(sys.modules, wrapper_pin, None)
+    del sys.modules[wrapper_pin]
     served[f"{API}/tags/v156.0.1-beta.34"] = _release(
         launcher, served, "v156.0.1-beta.34", "beta.34", prerelease=True
     )

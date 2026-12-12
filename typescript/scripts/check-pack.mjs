@@ -10,9 +10,10 @@
  *      every compiled module -- since a missing file only shows up on a user's
  *      machine, as an ENOENT from inside dist/;
  *   3. packed and installed into an empty project, it imports at each entry
- *      point; and a throwaway wrapper per launcher, built as RELEASING.md's
- *      "The wrapper packages" says, runs its CLI and `<launcher> mcp`, and its
- *      pin wins over camoucore's.
+ *      point; and a throwaway wrapper per name a launcher is published under
+ *      (its own and its aliases), built as RELEASING.md's "The wrapper
+ *      packages" says, is that launcher, runs its CLI and `<name> mcp`, and
+ *      its pin wins over camoucore's.
  *
  * Run after `pnpm build`: node scripts/check-pack.mjs
  */
@@ -68,7 +69,19 @@ function walk(dir) {
 	);
 }
 const parts = ["core", ...LAUNCHERS];
-for (const file of parts.flatMap((part) => walk(join(root, part, "src")))) {
+// Each name a launcher is published under, and the launcher: an alias's
+// camoucore/<alias> is the launcher's files, plus its own command (cli.ts).
+const names = {};
+for (const launcher of LAUNCHERS) {
+	const { PRODUCT } = await import(
+		join(root, "dist", launcher, "src", "product.js")
+	);
+	for (const name of [launcher, ...PRODUCT.aliases]) names[name] = launcher;
+}
+const aliases = Object.keys(names).filter((name) => !LAUNCHERS.includes(name));
+for (const file of [...parts, ...aliases].flatMap((part) =>
+	walk(join(root, part, "src")),
+)) {
 	const rel = relative(root, file);
 	if (/\.ts$/.test(rel)) {
 		const js = `dist/${rel.replace(/\.ts$/, ".js")}`;
@@ -162,94 +175,110 @@ if (problems.length === 0) {
 		if (manifest.includes('"workspace:'))
 			throw new Error(`${tgz} still has a workspace: dependency`);
 
-		const pins = {};
-		const wrappers = LAUNCHERS.map((launcher) => {
-			const dir = join(tmp, "wrappers", launcher);
-			pins[launcher] = {
-				tag: `v1.0.0-${launcher}-wrapper-check`,
-				repo: "wrapper/check",
-			};
-			writeWrapper(dir, launcher, pins[launcher]);
-			const wrapped = execFileSync(
-				"npm",
-				["pack", "--pack-destination", tmp, "--ignore-scripts"],
-				{ cwd: dir, encoding: "utf8" },
-			);
-			return join(tmp, wrapped.trim().split("\n").pop());
-		});
-
-		const project = join(tmp, "project");
-		mkdirSync(project);
-		writeFileSync(
-			join(project, "package.json"),
-			'{"name":"pack-check","private":true,"type":"module"}',
-		);
-		execFileSync(
-			"npm",
-			[
-				"install",
-				"--no-audit",
-				"--no-fund",
-				tgz,
-				...wrappers,
-				`playwright-core@${pkg.peerDependencies["playwright-core"]}`,
-			],
-			{ cwd: project, stdio: "inherit" },
-		);
-		const probe = `
-			const core = await import("camoucore");
-			if (typeof core.Product !== "function") throw new Error("camoucore: no Product");
-			const mcp = await import("camoucore/mcp");
-			for (const name of ["serve", "createServer", "loadLauncher"]) {
-				if (typeof mcp[name] !== "function") throw new Error("camoucore/mcp: no " + name);
-			}
-			const pins = ${JSON.stringify(pins)};
-			for (const launcher of ${JSON.stringify(LAUNCHERS)}) {
-				const impl = await import("camoucore/" + launcher);
-				const wrapper = await import(launcher);
-				if (typeof impl.NewBrowser !== "function" || !impl.PRODUCT?.engine)
-					throw new Error("camoucore/" + launcher + ": not a launcher");
-				if (wrapper.NewBrowser !== impl.NewBrowser)
-					throw new Error(launcher + ": the wrapper is not the launcher");
-				const { loadPin } = await import("camoucore/" + launcher + "/browser-pin.js");
-				if (loadPin()?.tag !== pins[launcher].tag)
-					throw new Error(launcher + ": the wrapper's pin does not win");
-			}
-			console.log("entry points OK:", ["camoucore", "camoucore/mcp", ...${JSON.stringify(LAUNCHERS)}].join(", "));
-			// Every module keeps the deep import it had before the parts got
-			// their own src/ (camoucore/download.js, camoucore/mcp/cli.js,
-			// camoucore/camoufox/browser-pin.js): resolved, not run, since some
-			// are CLIs.
-			for (const [spec, file] of ${JSON.stringify(deepImports)}) {
-				const got = new URL(import.meta.resolve(spec)).pathname;
-				if (!got.endsWith("/node_modules/camoucore/" + file))
-					throw new Error(spec + " resolves to " + got + ", not " + file);
-			}
-			console.log("deep imports OK:", ${deepImports.length});
-		`;
-		execFileSync("node", ["--input-type=module", "-e", probe], {
-			cwd: project,
-			stdio: "inherit",
-		});
+		// A launcher reads the pin of the first of its names whose wrapper is
+		// installed, so each name's wrapper gets a project without the others:
+		// one for every launcher's own name, one for every launcher's first
+		// alias, and so on.
+		const rounds = [];
 		for (const launcher of LAUNCHERS) {
-			const bin = join(project, "node_modules", ".bin", launcher);
-			const help = spawnSync(bin, ["--help"], {
-				cwd: project,
-				encoding: "utf8",
+			const own = Object.keys(names).filter((n) => names[n] === launcher);
+			own.forEach((name, i) => {
+				rounds[i] ??= {};
+				rounds[i][name] = launcher;
 			});
-			if (help.status !== 0 || !help.stdout.includes("fetch"))
-				problems.push(`${launcher} --help failed: ${help.stderr}`);
-			// A stray positional: the server refuses with its usage before
-			// loading anything, so this needs no browser.
-			const mcp = spawnSync(bin, ["mcp", "extra"], {
-				cwd: project,
-				encoding: "utf8",
-			});
-			if (mcp.status !== 2 || !mcp.stderr.includes(`usage: ${launcher} mcp`))
-				problems.push(
-					`${launcher} mcp did not reach the MCP server: ${mcp.stderr}`,
-				);
 		}
+		rounds.forEach((round, i) => {
+			const pins = {};
+			const wrappers = Object.keys(round).map((name) => {
+				const dir = join(tmp, "wrappers", name);
+				pins[name] = {
+					tag: `v1.0.0-${name}-wrapper-check`,
+					repo: "wrapper/check",
+				};
+				writeWrapper(dir, name, pins[name]);
+				const wrapped = execFileSync(
+					"npm",
+					["pack", "--pack-destination", tmp, "--ignore-scripts"],
+					{ cwd: dir, encoding: "utf8" },
+				);
+				return join(tmp, wrapped.trim().split("\n").pop());
+			});
+
+			const project = join(tmp, `project-${i}`);
+			mkdirSync(project);
+			writeFileSync(
+				join(project, "package.json"),
+				'{"name":"pack-check","private":true,"type":"module"}',
+			);
+			execFileSync(
+				"npm",
+				[
+					"install",
+					"--no-audit",
+					"--no-fund",
+					tgz,
+					...wrappers,
+					`playwright-core@${pkg.peerDependencies["playwright-core"]}`,
+				],
+				{ cwd: project, stdio: "inherit" },
+			);
+			const probe = `
+				const core = await import("camoucore");
+				if (typeof core.Product !== "function") throw new Error("camoucore: no Product");
+				const mcp = await import("camoucore/mcp");
+				for (const name of ["serve", "createServer", "loadLauncher"]) {
+					if (typeof mcp[name] !== "function") throw new Error("camoucore/mcp: no " + name);
+				}
+				const pins = ${JSON.stringify(pins)};
+				for (const [name, launcher] of Object.entries(${JSON.stringify(round)})) {
+					const impl = await import("camoucore/" + name);
+					const wrapper = await import(name);
+					if (typeof impl.NewBrowser !== "function" || !impl.PRODUCT?.engine)
+						throw new Error("camoucore/" + name + ": not a launcher");
+					if (impl !== (await import("camoucore/" + launcher)))
+						throw new Error("camoucore/" + name + " is not camoucore/" + launcher);
+					if (wrapper.NewBrowser !== impl.NewBrowser)
+						throw new Error(name + ": the wrapper is not the launcher");
+					const { loadPin } = await import("camoucore/" + name + "/browser-pin.js");
+					if (loadPin()?.tag !== pins[name].tag)
+						throw new Error(name + ": the wrapper's pin does not win");
+				}
+				console.log("entry points OK:", ["camoucore", "camoucore/mcp", ...${JSON.stringify(Object.keys(round))}].join(", "));
+				// Every module keeps the deep import it had before the parts got
+				// their own src/ (camoucore/download.js, camoucore/mcp/cli.js,
+				// camoucore/camoufox/browser-pin.js): resolved, not run, since some
+				// are CLIs.
+				for (const [spec, file] of ${JSON.stringify(deepImports)}) {
+					const got = new URL(import.meta.resolve(spec)).pathname;
+					if (!got.endsWith("/node_modules/camoucore/" + file))
+						throw new Error(spec + " resolves to " + got + ", not " + file);
+				}
+				console.log("deep imports OK:", ${deepImports.length});
+			`;
+			execFileSync("node", ["--input-type=module", "-e", probe], {
+				cwd: project,
+				stdio: "inherit",
+			});
+			for (const name of Object.keys(round)) {
+				const bin = join(project, "node_modules", ".bin", name);
+				const help = spawnSync(bin, ["--help"], {
+					cwd: project,
+					encoding: "utf8",
+				});
+				if (help.status !== 0 || !help.stdout.includes("fetch"))
+					problems.push(`${name} --help failed: ${help.stderr}`);
+				// A stray positional: the server refuses with its usage before
+				// loading anything, so this needs no browser.
+				const mcp = spawnSync(bin, ["mcp", "extra"], {
+					cwd: project,
+					encoding: "utf8",
+				});
+				if (mcp.status !== 2 || !mcp.stderr.includes(`usage: ${name} mcp`))
+					problems.push(
+						`${name} mcp did not reach the MCP server: ${mcp.stderr}`,
+					);
+			}
+		});
 	} catch (err) {
 		problems.push(`clean install failed: ${err.message}`);
 	} finally {

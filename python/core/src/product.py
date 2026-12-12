@@ -9,7 +9,7 @@ camoufox and camouwolf can both be imported in one process.
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Literal, Optional
+from typing import Dict, Literal, Optional, Tuple
 
 from platformdirs import user_cache_dir
 
@@ -62,6 +62,10 @@ class Product:
     # The launcher's package directory. Warnings raised from inside it point at
     # the user's call instead.
     package: Path
+    # Other names the launcher is published under, each a package of its own
+    # (camoucore.<alias>, camoucore/<alias> in npm) that is this launcher's
+    # modules under that name, with a browser repository wrapper of its own.
+    aliases: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         register_internal(self.package)

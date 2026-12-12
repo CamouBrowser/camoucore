@@ -2,14 +2,16 @@
 
 One package is released on each registry, PyPI `camoucore` and npm
 `camoucore`. It holds the core, every launcher (`camoucore.camoufox`,
-`camoucore.camouwolf`; npm `camoucore/camoufox`, `camoucore/camouwolf`) and,
-on npm, the MCP server (`camoucore/mcp`).
+`camoucore.camouwolf`; npm `camoucore/camoufox`, `camoucore/camouwolf`), each
+launcher's aliases (`camoucore.camoucat`, npm `camoucore/camoucat`: Camoufox
+under the name it is moving to) and, on npm, the MCP server (`camoucore/mcp`).
 
-The launchers' public names, `camoufox` and `camouwolf` (the import packages,
-the CLIs, the PyPI and npm packages), belong to the browser repositories
-(daijro/camoufox, CamouBrowser/camouwolf). Each publishes a small wrapper
-package that depends on exactly one `camoucore` release and ships the
-browser pin; "The wrapper packages" below says what it contains.
+The launchers' public names, `camoufox`, `camoucat` and `camouwolf` (the
+import packages, the CLIs, the PyPI and npm packages), belong to the browser
+repositories (daijro/camoufox publishes both `camoufox` and `camoucat`,
+CamouBrowser/camouwolf `camouwolf`). Each name is a small wrapper package that
+depends on exactly one `camoucore` release and ships the browser pin; "The
+wrapper packages" below says what it contains.
 
 ## The browser ships first
 
@@ -129,6 +131,17 @@ one copy in camoucore, so `import camoufox.sync_api` and
 `python/<launcher>/tests/test_wrapper_contract.py` builds this wrapper from this
 section and checks it; a browser repository's `ci/check_wrapper.py` checks an
 install of it.
+
+A launcher's alias (its `Product.aliases`) gets a wrapper of its own, built
+the same way with the alias in place of `<launcher>`: the camoufox browser
+repository publishes `camoucat` beside `camoufox`, at the same version and
+with the same pin. `camoucore.camoucat` is the launcher under that name
+(`camoucore.launcher.alias`; on npm, package.json exports `camoucore/camoucat`
+from camoufox's own files), so `import camoucat.sync_api` is
+`camoucore.camoufox.sync_api`, and the launcher reads the pin from
+`camoucat_pin` when that is the wrapper installed. Its command has its own
+file, `camoucore.camoucat.__main__` and `camoucore/camoucat/cli.js`, so
+`camoucat mcp` names itself.
 
 ### PyPI
 
