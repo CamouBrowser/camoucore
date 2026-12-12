@@ -57,6 +57,8 @@ describe.each(PRODUCT.aliases)("camoucore/%s", (alias) => {
 		expect(help.status, help.stderr).toBe(0);
 		expect(help.stdout).toContain("fetch");
 		expect(help.stderr.split(WARNING).length - 1).toBe(1);
+		// Its usage names the command as it was run.
+		expect(help.stdout).toContain(`Usage: ${alias} `);
 		// A stray positional: the MCP server refuses with its usage, naming
 		// the command, before it loads anything.
 		const mcp = spawnSync(process.execPath, [cli, "mcp", "extra"], {
@@ -74,5 +76,6 @@ it("the launcher's own command does not warn", () => {
 		{ encoding: "utf8" },
 	);
 	expect(help.status, help.stderr).toBe(0);
+	expect(help.stdout).toContain("Usage: camoucat ");
 	expect(help.stderr).not.toContain("is now");
 });
