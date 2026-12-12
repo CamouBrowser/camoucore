@@ -30,7 +30,7 @@ belongs in that browser's repository
 
 ## Development
 
-Python 3.11 or newer, Node 22.15 or newer, pnpm 10 (`corepack enable`).
+Python 3.11 to 3.14, Node 22.15 or newer, pnpm 10 (`corepack enable`).
 
 ```bash
 # Python: the package, editable; one pytest run per suite
