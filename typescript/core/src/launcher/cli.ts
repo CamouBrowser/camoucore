@@ -30,6 +30,7 @@ import {
 	warnIfDeprecated,
 } from "../geolocation.js";
 import { writeUserDefaults } from "../settings.js";
+import { invokedAs } from "./bin.js";
 import { type BrowserPin, pinSpec } from "./browser-pin.js";
 import {
 	type CachedVersion,
@@ -1259,7 +1260,8 @@ export class Cli {
 		const { name, title } = this.product;
 		const hooks = this.hooks;
 		const program = new Command();
-		program.name(name).version(hooks.libraryVersion);
+		// The usage names the command as it was run: a launcher's alias runs its CLI.
+		program.name(invokedAs() ?? name).version(hooks.libraryVersion);
 
 		program
 			.command("sync")

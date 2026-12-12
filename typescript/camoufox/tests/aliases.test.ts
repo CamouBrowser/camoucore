@@ -36,6 +36,8 @@ describe.each(PRODUCT.aliases)("camoucore/%s", (alias) => {
 		});
 		expect(help.status, help.stderr).toBe(0);
 		expect(help.stdout).toContain("fetch");
+		// Its usage names the command as it was run.
+		expect(help.stdout).toContain(`Usage: ${alias} `);
 		// A stray positional: the MCP server refuses with its usage, naming
 		// the command, before it loads anything.
 		const mcp = spawnSync(process.execPath, [cli, "mcp", "extra"], {
