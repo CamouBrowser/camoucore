@@ -1,10 +1,13 @@
-name: The newest browser release
+name: The browser a launcher is tested on
 description: >-
   Download and unpack a launcher's newest browser release (Linux x86_64) from
   its Official repository's GitHub releases, cached by tag. The browser ships
   first, then the driver: every driver change is tested against the browser a
-  user would get today. The download is rate-capped so a shared line keeps
-  headroom; nothing here builds a browser.
+  user would get today. A pull request whose python/<launcher>/browser-ref is
+  set gets the build that browser pull request's CI uploaded instead
+  (RELEASING.md, "A paired change"), and fails when that build cannot be had:
+  it never falls back to the release. The download is rate-capped so a shared
+  line keeps headroom; nothing here builds a browser.
 
 inputs:
   launcher:
@@ -16,11 +19,17 @@ inputs:
     default: 10M
 
 outputs:
+  source:
+    description: "`release`, or `build` for a browser-ref's build"
+    value: ${{ steps.resolve.outputs.source }}
   tag:
-    description: The release tag, e.g. v158.0.8127.36-alpha.1
+    description: The release tag, e.g. v158.0.8127.36-alpha.1; empty for a build
     value: ${{ steps.resolve.outputs.tag }}
+  ref:
+    description: Where the browser's sources are in its repository; the release tag, or a build's commit
+    value: ${{ steps.resolve.outputs.source == 'build' && steps.resolve.outputs.commit || steps.resolve.outputs.tag }}
   repo:
-    description: The repository it was released from
+    description: The repository it was released from, or built in
     value: ${{ steps.resolve.outputs.repo }}
   dir:
     description: The unpacked browser
@@ -37,12 +46,15 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: python3 scripts/browser-release.py resolve "${{ inputs.launcher }}" --github-output
+    # A release only: a build is over a gigabyte, changes with every push to
+    # its pull request and expires in days, so caching it evicts what lasts.
     - id: cache
+      if: steps.resolve.outputs.source == 'release'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .ci-work/browser/${{ inputs.launcher }}
         key: browser-${{ inputs.launcher }}-${{ steps.resolve.outputs.tag }}-lin.x86_64
-    - if: steps.cache.outputs.cache-hit != 'true'
+    - if: steps.resolve.outputs.source == 'release' && steps.cache.outputs.cache-hit != 'true'
       shell: bash
       env:
         URL: ${{ steps.resolve.outputs.url }}
@@ -61,6 +73,45 @@ runs:
         rm -rf "$DEST" && mkdir -p "$DEST"
         unzip -q "$zip" -d "$DEST"
         rm -f "$zip"
+    - name: Download the build the browser-ref names
+      if: steps.resolve.outputs.source == 'build'
+      shell: bash
+      env:
+        # Reads a public repository's artifact: no permission of this
+        # repository's is used.
+        GITHUB_TOKEN: ${{ github.token }}
+        URL: ${{ steps.resolve.outputs.url }}
+        ARCHIVE: ${{ steps.resolve.outputs.archive }}
+        WHAT: ${{ steps.resolve.outputs.artifact }} of ${{ steps.resolve.outputs.repo }}@${{ steps.resolve.outputs.commit }} (${{ steps.resolve.outputs.run_url }})
+        SIZE: ${{ steps.resolve.outputs.size }}
+        EXPIRES: ${{ steps.resolve.outputs.expires_at }}
+        DEST: .ci-work/browser/${{ inputs.launcher }}
+        RATE: ${{ inputs.rate-limit }}
+      run: |
+        echo "::notice::Testing ${{ inputs.launcher }} on $WHAT, not on a release (python/${{ inputs.launcher }}/browser-ref)"
+        work=.ci-work/download
+        rm -rf "$work" "$DEST" && mkdir -p "$work/artifact" "$DEST"
+        echo "Downloading $((SIZE / 1000000)) MB at most $RATE/s"
+        # curl sends the token to api.github.com only, not to the storage host it is redirected to.
+        curl --fail --location --silent --show-error --retry 3 --limit-rate "$RATE" \
+          -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+          -o "$work/artifact.zip" "$URL" || {
+          echo "::error::could not download $WHAT, which expires $EXPIRES. Re-run that run to rebuild it, then this job."
+          exit 1
+        }
+        unzip -q "$work/artifact.zip" -d "$work/artifact"
+        # shellcheck disable=SC2086 # ARCHIVE is a glob
+        set -- "$work"/artifact/$ARCHIVE
+        [ $# -eq 1 ] && [ -f "$1" ] || { echo "::error::$WHAT holds no single $ARCHIVE: $(ls "$work/artifact")"; exit 1; }
+        case "$1" in
+          *.zip) unzip -q "$1" -d "$DEST" ;;
+          *.tar.zst)
+            command -v zstd >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zstd; }
+            zstd -d -c "$1" | tar -C "$DEST" -xf -
+            ;;
+          *) echo "::error::do not know how to unpack $1"; exit 1 ;;
+        esac
+        rm -rf "$work"
     - id: locate
       shell: bash
       env:
@@ -68,6 +119,6 @@ runs:
         NAME: ${{ steps.resolve.outputs.executable }}
       run: |
         exe=$(find "$PWD/$DEST" -maxdepth 2 -type f -name "$NAME" -perm -u+x | head -n1)
-        [ -n "$exe" ] || { echo "::error::no $NAME in the unpacked release"; exit 1; }
+        [ -n "$exe" ] || { echo "::error::no $NAME in the unpacked browser"; exit 1; }
         echo "dir=$(dirname "$exe")" >> "$GITHUB_OUTPUT"
         echo "executable=$exe" >> "$GITHUB_OUTPUT"

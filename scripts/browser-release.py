@@ -1,25 +1,33 @@
 #!/usr/bin/env python3
-"""Find a launcher's newest browser release, and stamp a release's browser pin.
+"""Find the browser CI tests a launcher on, and stamp a release's browser pin.
 
 The browser ships first, then the driver: CI tests every driver change against
 the newest browser release of its launcher, and a driver release is stamped with
 that same browser (browser-pin.json), so the packages fetch, by default, the
-build they were tested with.
+build they were tested with. A pull request that needs an unreleased browser
+change names it in python/<launcher>/browser-ref and is tested on the build
+that browser pull request's CI uploaded (RELEASING.md, "A paired change").
 
     scripts/browser-release.py resolve camouwolf [--github-output]
-        The newest release of the launcher's Official repository (repos.yml),
-        prereleases included: tag, repo, version, build, the Linux x86_64
-        asset's URL and the browser binary's name in it. --github-output
-        appends them to $GITHUB_OUTPUT as well.
+        source=release: the newest release of the launcher's Official
+        repository (repos.yml), prereleases included: tag, repo, version,
+        build, the Linux x86_64 asset's URL and the browser binary's name in
+        it. source=build, when the launcher's browser-ref is set: the commit,
+        the run and the artifact's URL instead, or a failure saying why that
+        build cannot be had. --github-output appends them to $GITHUB_OUTPUT.
+
+    scripts/browser-release.py refs [--forbid]
+        Each launcher's browser-ref. --forbid fails when one is set: on main
+        and in a release, which test and stamp releases only.
 
     scripts/browser-release.py stamp camouwolf --repo CamouBrowser/camouwolf --tag v158.0.8127.36-alpha.1
         Write python/<launcher>/src/browser-pin.json. The npm
         package ships the same file (its build copies the Python package's data files).
         A development checkout keeps `{}`: nothing pinned.
 
-    scripts/browser-release.py check-schema camouwolf --tag v158.0.8127.36-alpha.1
+    scripts/browser-release.py check-schema camouwolf --ref v158.0.8127.36-alpha.1
         The launcher's copy of the browser's config schema is the file that
-        browser release was built from (camouwolf's tribal rule
+        browser (a release tag, or a build's commit) was built from (camouwolf's tribal rule
         properties-one-schema): a key in one and not the other is sent and
         silently ignored. Compares git blob hashes, so nothing is downloaded.
 
@@ -34,10 +42,14 @@ import json
 import os
 import re
 import sys
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# The pairing of a camoucore and a browser pull request, shared with the
+# browser repositories' CI.
+sys.path.insert(0, str(ROOT / 'browser-ci' / 'src'))
+from camou_browser_ci import pair  # noqa: E402
+
 # Every part of python/ with a repos.yml (AGENTS.md, "Adding a launcher").
 PYTHON = ROOT / 'python'
 LAUNCHERS = tuple(sorted(p.parents[1].name for p in PYTHON.glob('*/src/repos.yml')))
@@ -48,6 +60,11 @@ ALIASES: dict = {"camoucat": ("camoufox",)}
 # launcher whose binary is not named after it (a Firefox build ships
 # <name>-bin, for one).
 EXECUTABLES: dict = {"camoucat": "{name}-bin"}
+# launcher: (the artifact its browser repository's CI uploads the Linux x86_64
+# build as, already staged with everything its own test jobs launch it with;
+# the archive inside, a release zip or a .tar.zst of the build's directory)
+BUILDS = {'camoucat': ('camoufox-dist', 'camoufox-dist.tar.zst'),
+          'camouwolf': ('CamouwolfBuilds-linux-x86_64', 'camouwolf-*-lin.x86_64.zip')}
 # v158.0.8127.36-alpha.1
 TAG_RE = re.compile(r'^v(?P<version>[^-]+)-(?P<prefix>[a-z]+)\.(?P<n>\d+)$')
 REPO_NAME = 'Official'
@@ -69,16 +86,10 @@ def official_repo(launcher: str) -> str:
 
 
 def github(path: str):
-    request = urllib.request.Request(f'https://api.github.com/{path}',
-                                     headers={'Accept': 'application/vnd.github+json'})
-    token = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN')
-    if token:
-        request.add_header('Authorization', f'Bearer {token}')
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.load(response)
+    return pair.GitHub().get(path)
 
 
-def resolve(launcher: str) -> dict:
+def newest_release(launcher: str) -> dict:
     repo = official_repo(launcher)
     for release in github(f'repos/{repo}/releases?per_page=30'):
         match = TAG_RE.match(release['tag_name'])
@@ -91,12 +102,33 @@ def resolve(launcher: str) -> dict:
             if asset in urls:
                 return {'tag': release['tag_name'], 'repo': repo, 'version': version, 'build': build,
                         'prerelease': str(bool(release.get('prerelease'))).lower(), 'asset': asset,
-                        'url': urls[asset], 'executable': EXECUTABLES.get(launcher, '{name}').format(name=name),
+                        'url': urls[asset], 'executable': executable(launcher, name),
                         'sha256_url': urls.get(f'{asset}.sha256', '')}
     sys.exit(f'{repo} has no release with a Linux x86_64 {launcher} build')
 
 
+def executable(launcher: str, name: str) -> str:
+    """The browser binary in a build of `launcher` named `name` (an alias for one made before a rename)."""
+    return EXECUTABLES.get(launcher, '{name}').format(name=name)
+
+
+def resolve(launcher: str) -> dict:
+    artifact, archive = BUILDS[launcher]
+    try:
+        found = pair.browser_under_test(ROOT, launcher, official_repo(launcher), artifact, pair.GitHub(),
+                                        lambda: newest_release(launcher))
+    except (pair.BuildUnavailable, ValueError) as err:
+        sys.exit(f'::error file={pair.browser_ref_path(launcher)}::{err}')
+    if found['source'] == 'build':
+        # A browser pull request's build is named after the launcher.
+        found = {**found, 'archive': archive, 'executable': executable(launcher, launcher)}
+    return found
+
+
 def stamp(launcher: str, repo: str, tag: str) -> Path:
+    blocker = pair.release_blocker(ROOT, (launcher,))
+    if blocker:
+        sys.exit(blocker)
     match = TAG_RE.match(tag)
     if not match:
         sys.exit(f'{tag!r} is not a browser release tag like v158.0.8127.36-alpha.1')
@@ -112,20 +144,29 @@ def git_blob_sha(path: Path) -> str:
     return hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest()
 
 
-def check_schema(launcher: str, tag: str) -> int:
+def check_schema(launcher: str, ref: str) -> int:
     if launcher not in SCHEMA:
         print(f'{launcher} ships no copy of its browser\'s config schema: nothing to compare')
         return 0
     ours, theirs = SCHEMA[launcher]
     repo = official_repo(launcher)
-    remote = github(f'repos/{repo}/contents/{theirs}?ref={tag}')['sha']
+    remote = github(f'repos/{repo}/contents/{theirs}?ref={ref}')['sha']
     local = git_blob_sha(package_dir(launcher) / ours)
     if remote != local:
-        print(f'::error::{package_dir(launcher).relative_to(ROOT)}/{ours} differs from {theirs} in {repo} at {tag}. '
-              'The browser ships first: change the schema there, release it, then copy it here.')
+        print(f'::error::{package_dir(launcher).relative_to(ROOT)}/{ours} differs from {theirs} in {repo} at {ref}. '
+              'The schema changes in the browser first: copy that file here.')
         return 1
-    print(f'OK: {ours} is {repo}@{tag}:{theirs}')
+    print(f'OK: {ours} is {repo}@{ref}:{theirs}')
     return 0
+
+
+def refs(forbid: bool) -> int:
+    for launcher in LAUNCHERS:
+        print(f'{pair.browser_ref_path(launcher)}: {pair.browser_ref(ROOT, launcher) or "empty (the newest release)"}')
+    blocker = pair.release_blocker(ROOT, LAUNCHERS)
+    if blocker:
+        print(f'::{"error" if forbid else "warning"}::{blocker}')
+    return 1 if blocker and forbid else 0
 
 
 def main() -> int:
@@ -140,11 +181,15 @@ def main() -> int:
     s.add_argument('--tag', required=True)
     c = sub.add_parser('check-schema')
     c.add_argument('launcher', choices=LAUNCHERS)
-    c.add_argument('--tag', required=True)
+    c.add_argument('--ref', required=True, help='a release tag, or the commit a build was made from')
+    f = sub.add_parser('refs')
+    f.add_argument('--forbid', action='store_true', help='fail when a browser-ref is set')
     args = ap.parse_args()
 
     if args.cmd == 'check-schema':
-        return check_schema(args.launcher, args.tag)
+        return check_schema(args.launcher, args.ref)
+    if args.cmd == 'refs':
+        return refs(args.forbid)
 
     if args.cmd == 'resolve':
         found = resolve(args.launcher)

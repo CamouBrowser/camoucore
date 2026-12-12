@@ -2,10 +2,10 @@ name: tests
 
 # The camoucore package in both languages, suite by suite (the core, each
 # launcher, the MCP server), and each launcher against its newest browser
-# release. The browser ships
-# first, then the driver: a driver change that needs a browser change waits for
-# that browser's release, and the integration job says so by failing until it
-# exists.
+# release. The browser ships first, then the driver: main and a release are
+# tested on releases only. A pull request that needs an unreleased browser
+# change names that browser's pull request in python/<launcher>/browser-ref and
+# is tested on the build its CI uploaded (RELEASING.md, "A paired change").
 #
 # The launchers are found, not listed: every part of python/ with a
 # src/repos.yml (AGENTS.md, "Adding a launcher").
@@ -51,6 +51,10 @@ jobs:
         run: python3 -m compileall -q python/src
       - name: No test input is git-ignored
         run: scripts/check-test-inputs.sh
+      - name: A browser-ref is set on a pull request only
+        # A push is main or a release's tag: both test, and a release stamps,
+        # browser releases. On a pull request a set ref is a warning.
+        run: python3 scripts/browser-release.py refs ${{ github.event_name == 'push' && '--forbid' || '' }}
 
   python:
     name: Python ${{ matrix.suite }}
@@ -233,6 +237,7 @@ jobs:
   # -------------------------------------------------------------------------
   integration:
     name: ${{ matrix.launcher }} on its newest browser
+    # Or, on a pull request with a browser-ref, on that build.
     needs: [static, python, typescript, mcp]
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     timeout-minutes: 45
@@ -244,8 +249,8 @@ jobs:
       L: ${{ matrix.launcher }}
       # A config key the browser's properties.json does not declare fails the
       # launch instead of being skipped: the driver may write only keys its
-      # newest release reads. (Users get the lenient default; camouwolf always
-      # rejects an unknown key.)
+      # newest release, or the browser-ref's build, reads. (Users get the
+      # lenient default; camouwolf always rejects an unknown key.)
       CAMOUCAT_STRICT_CONFIG: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -262,10 +267,10 @@ jobs:
         env:
           EXECUTABLE: ${{ steps.browser.outputs.executable }}
         run: echo "${L^^}_EXECUTABLE_PATH=$EXECUTABLE" >> "$GITHUB_ENV"
-      - name: The config schema is the browser release's (properties-one-schema)
+      - name: The config schema is that browser's (properties-one-schema)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/browser-release.py check-schema "$L" --tag "${{ steps.browser.outputs.tag }}"
+        run: python3 scripts/browser-release.py check-schema "$L" --ref "${{ steps.browser.outputs.ref }}"
       - name: Test prerequisites
         run: command -v xvfb-run >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends xvfb; }
       - uses: ./.github/actions/node
@@ -282,8 +287,11 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -I scripts/smoke/smoke.py "$L"
           cp scripts/smoke/smoke.mjs scripts/smoke/page.html "$RUNNER_TEMP/npm/"
           node "$RUNNER_TEMP/npm/smoke.mjs" "$L"
-      # release.yml stamps each launcher with the browser it was tested on.
-      - name: Record the browser this run tested
+      # release.yml stamps each launcher with the browser release it was
+      # tested on. A browser-ref's build is no release: nothing is recorded,
+      # and the static job has already refused a release that sets one.
+      - name: Record the browser release this run tested
+        if: steps.browser.outputs.source == 'release'
         env:
           REPO: ${{ steps.browser.outputs.repo }}
           TAG: ${{ steps.browser.outputs.tag }}
@@ -291,6 +299,7 @@ jobs:
           mkdir -p .ci-work/tested
           jq -n --arg launcher "$L" --arg repo "$REPO" --arg tag "$TAG" '{$launcher, $repo, $tag}' > ".ci-work/tested/$L.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.browser.outputs.source == 'release'
         with:
           name: tested-browser-${{ matrix.launcher }}
           path: .ci-work/tested/${{ matrix.launcher }}.json
