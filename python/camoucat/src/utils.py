@@ -1496,6 +1496,16 @@ def launch_options(
     # mappings supplied by callers. In particular, DISPLAY must not outlive the
     # virtual display that owns it.
     env = dict(environ) if env is None else dict(env)
+    # A display-less headless launch on Linux draws on a GPU, as a desktop does:
+    # the one gpu= named (start_virtual_display set it), else CAMOUCAT_GPU's or
+    # the host's only or boot GPU. Here and not only in NewBrowser, so a caller
+    # that launches with these options itself (Playwright's launch(), a Pro
+    # lease) gets the same GPU.
+    if (headless is True and _host_os_key() == 'lin' and HEADLESS_RENDER_NODE_ENV not in env
+            and not (env.get('DISPLAY') or env.get('WAYLAND_DISPLAY'))):
+        node = headless_render_node(None)
+        if node:
+            env[HEADLESS_RENDER_NODE_ENV] = node
     # CAMOUCAT_EXECUTABLE_PATH points every launch at a specific build without
     # threading the path through each call site; the CI runners set it for the
     # browser/tests/playwright/patches guards, which construct AsyncCamoucat directly.

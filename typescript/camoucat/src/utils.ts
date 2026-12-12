@@ -1802,6 +1802,20 @@ async function buildLaunchOptions({
 	// mappings supplied by callers. In particular, DISPLAY must not outlive the
 	// virtual display that owns it.
 	env = env == null ? ({ ...process.env } as EnvVars) : { ...env };
+	// A display-less headless launch on Linux draws on a GPU, as a desktop does:
+	// the one gpu named (startVirtualDisplay set it), else CAMOUCAT_GPU's or the
+	// host's only or boot GPU. Here and not only in NewBrowser, so a caller that
+	// launches with these options itself (Playwright's launch(), a Pro lease)
+	// gets the same GPU.
+	if (
+		headless === true &&
+		utilsDeps.hostOsKey() === "lin" &&
+		env[HEADLESS_RENDER_NODE_ENV] == null &&
+		!(env.DISPLAY || env.WAYLAND_DISPLAY)
+	) {
+		const node = utilsDeps.headlessRenderNode(undefined);
+		if (node) env[HEADLESS_RENDER_NODE_ENV] = node;
+	}
 	// CAMOUCAT_EXECUTABLE_PATH points every launch at a specific build without
 	// threading the path through each call site; the CI runners set it.
 	const envExecutable = (PRODUCT.getenv("EXECUTABLE_PATH") ?? "").trim();
