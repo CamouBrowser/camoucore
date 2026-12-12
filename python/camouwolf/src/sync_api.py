@@ -136,7 +136,7 @@ def _launch(
 
     pin_to = pinned_core_count(from_options) if kwargs.get('pin_cpu_cores') else None
     pid = driver_pid(playwright) if pin_to else None
-    previous = cpu_affinity.pin(pid, pin_to) if pid else None
+    previous = cpu_affinity.pin_driver(pid, pin_to) if pin_to else None
     try:
         if persistent_context:
             context = playwright.chromium.launch_persistent_context(**persistent_context_options(from_options))

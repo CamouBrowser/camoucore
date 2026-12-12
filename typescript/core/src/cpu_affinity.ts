@@ -6,6 +6,15 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
+import { LeakWarning, loadWarnings } from "./warnings.js";
+
+/** The OS did not narrow the process's cores; the message says why. */
+export class PinFailed extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "PinFailed";
+	}
+}
 
 function run(command: string, args: string[]): string | null {
 	try {
@@ -113,7 +122,9 @@ export function pick(cores: readonly number[], count: number): number[] {
 
 /**
  * Restrict `pid` to `count` of its cores. Returns the previous set so it can
- * be handed back to `restore()`, or null if nothing was changed.
+ * be handed back to `restore()`, or null when there is nothing to narrow (the
+ * process already has no more than `count` cores, or the host cannot pin).
+ * Throws PinFailed when the host can pin and the change did not take.
  *
  * The caller must not pin the same process for two launches at once: the
  * browser inherits whatever mask the driver has when it is spawned.
@@ -123,17 +134,44 @@ export function pin(pid: number, count: number): number[] | null {
 	if (pid === process.pid) hostCoreCount(); // read the host before narrowing it
 	if (process.platform === "linux") {
 		const before = linuxGetAffinity(pid);
-		if (!before || count >= before.length) return null;
-		return linuxSetAffinity(pid, pick(before, count)) ? before : null;
+		if (!before)
+			throw new PinFailed("the cores of the process could not be read");
+		if (count >= before.length) return null;
+		if (!linuxSetAffinity(pid, pick(before, count)))
+			throw new PinFailed("taskset could not change the cores of the process");
+		return before;
 	}
 	if (process.platform === "win32") {
 		const beforeMask = winGetMask(pid);
-		if (!beforeMask) return null;
+		if (!beforeMask)
+			throw new PinFailed("the affinity mask of the process could not be read");
 		const before = maskToCores(beforeMask);
 		if (count >= before.length) return null;
-		return winSetMask(pid, coresToMask(pick(before, count))) ? before : null;
+		if (!winSetMask(pid, coresToMask(pick(before, count))))
+			throw new PinFailed("Windows refused the affinity mask");
+		return before;
 	}
 	return null;
+}
+
+/**
+ * `pin()` for a launch, whose identity already reports `count` cores: a pin
+ * that fails leaves the browser on every core the host gives it, which a page
+ * can measure, so it is a LeakWarning. (Python's also takes a driver whose
+ * process was not found; here the driver is this process.)
+ */
+export function pinDriver(pid: number, count: number): number[] | null {
+	try {
+		return pin(pid, count);
+	} catch (error) {
+		if (!(error instanceof PinFailed)) throw error;
+		LeakWarning.warn(
+			loadWarnings()
+				.cpu_pin_failed.replace("{count}", String(count))
+				.replace("{reason}", error.message),
+		);
+		return null;
+	}
 }
 
 /** Give `pid` back the cores it had before `pin()`. */
