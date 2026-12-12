@@ -68,7 +68,7 @@ from .pkgman import (
     selected_launch_path,
     warn_if_package_outdated,
 )
-from .gpudisplay import GPU_PREFS, GpuDisplay, select_gpu
+from .gpudisplay import GPU_PREFS, GpuDisplay, headless_render_node, select_gpu
 from ._warnings import WARNINGS_DATA, FallbackWarning, LeakWarning, _warn_from_caller
 from .host_rendering import Gpu, add_canvas_placeholder, has_canvas_placeholder, host_gpu, set_webgpu
 from .webgl import firefox_gpus, sample_webgl_for_screen, webgl_for_gpu
@@ -1111,23 +1111,43 @@ def new_context_options(
     return opts
 
 
+# The render node a display-less headless launch draws with (headless_render_node);
+# the browser's glxtest and GfxInfo read it. Unset: Mesa's software rasterizer.
+HEADLESS_RENDER_NODE_ENV = 'CAMOU_HEADLESS_RENDER_NODE'
+
+
 def start_virtual_display(
     headless: Any, debug: Optional[bool], kwargs: Dict[str, Any]
 ) -> Tuple[Optional[VirtualDisplay], Any]:
-    """Start the display headless='virtual' or 'virtual-gpu' asks for.
+    """Start the display headless='virtual' or 'virtual-gpu' asks for, or pick
+    the GPU a display-less headless=True launch on Linux draws with.
 
     Pops the display's own options from `kwargs` and points the launch at the
     display. Returns the display, or None, and the headless value to launch with.
     """
     gpu = kwargs.pop('gpu', None)
     require_gpu = kwargs.pop('require_gpu', None)
+    env = environ if kwargs.get('env') is None else kwargs['env']
+    if headless is True and _host_os_key() == 'lin' and not (env.get('DISPLAY') or env.get('WAYLAND_DISPLAY')):
+        # A desktop draws with its GPU, so a headless browser does too: the card
+        # gpu= names, else the host's only or boot GPU (headless_render_node).
+        # With a display, headless Firefox uses that display's GL instead.
+        if require_gpu is not None:
+            raise ValueError("require_gpu applies to headless='virtual-gpu' only")
+        node = headless_render_node(gpu)
+        if node:
+            kwargs['env'] = {**env, HEADLESS_RENDER_NODE_ENV: node}
+        return None, headless
     if headless == 'virtual-gpu':
         display: VirtualDisplay = GpuDisplay(
             select_gpu(gpu), debug=bool(debug), require_gpu=require_gpu is not False
         )
         kwargs['firefox_user_prefs'] = {**GPU_PREFS, **(kwargs.get('firefox_user_prefs') or {})}
     elif gpu is not None or require_gpu is not None:
-        raise ValueError("gpu and require_gpu apply to headless='virtual-gpu' only")
+        raise ValueError(
+            "gpu applies to headless='virtual-gpu' and a display-less headless=True on Linux; "
+            "require_gpu to headless='virtual-gpu' only"
+        )
     elif headless == 'virtual':
         # A passthrough browser reports the display's own size, so its display is a
         # common monitor rather than the 1x1 root an injected screen hides.

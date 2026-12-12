@@ -115,3 +115,44 @@ class TestLaunch:
         display.kill.assert_called_once()
 
 
+
+
+class TestHeadlessGpu:
+    """headless=True on Linux with no display draws with a GPU, as a desktop does."""
+
+    @pytest.fixture(autouse=True)
+    def linux(self, monkeypatch):
+        monkeypatch.setattr(utils, '_host_os_key', lambda: 'lin')
+
+    def test_the_named_card_is_handed_to_the_browser(self, monkeypatch):
+        picked = []
+        monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: picked.append(gpu) or '/dev/dri/renderD129')
+        kwargs = {'gpu': '01:00.0', 'env': {'HOME': '/home/u'}}
+        display, headless = utils.start_virtual_display(True, False, kwargs)
+
+        assert (display, headless, picked) == (None, True, ['01:00.0'])
+        assert kwargs == {'env': {'HOME': '/home/u', utils.HEADLESS_RENDER_NODE_ENV: '/dev/dri/renderD129'}}
+
+    def test_software_sets_nothing(self, monkeypatch):
+        monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: None)
+        kwargs = {'gpu': 'software', 'env': {}}
+        utils.start_virtual_display(True, False, kwargs)
+        assert kwargs == {'env': {}}
+
+    @pytest.mark.parametrize('display', [{'DISPLAY': ':0'}, {'WAYLAND_DISPLAY': 'wayland-0'}])
+    def test_a_headless_launch_with_a_display_uses_its_gl(self, monkeypatch, display):
+        monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: pytest.fail('picked a GPU'))
+        kwargs = {'env': dict(display)}
+        utils.start_virtual_display(True, False, kwargs)
+        assert kwargs == {'env': display}
+
+    def test_other_hosts_are_left_alone(self, monkeypatch):
+        monkeypatch.setattr(utils, '_host_os_key', lambda: 'win')
+        monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: pytest.fail('picked a GPU'))
+        kwargs = {'env': {}}
+        utils.start_virtual_display(True, False, kwargs)
+        assert kwargs == {'env': {}}
+
+    def test_require_gpu_is_refused(self):
+        with pytest.raises(ValueError, match='require_gpu'):
+            utils.start_virtual_display(True, False, {'require_gpu': True, 'env': {}})

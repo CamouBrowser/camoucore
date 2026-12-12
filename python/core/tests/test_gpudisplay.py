@@ -62,6 +62,7 @@ AMD_IGPU = GpuDevice(
     vendor_id='0x1002',
     device_id='0x13c0',
     kernel_driver='amdgpu',
+    boot_vga=True,
 )
 HOST = [NVIDIA, AMD, AMD_IGPU]
 
@@ -102,6 +103,9 @@ def host(tmp_path):
     platform = tmp_path / 'sys/devices/platform/vgem'
     platform.mkdir(parents=True)
     _node(tmp_path, 'renderD131', platform)
+    # The firmware booted on the iGPU.
+    for device, boot in ((nvidia, '0'), (amd, '0'), (igpu, '1')):
+        (device / 'boot_vga').write_text(boot + '\n')
     info = tmp_path / 'proc/driver/nvidia/gpus/0000:01:00.0'
     info.mkdir(parents=True)
     (info / 'information').write_text('Model: \t NVIDIA GeForce RTX 5080\nDevice Minor: \t 0\n')
@@ -125,6 +129,41 @@ class TestEnumeration:
 
     def test_the_nvidia_driver_device_is_found_by_pci_address(self, host):
         assert [gpu.nvidia_node for gpu in enumerate_gpus(host)] == ['/dev/nvidia0', None, None]
+
+    def test_the_boot_card_is_read_from_sysfs(self, host):
+        assert [gpu.boot_vga for gpu in enumerate_gpus(host)] == [False, False, True]
+
+
+class TestHeadlessRenderNode:
+    """Which GPU a display-less headless launch draws with."""
+
+    @pytest.fixture(autouse=True)
+    def _no_env(self, launcher, monkeypatch):
+        monkeypatch.delenv(launcher.virtual_gpu.gpu_env_var, raising=False)
+
+    def test_a_named_card_wins_over_the_boot_card(self, launcher, host):
+        gpus = enumerate_gpus(host)
+        assert launcher.virtual_gpu.headless_render_node('01:00.0', gpus) == '/dev/dri/renderD129'
+
+    def test_the_environment_names_the_card(self, launcher, host, monkeypatch):
+        monkeypatch.setenv(launcher.virtual_gpu.gpu_env_var, '6f:00.0')
+        assert launcher.virtual_gpu.headless_render_node(None, enumerate_gpus(host)) == '/dev/dri/renderD128'
+
+    def test_without_a_name_it_is_the_boot_card(self, launcher, host):
+        assert launcher.virtual_gpu.headless_render_node(None, enumerate_gpus(host)) == '/dev/dri/renderD130'
+
+    def test_a_lone_gpu_needs_no_boot_flag(self, launcher):
+        assert launcher.virtual_gpu.headless_render_node(None, [AMD]) == AMD.render_node
+
+    def test_software_is_mesa(self, launcher, host):
+        assert launcher.virtual_gpu.headless_render_node('software', enumerate_gpus(host)) is None
+
+    def test_no_gpu_is_software(self, launcher):
+        assert launcher.virtual_gpu.headless_render_node(None, []) is None
+
+    def test_several_gpus_and_no_boot_card_is_ambiguous(self, launcher):
+        with pytest.raises(AmbiguousGpuSelection, match="gpu='software'"):
+            launcher.virtual_gpu.headless_render_node(None, [NVIDIA, AMD])
 
 
 class TestSelection:

@@ -77,7 +77,12 @@ import {
 	targetOsFromPlatform,
 	WINDOWS_11_MARKER_FONTS,
 } from "./fingerprints.js";
-import { GPU_PREFS, GpuDisplay, selectGpu } from "./gpudisplay.js";
+import {
+	GPU_PREFS,
+	GpuDisplay,
+	headlessRenderNode,
+	selectGpu,
+} from "./gpudisplay.js";
 import {
 	addCanvasPlaceholder,
 	type Gpu,
@@ -356,6 +361,7 @@ export const utilsDeps = {
 	setMediaDevicesDefaults,
 	hostGpu,
 	selectGpu,
+	headlessRenderNode,
 	// The WebGL draws read fpgen's model, fetched on first use like Python's.
 	firefoxGpus: async (targetOs: string) => {
 		await ensureModel();
@@ -1507,6 +1513,12 @@ export function attachNoViewportDefault<T>(target: T): T {
  * the display. Returns the display, or null, and the headless value to launch
  * with.
  */
+/**
+ * The render node a display-less headless launch draws with (headlessRenderNode);
+ * the browser's glxtest and GfxInfo read it. Unset: Mesa's software rasterizer.
+ */
+export const HEADLESS_RENDER_NODE_ENV = "CAMOU_HEADLESS_RENDER_NODE";
+
 export async function startVirtualDisplay(
 	headless: Headless | undefined,
 	debug: boolean | undefined,
@@ -1515,6 +1527,24 @@ export async function startVirtualDisplay(
 	const { gpu, require_gpu } = options;
 	delete options.gpu;
 	delete options.require_gpu;
+	const env = options.env ?? process.env;
+	if (
+		headless === true &&
+		utilsDeps.hostOsKey() === "lin" &&
+		!(env.DISPLAY || env.WAYLAND_DISPLAY)
+	) {
+		// A desktop draws with its GPU, so a headless browser does too: the card
+		// gpu names, else the host's only or boot GPU (headlessRenderNode). With a
+		// display, headless Firefox uses that display's GL instead.
+		if (require_gpu !== undefined) {
+			throw new ValueError(
+				"require_gpu applies to headless='virtual-gpu' only",
+			);
+		}
+		const node = utilsDeps.headlessRenderNode(gpu);
+		if (node) options.env = { ...env, [HEADLESS_RENDER_NODE_ENV]: node };
+		return [null, headless];
+	}
 	let display: VirtualDisplay;
 	if (headless === "virtual-gpu") {
 		display = new GpuDisplay(
@@ -1528,7 +1558,8 @@ export async function startVirtualDisplay(
 		};
 	} else if (gpu !== undefined || require_gpu !== undefined) {
 		throw new ValueError(
-			"gpu and require_gpu apply to headless='virtual-gpu' only",
+			"gpu applies to headless='virtual-gpu' and a display-less headless=true on Linux; " +
+				"require_gpu to headless='virtual-gpu' only",
 		);
 	} else if (headless === "virtual") {
 		display = new VirtualDisplay(PRODUCT, debug ?? false);

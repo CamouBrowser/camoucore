@@ -55,6 +55,7 @@ const NVIDIA: GpuDevice = {
 	deviceId: "0x2c02",
 	kernelDriver: "nvidia",
 	nvidiaNode: "/dev/nvidia0",
+	bootVga: false,
 };
 const AMD: GpuDevice = {
 	pciAddress: "0000:6f:00.0",
@@ -64,6 +65,7 @@ const AMD: GpuDevice = {
 	deviceId: "0x744c",
 	kernelDriver: "amdgpu",
 	nvidiaNode: null,
+	bootVga: false,
 };
 const AMD_IGPU: GpuDevice = {
 	pciAddress: "0000:70:00.0",
@@ -73,6 +75,7 @@ const AMD_IGPU: GpuDevice = {
 	deviceId: "0x13c0",
 	kernelDriver: "amdgpu",
 	nvidiaNode: null,
+	bootVga: true,
 };
 const HOST = [NVIDIA, AMD, AMD_IGPU];
 
@@ -127,6 +130,13 @@ function fakeHost(): string {
 	const platform = path.join(root, "sys/devices/platform/vgem");
 	fs.mkdirSync(platform, { recursive: true });
 	node("renderD131", platform);
+	// The firmware booted on the iGPU.
+	for (const [dir, boot] of [
+		[nvidia, "0"],
+		[amd, "0"],
+		[igpu, "1"],
+	])
+		fs.writeFileSync(path.join(dir, "boot_vga"), `${boot}\n`);
 	const info = path.join(root, "proc/driver/nvidia/gpus/0000:01:00.0");
 	fs.mkdirSync(info, { recursive: true });
 	fs.writeFileSync(
@@ -214,6 +224,47 @@ describe.each(ENGINES)("%s", (name, engine) => {
 		l = bind(tmpdir(), name, engine);
 		for (const key of ["GPU", "GPU_WAIT_S", "VIRTUAL_DISPLAY_SIZE"])
 			vi.stubEnv(l.product.envVar(key), undefined);
+	});
+
+	describe("headless render node", () => {
+		it("a named card wins over the boot card", () => {
+			expect(l.virtualGpu.headlessRenderNode("01:00.0", HOST)).toBe(
+				"/dev/dri/renderD129",
+			);
+		});
+
+		it("the environment names the card", () => {
+			vi.stubEnv(l.virtualGpu.gpuEnvVar, "6f:00.0");
+			expect(l.virtualGpu.headlessRenderNode(undefined, HOST)).toBe(
+				"/dev/dri/renderD128",
+			);
+		});
+
+		it("without a name it is the boot card", () => {
+			expect(l.virtualGpu.headlessRenderNode(undefined, HOST)).toBe(
+				"/dev/dri/renderD130",
+			);
+		});
+
+		it("a lone GPU needs no boot flag", () => {
+			expect(l.virtualGpu.headlessRenderNode(undefined, [AMD])).toBe(
+				AMD.renderNode,
+			);
+		});
+
+		it("software is Mesa", () => {
+			expect(l.virtualGpu.headlessRenderNode("software", HOST)).toBeNull();
+		});
+
+		it("no GPU is software", () => {
+			expect(l.virtualGpu.headlessRenderNode(undefined, [])).toBeNull();
+		});
+
+		it("several GPUs and no boot card is ambiguous", () => {
+			expect(() =>
+				l.virtualGpu.headlessRenderNode(undefined, [NVIDIA, AMD]),
+			).toThrow(/gpu='software'/);
+		});
 	});
 
 	describe("selection", () => {
