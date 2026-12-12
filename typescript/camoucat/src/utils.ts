@@ -92,7 +92,12 @@ import {
 	publicIPv6,
 	socks5Auth,
 } from "./ip.js";
-import { INSTALL_DIR, LAUNCHER_CONSTANTS, OS_NAME } from "./paths.js";
+import {
+	HEADLESS_DESKTOP,
+	INSTALL_DIR,
+	LAUNCHER_CONSTANTS,
+	OS_NAME,
+} from "./paths.js";
 import {
 	buildFile,
 	effectiveVersionMin,
@@ -2086,6 +2091,20 @@ async function buildLaunchOptions({
 		setInto(firefox_user_prefs, "ui.useOverlayScrollbars", windows11 ? 1 : 0);
 	} else {
 		setInto(firefox_user_prefs, "ui.useOverlayScrollbars", 1);
+	}
+
+	// Headless Firefox on Linux has no GTK: its look-and-feel is a table of
+	// stand-ins a page reads. A ui.* pref comes before that table, so headless
+	// reads what stock reads on the desktop a Linux identity claims
+	// (headless-desktop.json). Headed, GTK gives the desktop's own values.
+	if (
+		headless === true &&
+		targetOs === "lin" &&
+		utilsDeps.hostOsKey() === "lin"
+	) {
+		for (const [pref, value] of Object.entries(HEADLESS_DESKTOP.lin.prefs)) {
+			setInto(firefox_user_prefs, pref, value);
+		}
 	}
 
 	// Stock doubles a wheel's lines on Windows and Linux and never on macOS, and

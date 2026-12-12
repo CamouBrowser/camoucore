@@ -56,6 +56,7 @@ from .product import PRODUCT
 from .pkgman import (
     INSTALL_DIR,
     LAUNCHER_CONSTANTS,
+    LOCAL_DATA,
     OS_NAME,
     Version,
     build_file,
@@ -98,6 +99,9 @@ PROXY_DOH_PREFS: Dict[str, Any] = LAUNCHER_CONSTANTS['proxyDohPrefs']
 # Linux build and is left out, as is media.eme.enabled: Windows has PlayReady
 # behind EME, which a Linux build cannot supply.
 WINDOWS_BEHAVIOUR_PREFS: Dict[str, Any] = LAUNCHER_CONSTANTS['windowsBehaviourPrefs']
+
+# The look-and-feel prefs a headless Linux identity reads (launch_options).
+HEADLESS_DESKTOP: Dict[str, Any] = json.loads((LOCAL_DATA / 'headless-desktop.json').read_bytes())
 
 
 def _physical_scale(config: Dict[str, Any], prefs: Optional[Dict[str, Any]] = None) -> float:
@@ -1756,6 +1760,15 @@ def launch_options(
         firefox_user_prefs.setdefault('ui.useOverlayScrollbars', 1 if windows_11 else 0)
     else:
         firefox_user_prefs.setdefault('ui.useOverlayScrollbars', 1)
+
+    # Headless Firefox on Linux has no GTK: its look-and-feel is a table of
+    # stand-ins (system colors, system fonts, drag threshold, scrollbar
+    # behaviour) a page reads. A ui.* pref comes before that table, so headless
+    # reads what stock reads on the desktop a Linux identity claims
+    # (headless-desktop.json). Headed, GTK gives the desktop's own values.
+    if headless is True and target_os == 'lin' and _host_os_key() == 'lin':
+        for pref, value in HEADLESS_DESKTOP['lin']['prefs'].items():
+            firefox_user_prefs.setdefault(pref, value)
 
     # Stock doubles a wheel's lines on Windows and Linux and never on macOS, and
     # a page reads the result in deltaY (docs/input-dispatch.md).
