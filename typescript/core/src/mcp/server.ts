@@ -81,6 +81,24 @@ const PROFILE_MARKER: Record<Launcher["PRODUCT"]["engine"]["name"], string> = {
 };
 
 /**
+ * Settings a copied profile must not override, appended to a file the engine
+ * reads after the profile's own. Firefox builds set dump() on only as a
+ * default, and the browser says it is ready to be driven through dump(), so a
+ * profile that saved it off made every launch on it wait out the timeout.
+ * user.js is read after prefs.js, and anything already in it stays ahead.
+ */
+const PROFILE_FORCED: Record<
+	Launcher["PRODUCT"]["engine"]["name"],
+	{ file: string; text: string } | undefined
+> = {
+	firefox: {
+		file: "user.js",
+		text: 'user_pref("browser.dom.window.dump.enabled", true);\n',
+	},
+	chromium: undefined,
+};
+
+/**
  * What a running browser leaves in its profile to keep a second one out, and
  * caches the copy does not need. Skipping the locks is what lets a session
  * open a profile the person's own browser has open.
@@ -120,6 +138,16 @@ function copyProfile(
 		recursive: true,
 		filter: (from) => !PROFILE_SKIP.has(path.basename(from)),
 	});
+	const forced = PROFILE_FORCED[engine];
+	if (forced) {
+		const file = path.join(copy, forced.file);
+		// A profile's own file may not end in a newline.
+		const own = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+		fs.appendFileSync(
+			file,
+			(own && !own.endsWith("\n") ? "\n" : "") + forced.text,
+		);
+	}
 	return copy;
 }
 

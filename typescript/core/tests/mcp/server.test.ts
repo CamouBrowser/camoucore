@@ -517,7 +517,11 @@ describe("camoucore-mcp tools", () => {
 		const copy: string = options.user_data_dir;
 		expect(copy).not.toBe(profile);
 		expect(fs.statSync(copy).mode & 0o077).toBe(0);
-		expect(fs.readdirSync(copy).sort()).toEqual(["cookies.sqlite", "prefs.js"]);
+		expect(fs.readdirSync(copy).sort()).toEqual([
+			"cookies.sqlite",
+			"prefs.js",
+			"user.js",
+		]);
 		// The persistent context's own tab is the one the tools act on.
 		expect((await mcp.tool("snapshot", { session_id })).isError).toBe(false);
 
@@ -530,6 +534,34 @@ describe("camoucore-mcp tools", () => {
 			"lock",
 			"prefs.js",
 		]);
+	});
+
+	it("forces the prefs the browser needs to start over the profile's own", async () => {
+		// Regression: a profile whose prefs.js turns dump() off hid the line
+		// the browser prints when it is ready to be driven, so every launch on
+		// it waited out Playwright's timeout. Firefox reads user.js after
+		// prefs.js, and a profile's own user.js must survive, ahead of ours.
+		const profile = makeProfile();
+		fs.writeFileSync(
+			path.join(profile, "prefs.js"),
+			'user_pref("browser.dom.window.dump.enabled", false);\n',
+		);
+		fs.writeFileSync(path.join(profile, "user.js"), 'user_pref("a.b", 1);');
+		const mcp = await connect({}, { profile });
+		await open(mcp, { profile: true });
+		const copy: string = pageCalls("launch")[0].options.user_data_dir;
+		const lines = fs
+			.readFileSync(path.join(copy, "user.js"), "utf8")
+			.split("\n")
+			.filter(Boolean);
+		expect(lines[0]).toBe('user_pref("a.b", 1);');
+		expect(lines.at(-1)).toBe(
+			'user_pref("browser.dom.window.dump.enabled", true);',
+		);
+		// The person's own profile is never written to.
+		expect(fs.readFileSync(path.join(profile, "user.js"), "utf8")).toBe(
+			'user_pref("a.b", 1);',
+		);
 	});
 
 	it("removes the profile copy when the browser goes away", async () => {

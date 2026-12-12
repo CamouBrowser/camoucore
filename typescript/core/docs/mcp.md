@@ -131,6 +131,9 @@ npx camoufox mcp --profile ~/.mozilla/firefox/abcd1234.default-release
   it closes. The browser writes to its profile, Playwright's prefs included, so
   the original is never launched, and nothing the session does is saved back.
   Your own browser can stay open.
+- **The copy gets the settings the browser needs to start,** appended to its
+  `user.js` so they win over the profile's own: a Firefox profile that saved
+  `browser.dom.window.dump.enabled` off would otherwise hang every launch.
 - **The agent gets your signed-in sessions,** for every site the profile is
   signed in to. Pair it with `--allowed-domains` to keep it to the ones the task
   needs.
