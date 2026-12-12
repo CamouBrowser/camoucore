@@ -1,10 +1,12 @@
-"""A Product names the launcher; two launchers in one process keep their own names."""
+"""A Product names the launcher; two launchers in one process keep their own
+names, and a renamed launcher still finds what its old name set up."""
 
 import warnings
 from pathlib import Path
 
 import pytest
 
+import camoucore.product
 from camoucore import CHROMIUM, FIREFOX, Product
 from camoucore._warnings import _warn_from_caller
 from camoucore.exceptions import VirtualDisplayNotSupported
@@ -73,3 +75,38 @@ def test_fit_resizes_only_a_display_nobody_sized(monkeypatch):
     fixed = VirtualDisplay(WOLF)
     fixed.fit(2880, 1800)
     assert fixed.screen == '1600x900x24'
+
+
+CAT = Product('camoucat', 'Camoucat', FIREFOX, package=Path('/nonexistent/camoucat'), aliases=('camoufox',))
+
+
+def test_an_alias_is_the_launcher_under_its_old_name():
+    assert CAT.names == ('camoucat', 'camoufox')
+    (old,) = CAT.alias_products
+    assert (old.name, old.title, old.aliases) == ('camoufox', 'Camoufox', ())
+    assert old.launch_files['lin'] == 'camoufox-bin'
+    assert old.mac_app == 'Camoufox.app'
+
+
+def test_the_new_variable_wins_and_the_old_one_is_still_read(monkeypatch):
+    monkeypatch.delenv('CAMOUCAT_GPU', raising=False)
+    monkeypatch.delenv('CAMOUFOX_GPU', raising=False)
+    assert CAT.getenv('GPU') is None
+    monkeypatch.setenv('CAMOUFOX_GPU', 'old')
+    assert CAT.getenv('GPU') == 'old'
+    monkeypatch.setenv('CAMOUCAT_GPU', 'new')
+    assert CAT.getenv('GPU') == 'new'
+    # Messages name the new one.
+    assert CAT.env_var('GPU') == 'CAMOUCAT_GPU'
+
+
+@pytest.mark.parametrize('base, attribute', [('user_cache_dir', 'cache_dir'), ('user_config_dir', 'config_dir')])
+def test_an_install_made_under_the_old_name_is_still_used(tmp_path, monkeypatch, base, attribute):
+    monkeypatch.setattr(camoucore.product, base, lambda name: str(tmp_path / name))
+    # Nothing yet: a new install goes under the new name.
+    assert getattr(CAT, attribute) == tmp_path / 'camoucat'
+    (tmp_path / 'camoufox').mkdir()
+    assert getattr(CAT, attribute) == tmp_path / 'camoufox'
+    # Once the new name's folder exists, it wins.
+    (tmp_path / 'camoucat').mkdir()
+    assert getattr(CAT, attribute) == tmp_path / 'camoucat'

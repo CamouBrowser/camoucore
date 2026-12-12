@@ -23,17 +23,17 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
-from platformdirs import user_config_dir
-
 from .product import Product
 
 
 def user_defaults_path(product: Product) -> Path:
-    """Where a user's own defaults live: `<NAME>_DEFAULTS`, or the user config directory."""
+    """Where a user's own defaults live: `<NAME>_DEFAULTS`, or the user config
+    directory (Product.config_dir: a folder under an alias, made before a
+    rename, is still read)."""
     override = product.getenv('DEFAULTS')
     if override:
         return Path(override).expanduser()
-    return Path(user_config_dir(product.name)) / 'defaults.json'
+    return product.config_dir / 'defaults.json'
 
 
 def _read(path: Path) -> Dict[str, Any]:

@@ -1,25 +1,31 @@
 """
-A launcher under another of its names (`Product.aliases`).
+A launcher under another of its names (`Product.aliases`), the name it had
+before a rename.
 
 `camoucore.<alias>` is the launcher's package under that name: its `__init__`
 calls `alias()`, so it exports what the launcher exports, and every
 `camoucore.<alias>.<module>` is the launcher's module, the same object, never a
-second copy with its own state. The package is not put in sys.modules under
+second copy with its own state. Importing it warns once that the launcher has
+a new name (renamed_message). The package is not put in sys.modules under
 the launcher's name for the same reason the browser repositories' wrapper
 does not do it (RELEASING.md, "The wrapper packages"): Python would load each
 submodule again from the launcher's files.
 
-The npm twin needs no code: package.json exports `camoucore/<alias>` and
+The npm twin is core/src/launcher/alias.ts: package.json exports
 `camoucore/<alias>/*.js` from the launcher's own files, and Node loads a file
-once whatever specifier reaches it.
+once whatever specifier reaches it; `camoucore/<alias>` and its command are
+files of their own, which warn.
 """
 
 import importlib
 import importlib.abc
 import importlib.util
 import sys
+import warnings
 from types import ModuleType
 from typing import Any, Dict, Optional
+
+from ..product import Product
 
 
 class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
@@ -48,10 +54,24 @@ class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         module.__spec__ = module.__spec__.loader_state
 
 
+def renamed_message(alias: str, product: Product) -> str:
+    """What importing or running the launcher under its old name `alias` warns."""
+    name = product.name
+    return (
+        f"{alias.title()} is now {product.title}. Install the `{name}` package and use `{name}` "
+        f"where you used `{alias}`: `import {name}`, the `{name}` command and {name.upper()}_* "
+        f"environment variables. The `{alias}` name still works for now."
+    )
+
+
 def alias(package: Dict[str, Any], impl: str) -> None:
     """Make the package whose globals are `package` the launcher `impl`
-    (`camoucore.<launcher>`) under the package's own name."""
+    (`camoucore.<launcher>`) under the package's own name, and warn that the
+    launcher has a new name."""
     launcher = importlib.import_module(impl)
+    old = package["__name__"].rpartition(".")[2]
+    product = importlib.import_module(impl + ".product").PRODUCT
+    warnings.warn(renamed_message(old, product), FutureWarning, stacklevel=2)
     package["__all__"] = list(launcher.__all__)
     package.update({name: getattr(launcher, name) for name in launcher.__all__})
     package["__getattr__"] = lambda name: getattr(launcher, name)

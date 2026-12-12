@@ -62,10 +62,13 @@ export function bind(tmp: string, name: string, engine: Engine) {
 	fs.writeFileSync(pinFile, "{}");
 	const defaultsFile = path.join(dataDir, `${name}.defaults.json`);
 	fs.writeFileSync(defaultsFile, '{"headless": false}\n');
+	// A launcher renamed from old<name>: what an install made under that name
+	// has is still found.
 	const product = new Product(
 		name,
 		name[0].toUpperCase() + name.slice(1),
 		engine,
+		[`old${name}`],
 	);
 
 	class RepoConfig extends core.RepoConfig {

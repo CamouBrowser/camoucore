@@ -1,17 +1,16 @@
 # Releasing
 
 One package is released on each registry, PyPI `camoucore` and npm
-`camoucore`. It holds the core, every launcher (`camoucore.camoufox`,
-`camoucore.camouwolf`; npm `camoucore/camoufox`, `camoucore/camouwolf`), each
-launcher's aliases (`camoucore.camoucat`, npm `camoucore/camoucat`: Camoufox
-under the name it is moving to) and, on npm, the MCP server (`camoucore/mcp`).
+`camoucore`. It holds the core, every launcher (`camoucore.camoucat`,
+`camoucore.camouwolf`; npm `camoucore/camoucat`, `camoucore/camouwolf`), each
+launcher under its old names (`camoucore.camoufox`, npm `camoucore/camoufox`:
+Camoucat was Camoufox) and, on npm, the MCP server (`camoucore/mcp`).
 
-The launchers' public names, `camoufox`, `camoucat` and `camouwolf` (the
+The launchers' public names, `camoucat`, `camoufox` and `camouwolf` (the
 import packages, the CLIs, the PyPI and npm packages), belong to the browser
-repositories (daijro/camoufox publishes both `camoufox` and `camoucat`,
-CamouBrowser/camouwolf `camouwolf`). Each name is a small wrapper package that
-depends on exactly one `camoucore` release and ships the browser pin; "The
-wrapper packages" below says what it contains.
+repositories (daijro/camoufox publishes both `camoucat` and `camoufox`,
+CamouBrowser/camouwolf `camouwolf`). Each name is a small wrapper package;
+"The wrapper packages" below says what it contains.
 
 ## The browser ships first
 
@@ -69,27 +68,16 @@ The repository's `pypi` and `npm` environments should allow only `v*` tags.
 
 A browser repository's `<launcher>` package (PyPI and npm) is the launcher
 under its own name. It carries no launcher code: everything resolves to the
-one copy in camoucore, so `import camoufox.sync_api` and
-`camoucore.camoufox.sync_api` are the same module object.
+one copy in camoucore, so `import camoucat.sync_api` and
+`camoucore.camoucat.sync_api` are the same module object.
 `python/<launcher>/tests/test_wrapper_contract.py` builds this wrapper from this
 section and checks it; a browser repository's `ci/check_wrapper.py` checks an
 install of it.
 
-A launcher's alias (its `Product.aliases`) gets a wrapper of its own, built
-the same way with the alias in place of `<launcher>`: the camoufox browser
-repository publishes `camoucat` beside `camoufox`, at the same version and
-with the same pin. `camoucore.camoucat` is the launcher under that name
-(`camoucore.launcher.alias`; on npm, package.json exports `camoucore/camoucat`
-from camoufox's own files), so `import camoucat.sync_api` is
-`camoucore.camoufox.sync_api`, and the launcher reads the pin from
-`camoucat_pin` when that is the wrapper installed. Its command has its own
-file, `camoucore.camoucat.__main__` and `camoucore/camoucat/cli.js`, so
-`camoucat mcp` names itself.
-
 ### PyPI
 
 - Depends on `camoucore` `==` exactly one release, with an extra
-  `geoip = ["camoucore[geoip]"]` (`pip install -U "camoufox[geoip]"`).
+  `geoip = ["camoucore[geoip]"]` (`pip install -U "camoucat[geoip]"`).
 - `<launcher>/__init__.py` is
   [`browser-ci/src/camou_browser_ci/wrapper-init.py`](browser-ci/src/camou_browser_ci/wrapper-init.py),
   byte for byte: the same file in every browser repository, which their
@@ -97,32 +85,68 @@ file, `camoucore.camoucat.__main__` and `camoucore/camoucat/cli.js`, so
   re-exports camoucore.<launcher>, and resolves every `<launcher>.<module>`
   to camoucore.<launcher>.<module>, the same module object, so a module
   camoucore adds needs nothing in the wrapper. It never aliases the package
-  itself (`sys.modules["camoufox"] = ...`): Python would then load each
-  `camoufox.<module>` a second time from camoucore's files, as a separate
+  itself (`sys.modules["camoucat"] = ...`): Python would then load each
+  `camoucat.<module>` a second time from camoucore's files, as a separate
   module with its own state.
-- `<launcher>/__main__.py`, for `python -m camoufox`:
+- `<launcher>/__main__.py`, for `python -m camoucat`:
 
   ```python
-  from camoucore.camoufox.__main__ import cli
+  from camoucore.camoucat.__main__ import cli
 
   if __name__ == "__main__":
       cli()
   ```
 
-- The console script `camoufox = "camoucore.camoufox.__main__:cli"`.
+- The console script `camoucat = "camoucore.camoucat.__main__:cli"`.
 - The pin: a `<launcher>_pin` package (an empty `__init__.py`) holding
   `browser-pin.json`.
 
 ### npm
 
 - Depends on `camoucore` at exactly one version; `playwright-core` stays a
-  peer dependency (`npm install camoufox playwright-core`).
-- `index.js` (and its `.d.ts`): `export * from "camoucore/camoufox";`
-- The bin `camoufox`, a file holding `import "camoucore/camoufox/cli.js";`.
-  It runs the CLI, and `camoufox mcp ...` serves the browser over MCP
-  (`npx camoufox mcp`); see `typescript/core/docs/mcp.md`.
-- `camoufox_pin/browser-pin.json`, exported at
-  `"./camoufox_pin/browser-pin.json"`.
+  peer dependency (`npm install camoucat playwright-core`).
+- `index.js` (and its `.d.ts`): `export * from "camoucore/camoucat";`
+- The bin `camoucat`, a file holding `import "camoucore/camoucat/cli.js";`.
+  It runs the CLI, and `camoucat mcp ...` serves the browser over MCP
+  (`npx camoucat mcp`); see `typescript/core/docs/mcp.md`.
+- `camoucat_pin/browser-pin.json`, exported at
+  `"./camoucat_pin/browser-pin.json"`, and `"./package.json"` exported too
+  (`ci/check_wrapper.py` reads it).
+
+### A launcher's old name
+
+A launcher that was renamed lists its old names in `Product.aliases`
+(Camoucat's is `camoufox`), and its browser repository keeps publishing a
+wrapper under each, at the same version as the new name's, so that what
+users installed and wrote keeps working. `camoucore.camoufox` is the
+launcher under that name (`camoucore.launcher.alias`): every
+`camoucore.camoufox.<module>` is `camoucore.camoucat.<module>`, the same
+object, and on npm package.json exports `camoucore/camoufox/*.js` from
+camoucat's own files. Only its entry point and its command are files of
+their own (`__init__.py` and `__main__.py` in Python, `index.js` and `cli.js`
+on npm), so that importing or running it warns once (Python: `FutureWarning`, npm: `DeprecationWarning`)
+that Camoufox is now Camoucat, naming the `camoucat` package, and so that
+`camoufox mcp` names itself.
+
+The `camoufox` wrapper is built as above, with `camoufox` in place of
+`<launcher>` (`import camoufox`, `python -m camoufox`, the `camoufox`
+console script and bin), except:
+
+- It depends on `camoucat` at exactly its own version, and on nothing else:
+  `camoucat==X.Y.Z` on PyPI, with the extra `geoip = ["camoucat[geoip]"]`,
+  and `"camoucat": "X.Y.Z"` on npm. `camoucat` pins camoucore.
+- It ships no pin: `camoucat_pin`, from the wrapper it depends on, is the
+  one the launcher reads. With wrappers for several of a launcher's names
+  installed, the launcher reads the first of its names, the new one first,
+  whose pin names a build.
+
+What a user's machine has under the old name keeps working too: `CAMOUFOX_*`
+environment variables are read when the `CAMOUCAT_*` one is not set; an
+install and a defaults file in the `camoufox` folders keep being used until
+the `camoucat` ones exist; and a browser build released under the old name
+(`camoufox-<version>-<build>-<os>.<arch>.zip`, holding `camoufox-bin`,
+`camoufox.exe` or `Camoufox.app`) is found, installed and launched
+(`Product.aliases` in `python/core/src/product.py`).
 
 ## Adding a launcher
 

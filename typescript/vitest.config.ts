@@ -18,10 +18,10 @@ export default defineConfig({
 			},
 			{
 				test: {
-					name: "camoufox",
-					include: ["camoufox/tests/**/*.test.ts"],
+					name: "camoucat",
+					include: ["camoucat/tests/**/*.test.ts"],
 					// Records the goldens from the Python twin before any test reads them.
-					globalSetup: ["camoufox/tests/golden-setup.ts"],
+					globalSetup: ["camoucat/tests/golden-setup.ts"],
 					testTimeout: 30_000,
 					hookTimeout: 30_000,
 				},

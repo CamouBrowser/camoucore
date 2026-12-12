@@ -2,7 +2,7 @@
 
 This repository holds the browser drivers as one package per registry,
 **camoucore** on PyPI and npm: the core every launcher shares, the launchers
-built on it (**camoufox** and **camouwolf**, `camoucore.<launcher>` in Python
+built on it (**camoucat**, formerly Camoufox, and **camouwolf**, `camoucore.<launcher>` in Python
 and `camoucore/<launcher>` in npm), each in Python and TypeScript, plus an MCP
 server that drives a launcher's browser (`camoucore/mcp`, run as
 `<launcher> mcp`). The browsers themselves are built in their own
@@ -79,7 +79,7 @@ browser's repository.
 - **No flakes.** Never retry, loosen a threshold or skip a test to get green.
 - **One suite per run.** Each part's tests are its own suite (`<part>/tests/`:
   `core`, one per launcher and, in npm, `mcp` in `core/tests/mcp/`). Python
-  runs one suite per pytest invocation (`cd python && pytest camoufox/tests`),
+  runs one suite per pytest invocation (`cd python && pytest camoucat/tests`),
   since each suite's helpers are imported by bare name, and needs this checkout
   installed (`pip install -e python`; `python/conftest.py` refuses another);
   npm runs them as vitest projects (`pnpm test:<suite>`, or `pnpm test` for all).
@@ -92,10 +92,10 @@ browser's repository.
 - **A TypeScript launcher matches its Python twin**: the Python launcher's
   output over fixed inputs is the golden the TypeScript tests are held to.
   camouwolf commits its goldens (`pnpm golden` re-records
-  `typescript/camouwolf/tests/golden/`, and CI fails on a diff); camoufox
+  `typescript/camouwolf/tests/golden/`, and CI fails on a diff); camoucat
   records them afresh on every vitest run
-  (`typescript/camoufox/tests/golden-setup.ts`, into the git-ignored
-  `typescript/camoufox/tests/fixtures/`), from `CAMOUFOX_PYTHON`.
+  (`typescript/camoucat/tests/golden-setup.ts`, into the git-ignored
+  `typescript/camoucat/tests/fixtures/`), from `CAMOUCAT_PYTHON`.
 
 ## Security
 
@@ -114,15 +114,19 @@ browser's repository.
 | `scripts/` | `set-version.py`, `browser-release.py`, `install-driver.sh`, `check-test-inputs.sh`, `smoke/`. |
 | `.github/` | `tests.yml`, `release.yml` and the actions they share. |
 
-The launchers' public names (`import camoufox`, the `camoufox` CLI and
+The launchers' public names (`import camoucat`, the `camoucat` CLI and
 packages) belong to the browser repositories' wrappers; inside camoucore a
-launcher keeps its env vars, cache directory and `Product` name. A launcher
-published under a second name lists it in `Product.aliases` (camoufox:
-`camoucat`); `python/<alias>/src/` is that name's package, its `__init__`
-calling `camoucore.launcher.alias` and its `__main__` the launcher's CLI, and
-npm exports `camoucore/<alias>` from the launcher's files, with a
-`typescript/<alias>/src/cli.ts` of its own. No repos.yml, so it is not a
-launcher: it has no suite, and the launcher's tests cover it.
+launcher keeps its env vars, cache directory and `Product` name. A renamed
+launcher lists its old names in `Product.aliases` (camoucat: `camoufox`), and
+everything named after it still answers to them, the new name first:
+`Product.getenv`, `cache_dir`, `config_dir` and the build's binary and app
+bundle (`Pkgman.build_product`). Core code reads those through the Product,
+never by spelling a name. `python/<alias>/src/` is the old name's package, its
+`__init__` calling `camoucore.launcher.alias` and its `__main__` the
+launcher's CLI; npm exports `camoucore/<alias>/*.js` from the launcher's
+files, with an `index.ts` and a `cli.ts` of its own in `typescript/<alias>/src/`
+that warn. No repos.yml, so it is not a launcher: it has no suite, and the
+launcher's tests cover it (RELEASING.md, "A launcher's old name").
 
 ## The browsers' shared CI
 

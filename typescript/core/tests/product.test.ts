@@ -1,4 +1,10 @@
-/** Twin of python/tests/test_product.py: two launchers in one process keep their own names. */
+/**
+ * Twin of python/core/tests/test_product.py: two launchers in one process keep
+ * their own names, and a renamed launcher still finds what its old name set up.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { VirtualDisplayNotSupported } from "../src/exceptions.js";
 import { CHROMIUM, FIREFOX, Product } from "../src/product.js";
@@ -51,3 +57,57 @@ it("fits only a display nobody sized", () => {
 	fixed.fit(2880, 1800);
 	expect(fixed.screen).toBe("1600x900x24");
 });
+
+const CAT = new Product("camoucat", "Camoucat", FIREFOX, ["camoufox"]);
+
+it("is the launcher under its old name for each alias", () => {
+	expect(CAT.names).toEqual(["camoucat", "camoufox"]);
+	const [old] = CAT.aliasProducts;
+	expect([old.name, old.title, old.aliases]).toEqual([
+		"camoufox",
+		"Camoufox",
+		[],
+	]);
+	expect(old.launchFiles.lin).toBe("camoufox-bin");
+	expect(old.macApp).toBe("Camoufox.app");
+});
+
+it("reads the new variable first, and the old one when it is not set", () => {
+	delete process.env.CAMOUCAT_GPU;
+	process.env.CAMOUFOX_GPU = "old";
+	try {
+		expect(CAT.getenv("GPU")).toBe("old");
+		process.env.CAMOUCAT_GPU = "new";
+		expect(CAT.getenv("GPU")).toBe("new");
+		// Messages name the new one.
+		expect(CAT.envVar("GPU")).toBe("CAMOUCAT_GPU");
+	} finally {
+		delete process.env.CAMOUCAT_GPU;
+		delete process.env.CAMOUFOX_GPU;
+	}
+});
+
+it.runIf(process.platform === "linux").each([
+	["XDG_CACHE_HOME", "cacheDir"],
+	["XDG_CONFIG_HOME", "configDir"],
+] as const)(
+	"keeps using an install made under the old name (%s)",
+	(variable, attribute) => {
+		const base = fs.mkdtempSync(path.join(os.tmpdir(), "camoucore-dirs-"));
+		const saved = process.env[variable];
+		process.env[variable] = base;
+		try {
+			// Nothing yet: a new install goes under the new name.
+			expect(CAT[attribute]).toBe(path.join(base, "camoucat"));
+			fs.mkdirSync(path.join(base, "camoufox"));
+			expect(CAT[attribute]).toBe(path.join(base, "camoufox"));
+			// Once the new name's folder exists, it wins.
+			fs.mkdirSync(path.join(base, "camoucat"));
+			expect(CAT[attribute]).toBe(path.join(base, "camoucat"));
+		} finally {
+			if (saved === undefined) delete process.env[variable];
+			else process.env[variable] = saved;
+			fs.rmSync(base, { recursive: true, force: true });
+		}
+	},
+);

@@ -41,9 +41,13 @@ ROOT = Path(__file__).resolve().parent.parent
 # Every part of python/ with a repos.yml (AGENTS.md, "Adding a launcher").
 PYTHON = ROOT / 'python'
 LAUNCHERS = tuple(sorted(p.parents[1].name for p in PYTHON.glob('*/src/repos.yml')))
-# The browser binary in a release, for a launcher whose binary is not named
-# after it (a Firefox build ships <name>-bin, for one).
-EXECUTABLES: dict = {"camoufox": "camoufox-bin"}
+# A launcher's earlier names (its Product.aliases): a release made before the
+# rename names its asset, and the binary in it, after one of them.
+ALIASES: dict = {"camoucat": ("camoufox",)}
+# The browser binary in a release, by the name its asset carries, for a
+# launcher whose binary is not named after it (a Firefox build ships
+# <name>-bin, for one).
+EXECUTABLES: dict = {"camoucat": "{name}-bin"}
 # v158.0.8127.36-alpha.1
 TAG_RE = re.compile(r'^v(?P<version>[^-]+)-(?P<prefix>[a-z]+)\.(?P<n>\d+)$')
 REPO_NAME = 'Official'
@@ -81,13 +85,14 @@ def resolve(launcher: str) -> dict:
         if release.get('draft') or not match:
             continue
         version, build = match['version'], f"{match['prefix']}.{match['n']}"
-        asset = f'{launcher}-{version}-{build}-lin.x86_64.zip'
         urls = {a['name']: a['browser_download_url'] for a in release.get('assets', [])}
-        if asset not in urls:
-            continue
-        return {'tag': release['tag_name'], 'repo': repo, 'version': version, 'build': build,
-                'prerelease': str(bool(release.get('prerelease'))).lower(),
-                'asset': asset, 'url': urls[asset], 'executable': EXECUTABLES.get(launcher, launcher), 'sha256_url': urls.get(f'{asset}.sha256', '')}
+        for name in (launcher, *ALIASES.get(launcher, ())):
+            asset = f'{name}-{version}-{build}-lin.x86_64.zip'
+            if asset in urls:
+                return {'tag': release['tag_name'], 'repo': repo, 'version': version, 'build': build,
+                        'prerelease': str(bool(release.get('prerelease'))).lower(), 'asset': asset,
+                        'url': urls[asset], 'executable': EXECUTABLES.get(launcher, '{name}').format(name=name),
+                        'sha256_url': urls.get(f'{asset}.sha256', '')}
     sys.exit(f'{repo} has no release with a Linux x86_64 {launcher} build')
 
 

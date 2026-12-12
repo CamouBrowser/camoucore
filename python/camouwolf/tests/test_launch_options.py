@@ -699,7 +699,7 @@ def test_an_option_that_is_not_implemented_says_so(options, option, value, names
         options(os='linux', **{option: value})
 
 
-# ---- Camoufox's browser options ------------------------------------------
+# ---- Camoucat's browser options ------------------------------------------
 
 
 def disabled_features(launch):

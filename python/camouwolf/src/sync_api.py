@@ -197,7 +197,7 @@ def NewContext(
         **context_kwargs: Additional Playwright new_context() options. Options
             that would make the pages disagree with the identity (user_agent,
             screen, device_scale_factor, is_mobile, has_touch) raise
-            IncoherentIdentity; Camoufox's preset, ff_version and chrome_version
+            IncoherentIdentity; Camoucat's preset, ff_version and chrome_version
             raise NotImplementedError.
     """
     refuse_context_options(context_kwargs)

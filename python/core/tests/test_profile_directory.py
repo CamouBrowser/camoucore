@@ -75,3 +75,18 @@ def test_fetch_prepares_profile_directory(launcher, monkeypatch):
     fetcher.install()
 
     assert calls == [True]
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_the_directory_is_the_launched_builds(launcher, tmp_path, monkeypatch, old):
+    """A build made before a rename probes the directory of its own name."""
+    home = tmp_path / "user"
+    home.mkdir()
+    monkeypatch.setattr(launcher.pkgman, "os_name", "lin")
+    product = launcher.product.alias_products[0] if old else launcher.product
+    executable = tmp_path / "build" / product.launch_files["lin"]
+
+    profile_dir = launcher.pkgman.ensure_browser_profile_dir({"HOME": str(home)}, str(executable))
+
+    assert profile_dir == home / product.engine.linux_profile_dir.format(name=product.name)
+    assert profile_dir.is_dir()

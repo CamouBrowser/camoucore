@@ -3329,7 +3329,7 @@
    },
    "error": {
     "type": "NotImplementedError",
-    "message": "ff_version is Camoufox's option. Use chrome_version (a Chromium milestone)."
+    "message": "ff_version is Camoucat's option. Use chrome_version (a Chromium milestone)."
    },
    "warnings": [],
    "stdout": []
@@ -3358,7 +3358,7 @@
    },
    "error": {
     "type": "ValueError",
-    "message": "fingerprint_preset=True picks a bundled preset, and Camouwolf bundles none: Camoufox's presets are recorded from Firefox. Pass a preset recorded from Chrome as a dict, or leave it unset to draw an fpgen fingerprint."
+    "message": "fingerprint_preset=True picks a bundled preset, and Camouwolf bundles none: Camoucat's presets are recorded from Firefox. Pass a preset recorded from Chrome as a dict, or leave it unset to draw an fpgen fingerprint."
    },
    "warnings": [],
    "stdout": []

@@ -489,6 +489,25 @@ describe.each(ENGINES)("%s", (name, engine) => {
 			fs.chmodSync(profileDir(home), 0o700);
 		});
 
+		it.each([
+			false,
+			true,
+		])("is the launched build's, named after the old name: %s", (old) => {
+			l.pkgman.osName = "lin";
+			const home = path.join(tmp, "user");
+			fs.mkdirSync(home);
+			const product = old ? l.product.aliasProducts[0] : l.product;
+			const executable = path.join(tmp, "build", product.launchFiles.lin);
+			const expected = path.join(
+				home,
+				product.engine.linuxProfileDir.replaceAll("{name}", product.name),
+			);
+			expect(l.pkgman.ensureBrowserProfileDir({ HOME: home }, executable)).toBe(
+				expected,
+			);
+			expect(fs.statSync(expected).isDirectory()).toBe(true);
+		});
+
 		it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 			"fails fast when it cannot be created",
 			() => {
@@ -646,17 +665,23 @@ describe.each(ENGINES)("%s", (name, engine) => {
 		});
 
 		it.each([
-			"lin",
-			"win",
-			"mac",
-		] as const)("the browser option launches the selected build's %s executable", (osName) => {
+			["lin", false],
+			["win", false],
+			["mac", false],
+			["lin", true],
+			["win", true],
+			["mac", true],
+		] as const)("the browser option launches the selected build's %s executable (old name: %s)", (osName, old) => {
 			setup({ pin: PIN, installed: ["152.0.4-beta.31"], config: {} });
 			l.pkgman.osName = osName;
 			const dir = path.join(l.root, "browsers", "official", "152.0.4-beta.31");
+			// A build made before a rename is named after the launcher's old name.
+			const product = old ? l.product.aliasProducts[0] : l.product;
+			const own = product.name;
 			const executable = {
-				lin: { firefox: `${name}-bin`, chromium: name }[engine.name],
-				win: `${name}.exe`,
-				mac: `${l.product.title}.app/Contents/MacOS/${name}`,
+				lin: { firefox: `${own}-bin`, chromium: own }[engine.name],
+				win: `${own}.exe`,
+				mac: `${product.title}.app/Contents/MacOS/${own}`,
 			}[osName];
 			const exe = path.join(dir, executable);
 			fs.mkdirSync(path.dirname(exe), { recursive: true });

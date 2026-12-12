@@ -242,7 +242,7 @@ export interface NewContextOptions
  *
  * Other keys are Playwright newContext() options. Options that would make the
  * pages disagree with the identity (userAgent, screen, deviceScaleFactor,
- * isMobile, hasTouch) throw IncoherentIdentity; Camoufox's preset, ff_version
+ * isMobile, hasTouch) throw IncoherentIdentity; Camoucat's preset, ff_version
  * and chrome_version throw NotImplementedError.
  */
 export async function NewContext(

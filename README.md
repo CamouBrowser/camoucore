@@ -7,15 +7,15 @@ launchers built on it, and, on npm, an MCP server.
 | Python | npm | What it is |
 |---|---|---|
 | `camoucore` | `camoucore` | The core: product and engine, locales, GeoIP, proxies, the fpgen model pin, virtual displays, passthrough, the defaults file, telemetry. [Its README](python/README.md) lists the modules. |
-| `camoucore.camoufox` | `camoucore/camoufox` | The launcher for Camoufox, an anti-detect Firefox. [Its reference](python/camoufox/docs/README.md) lists every launch option; [the npm one](typescript/camoufox/docs/README.md) covers the TypeScript API. |
-| `camoucore.camoucat` | `camoucore/camoucat` | The Camoufox launcher under Camoucat, the name Camoufox is moving to: the same modules, not a copy. |
+| `camoucore.camoucat` | `camoucore/camoucat` | The launcher for Camoucat (formerly Camoufox), an anti-detect Firefox. [Its reference](python/camoucat/docs/README.md) lists every launch option; [the npm one](typescript/camoucat/docs/README.md) covers the TypeScript API. |
+| `camoucore.camoufox` | `camoucore/camoufox` | Camoucat under its old name: the same modules, not a copy, with a warning naming `camoucat`. |
 | `camoucore.camouwolf` | `camoucore/camouwolf` | The launcher for Camouwolf, an anti-detect Chromium. [Its reference](python/camouwolf/docs/README.md) covers every launch option. |
-| | `camoucore/mcp` | An MCP server that lets an agent drive a launcher's browser, run as `npx camoufox mcp`. [Its README](typescript/core/docs/mcp.md) shows how. |
+| | `camoucore/mcp` | An MCP server that lets an agent drive a launcher's browser, run as `npx camoucat mcp`. [Its README](typescript/core/docs/mcp.md) shows how. |
 
 The package is released at one version ([RELEASING.md](RELEASING.md)), tested
 against each launcher's newest browser release and stamped with it. Users
 install a launcher through its browser repository's package
-(`pip install -U "camoufox[geoip]"`, `npm install camoufox playwright-core`),
+(`pip install -U "camoucat[geoip]"`, `npm install camoucat playwright-core`),
 a small wrapper that pins one camoucore release and the browser built with it,
 so the import package and CLI are named after the launcher
 ([RELEASING.md](RELEASING.md), "The wrapper packages").
@@ -38,7 +38,7 @@ Python 3.11 to 3.14, Node 22.15 or newer, pnpm 10 (`corepack enable`).
 python3 -m venv .venv
 .venv/bin/pip install -r python/requirements-dev.txt -e 'python[geoip]'
 cd python
-for suite in core camoufox camouwolf; do
+for suite in core camoucat camouwolf; do
   xvfb-run -a ../.venv/bin/python -m pytest "$suite/tests" -q
 done
 cd ..
@@ -48,9 +48,9 @@ pnpm install
 cd typescript
 pnpm typecheck && pnpm check && pnpm build && pnpm check:pack
 CAMOUWOLF_PYTHON=../.venv/bin/python pnpm golden    # re-record camouwolf's committed goldens
-# Every suite (core, camoufox, camouwolf, mcp), or one with pnpm test:<suite>.
-# camoufox records its goldens from CAMOUFOX_PYTHON on every run.
-CAMOUFOX_PYTHON=../.venv/bin/python WAYLAND_DISPLAY= xvfb-run -a pnpm test
+# Every suite (core, camoucat, camouwolf, mcp), or one with pnpm test:<suite>.
+# camoucat records its goldens from CAMOUCAT_PYTHON on every run.
+CAMOUCAT_PYTHON=$PWD/../.venv/bin/python WAYLAND_DISPLAY= xvfb-run -a pnpm test
 
 # The MCP server against a real browser: CAMOUCORE_MCP_LAUNCHER=camouwolf and
 # CAMOUWOLF_EXECUTABLE_PATH run its real-browser test

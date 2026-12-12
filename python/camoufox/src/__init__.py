@@ -1,15 +1,6 @@
-from .addons import DefaultAddons
-from .async_api import AsyncCamoufox, AsyncNewBrowser, AsyncNewContext
-from .sync_api import Camoufox, NewBrowser, NewContext
-from .utils import launch_options
+"""Camoufox, the launcher's name before it became Camoucat: camoucore.camoucat
+under it, with a warning that names the new package (camoucore.launcher.alias)."""
 
-__all__ = [
-    "Camoufox",
-    "NewBrowser",
-    "NewContext",
-    "AsyncCamoufox",
-    "AsyncNewBrowser",
-    "AsyncNewContext",
-    "DefaultAddons",
-    "launch_options",
-]
+from camoucore.launcher.alias import alias
+
+alias(globals(), "camoucore.camoucat")
