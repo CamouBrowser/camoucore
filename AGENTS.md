@@ -38,13 +38,20 @@ Every line of camoucore runs in every launcher, so:
 
 A driver release is tested against, and stamped with (`browser-pin.json`), each
 launcher's newest browser release; the browser repository's own `<launcher>`
-package, which pins one driver release, ships the pin that wins. So a driver change that needs a browser
-change waits for that browser to be released: CI's integration job fails
-until it is. A browser repository's CI installs the latest published driver by
-default; a `ci/driver-ref` file naming a camoucore ref (a branch or a commit)
-makes it install that ref with `scripts/install-driver.sh` instead, which is
-how a browser change and its driver change are tested together before either
-ships. Remove the file once the driver is released.
+package, which pins one driver release, ships the pin that wins. So `main` and
+every release are tested on browser releases only, and a driver change that
+needs a browser change merges after that browser is released.
+
+Until then the two are a **pair** of pull requests that test against each
+other. The browser's `ci/driver-ref` names the camoucore branch, and its CI
+installs that with `scripts/install-driver.sh`; here,
+`python/<launcher>/browser-ref` names the browser's pull request (`pull/<n>`),
+and the integration job runs the build that pull request's CI uploaded instead
+of the release. A `browser-ref` lives on a pull request only: CI fails `main`
+and a release that hold one, and fails, rather than test the release, when
+the build is missing, expired, or from a fork `.github/browser-fork-owners`
+does not list. RELEASING.md, "A paired change", has the order a pair lands in,
+and `scripts/pair.py <browser PR> <camoucore PR>` prints the next step.
 
 File a bug in the driver (launch options, identity drawing, the Python or npm
 API) here; a bug in what the browser reports, renders or leaks goes to the
@@ -111,8 +118,8 @@ browser's repository.
 | `python/` | PyPI `camoucore` (`pyproject.toml`). `core/` is the package `camoucore`, each `<launcher>/` the subpackage `camoucore.<launcher>` with its data files; each part has `src/` and `tests/`, a launcher also `docs/` and `scripts/`. |
 | `typescript/` | npm `camoucore` (`package.json`). The same parts: `core/src/` (with `mcp/`, the MCP server), `<launcher>/src/` (`cli.ts` is the bin a wrapper runs), each with `tests/` and `docs/`, a launcher's `scripts/` (goldens, e2e); `scripts/` builds and checks the package. |
 | `browser-ci/` | The browser repositories' shared CI pipeline (`camou_browser_ci`): not part of either package; see "The browsers' shared CI". |
-| `scripts/` | `set-version.py`, `browser-release.py`, `install-driver.sh`, `check-test-inputs.sh`, `smoke/`. |
-| `.github/` | `tests.yml`, `release.yml` and the actions they share. |
+| `scripts/` | `set-version.py`, `browser-release.py`, `pair.py`, `install-driver.sh`, `check-test-inputs.sh`, `smoke/`. |
+| `.github/` | `tests.yml`, `release.yml`, the actions they share, and `browser-fork-owners`, the forks whose browser builds CI may run. |
 
 The launchers' public names (`import camoufox`, the `camoufox` CLI and
 packages) belong to the browser repositories' wrappers; inside camoucore a
@@ -129,8 +136,10 @@ launcher: it has no suite, and the launcher's tests cover it.
 The stages both browser repositories run the same way live once, in
 `browser-ci/src/camou_browser_ci/`: the results files and the summary,
 Playwright suite selection and setup, the pytest and JUnit plumbing, the sundial
-stealth gate, the skiplist and shards, and the wrapper checks
-(`check_no_driver`, `check_wrapper`). A browser repository's `ci/_util.py`
+stealth gate, the skiplist and shards, the wrapper checks
+(`check_no_driver`, `check_wrapper`), and `pair`, which reads both sides' ref
+files for a paired change and is also what `scripts/browser-release.py` and
+`scripts/pair.py` here run on. A browser repository's `ci/_util.py`
 registers its `Browser` (name, engine, hooks for what only it knows: where its
 binary is, how its suite interpreter gets the launcher, how it opens sundial),
 and its `ci/<stage>.py` files are entry points onto these modules.
@@ -159,8 +168,9 @@ data entries:
 2. Its `repos.yml` has a `name: Official` entry naming its browser repository,
    whose releases carry `<name>-<version>-<build>-lin.x86_64.zip`.
 3. In `scripts/browser-release.py`: an `EXECUTABLES` entry if the binary in that
-   zip is not named `<name>`, and a `SCHEMA` entry if the driver ships a copy of
-   the browser's config schema.
+   zip is not named `<name>`, a `SCHEMA` entry if the driver ships a copy of
+   the browser's config schema, and a `BUILDS` entry naming the artifact its
+   browser repository's CI uploads the Linux x86_64 build as.
 4. If it commits goldens, give package.json a `golden:<name>` script that
    writes `typescript/<name>/tests/golden/`; CI runs it when present.
 5. Read the browser repository's pin first: `browser_pin.py` and

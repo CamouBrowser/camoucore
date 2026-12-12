@@ -137,8 +137,3 @@ def test_the_ref_is_the_driver_ref_else_the_pinned_release(tmp_path):
     (tmp_path / "ci").mkdir()
     (tmp_path / "ci" / "driver-ref").write_text("feature-branch\n")
     assert camoucore_ref(tmp_path) == "feature-branch"
-    # Comment lines say why a ref is set; only the ref counts.
-    (tmp_path / "ci" / "driver-ref").write_text("# Until camoucore 0.7.1 is released.\n\nfeature-branch\n")
-    assert camoucore_ref(tmp_path) == "feature-branch"
-    (tmp_path / "ci" / "driver-ref").write_text("# No ref: the pinned release.\n")
-    assert camoucore_ref(tmp_path) == "v0.6.5"

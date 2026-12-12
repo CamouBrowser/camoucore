@@ -23,9 +23,66 @@ that wins, though, is the browser repository's: its wrapper ships
 the launcher reads it whenever the wrapper is installed. The stamped pin is the
 fallback for camoucore installed on its own: the browser camoucore's CI tested
 it with. So release a browser change first, then the camoucore that needs it,
-then the wrapper that pairs them. A browser repository whose CI must test an
-unreleased camoucore points its `ci/driver-ref` at a camoucore ref until it
-ships.
+then the wrapper that pairs them. A change that needs both is developed as two
+pull requests that test against each other; "A paired change" below has the
+order they land in.
+
+## A paired change
+
+A change that spans a launcher and its browser is one pull request here and one
+in the browser repository. Each names the other in a file, and its CI then
+tests against the other's head:
+
+| File | Holds | Its CI then |
+|---|---|---|
+| `ci/driver-ref`, in the browser repository | The camoucore branch while its pull request is open; a full commit once it is on `main` | Installs that camoucore instead of the release its wrapper pins |
+| `python/<launcher>/browser-ref`, here | `pull/<number>` in the launcher's Official repository (`repos.yml`), or a full commit of it | Runs the integration job on the build that repository's CI uploaded for it, instead of the newest release |
+
+Both files hold one ref; lines starting with `#` are comments, and a missing
+or empty file is the default. What a `browser-ref` may name:
+
+- **A build made from trusted code.** The build is executed, so it is taken
+  only from a run GitHub records as made from the Official repository's own
+  branches, or from a fork whose owner
+  [`.github/browser-fork-owners`](.github/browser-fork-owners) lists.
+- **A build that is still there.** The browser repositories keep a build for a
+  few days (camoufox: three). A missing, unfinished or expired one fails the
+  integration job with what to do; it never tests the release instead.
+- **On a pull request only.** `main` and a release are tested on, and stamped
+  with, browser releases: CI fails a push to `main` or a tag while a
+  `browser-ref` is set.
+
+The order, which `scripts/pair.py <browser PR> <camoucore PR>` walks: it checks
+where the pair stands and prints the next step. With `--apply` it performs a
+step inside a CamouBrowser repository (a ref edit, a CI re-run, a merge); a step
+in another repository is printed for its maintainer, and releases are never cut
+by it.
+
+1. **Open both.** The browser pull request sets `ci/driver-ref` to the camoucore
+   branch; the camoucore pull request sets `python/<launcher>/browser-ref` to
+   `pull/<number>`. The camoucore branch is in this repository, not a fork: the
+   browser's CI checks it out from here. Work until both are green, each on
+   the other's current head.
+2. **Pin the browser side.** Write the camoucore pull request's head commit to
+   `ci/driver-ref`, and re-run the camoucore pull request's CI on the build of
+   that new browser head. From here on, do not force-push the camoucore branch:
+   the browser's `main` is about to name that commit, which GitHub keeps for
+   as long as the pull request exists.
+3. **Merge the browser pull request.** Its `main` is green whatever happens to
+   the camoucore branch, because it names a commit.
+4. **Release the browser.** While `ci/driver-ref` is set, its release publishes
+   the browser without a wrapper.
+5. **Delete `browser-ref`, then merge the camoucore pull request.** Its CI now
+   tests the release from step 4, as `main` will.
+6. **Release camoucore** ("Steps" below).
+7. **In the browser repository, empty `ci/driver-ref` and pin the wrapper to
+   that camoucore**, in one pull request. Its next release publishes the
+   wrapper.
+
+So camoucore's `main` never holds a ref, and the browser's holds only a commit,
+from step 3 to step 7. If the camoucore pull request's CI must run between
+steps 3 and 5 after the pull request's build has expired, write the browser's
+merge commit to `browser-ref`: its `main` run uploads a build too.
 
 ## Steps
 
@@ -41,7 +98,7 @@ ships.
 
 2. The tag runs `.github/workflows/release.yml`:
    - the whole of `tests.yml`, including each launcher against its newest
-     browser release;
+     browser release (a set `browser-ref` fails it: "A paired change");
    - checks that the tag is the version the package carries;
    - stamps each launcher's fallback `browser-pin.json` with the browser it
      was tested on (into the built package only; the repository keeps `{}`);
