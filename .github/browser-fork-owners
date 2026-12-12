@@ -1,0 +1,5 @@
+# Fork owners whose pull requests' browser builds camoucore's CI may run
+# (RELEASING.md, "A paired change"). A python/<launcher>/browser-ref is tested
+# on the build the launcher's Official repository's CI made from that pull
+# request's code; these owners, one per line, are trusted to have written it.
+JWriter20
