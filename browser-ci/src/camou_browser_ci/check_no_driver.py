@@ -98,9 +98,11 @@ def camoucore_ref(root: Path = REPO_ROOT) -> str:
     """The camoucore this checkout runs: ci/driver-ref, else the release pyproject.toml pins."""
     driver_ref = root / "ci" / "driver-ref"
     if driver_ref.exists():
-        ref = driver_ref.read_text(encoding="utf-8").strip()
-        if ref:
-            return ref
+        # The first line that is not blank or a comment, as the driver action reads it.
+        refs = [line.strip() for line in driver_ref.read_text(encoding="utf-8").splitlines()
+                if line.strip() and not line.strip().startswith("#")]
+        if refs:
+            return refs[0]
     found = re.search(r'"camoucore\s*==\s*([^"\s;]+)"', (root / "pyproject.toml").read_text(encoding="utf-8"))
     if not found:
         raise SystemExit("pyproject.toml pins no camoucore release (\"camoucore==X.Y.Z\")")
