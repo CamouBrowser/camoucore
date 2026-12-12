@@ -98,7 +98,7 @@ interface Entry {
 }
 
 /** Below this a value would be redacted out of ordinary text too often. */
-const MIN_LENGTH = 4;
+export const MIN_LENGTH = 4;
 
 export class Secrets {
 	private readonly entries: Entry[] = [];
