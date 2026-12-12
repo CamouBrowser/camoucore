@@ -13,7 +13,7 @@ repair an identity that breaks it where a correct value is determined, and is
 checked again afterwards. `validate()` reports what is still broken; `apply()`
 repairs what it can.
 
-Camoufox's rules for Firefox-only surfaces (navigator.oscpu, Firefox's
+Camoucat's rules for Firefox-only surfaces (navigator.oscpu, Firefox's
 sanitized renderer buckets, the 86px chrome height) have no Chrome counterpart
 and are not here. Its CPU is Chrome's Sec-CH-UA-Arch.
 """

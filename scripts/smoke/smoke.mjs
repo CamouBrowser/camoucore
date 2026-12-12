@@ -6,7 +6,7 @@
 //   node <npm-dir>/smoke.mjs <launcher>
 //
 // The launcher is camoucore/<launcher>; its entry point is named after the
-// launcher (Camoufox, Camouwolf).
+// launcher (Camoucat, Camouwolf).
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";

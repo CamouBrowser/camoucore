@@ -4,7 +4,8 @@
  * TypeScript twin of python/core/src/product.py. Every engine-specific
  * choice in the core reads these; core code never names a launcher.
  */
-import { userCacheDir } from "./host.js";
+import fs from "node:fs";
+import { userCacheDir, userConfigDir } from "./host.js";
 
 export interface Engine {
 	readonly name: "firefox" | "chromium";
@@ -46,18 +47,53 @@ export const CHROMIUM: Engine = {
 
 export class Product {
 	constructor(
-		/** The package and cache name: "camoufox", "camouwolf". */
+		/** The package and cache name: "camoucat", "camouwolf". */
 		readonly name: string,
-		/** The name in messages: "Camoufox", "Camouwolf". */
+		/** The name in messages: "Camoucat", "Camouwolf". */
 		readonly title: string,
 		readonly engine: Engine,
 		/**
-		 * Other names the launcher is published under, each exported from
-		 * the launcher's own files (camoucore/<alias>), with a browser
-		 * repository wrapper of its own.
+		 * The names the launcher had before ("camoufox"), still accepted: each
+		 * is exported from the launcher's own files (camoucore/<alias>), with a
+		 * browser repository wrapper of its own, and whatever is named after
+		 * the launcher (an environment variable, the install and config
+		 * folders, a build's binary and app bundle) is still found under it,
+		 * the new name first.
 		 */
 		readonly aliases: readonly string[] = [],
 	) {}
+
+	/** The launcher's name, then its aliases. */
+	get names(): string[] {
+		return [this.name, ...this.aliases];
+	}
+
+	/**
+	 * The launcher under each alias: what a build made before the rename is
+	 * named after (its binary, its app bundle).
+	 */
+	get aliasProducts(): Product[] {
+		return this.aliases.map(
+			(alias) =>
+				new Product(
+					alias,
+					alias.charAt(0).toUpperCase() + alias.slice(1),
+					this.engine,
+				),
+		);
+	}
+
+	/**
+	 * The launcher's folder under `base`: its own name's, unless that does not
+	 * exist and an alias's does, so an install made before a rename is still
+	 * found and used.
+	 */
+	private userDir(base: (name: string) => string): string {
+		for (const name of this.names) {
+			if (fs.existsSync(base(name))) return base(name);
+		}
+		return base(this.name);
+	}
 
 	/**
 	 * The executable a build launches, by OS, relative to its install (on
@@ -72,21 +108,35 @@ export class Product {
 		);
 	}
 
-	/** The app bundle a macOS build installs: Camoufox.app. */
+	/** The app bundle a macOS build installs: Camoucat.app. */
 	get macApp(): string {
 		return `${this.title}.app`;
 	}
 
+	/** Where the browser is installed (userDir). */
 	get cacheDir(): string {
-		return userCacheDir(this.name);
+		return this.userDir(userCacheDir);
 	}
 
-	/** This launcher's name for an environment variable: CAMOUWOLF_<key>. */
+	/** Where the user's defaults file is (userDir). */
+	get configDir(): string {
+		return this.userDir(userConfigDir);
+	}
+
+	/** This launcher's name for an environment variable: CAMOUCAT_<key>. */
 	envVar(key: string): string {
 		return `${this.name.toUpperCase()}_${key}`;
 	}
 
+	/**
+	 * The environment variable `key`, under the launcher's name or, when that
+	 * is not set, an alias's (CAMOUFOX_<key>).
+	 */
 	getenv(key: string): string | undefined {
-		return process.env[this.envVar(key)];
+		for (const name of this.names) {
+			const value = process.env[`${name.toUpperCase()}_${key}`];
+			if (value !== undefined) return value;
+		}
+		return undefined;
 	}
 }

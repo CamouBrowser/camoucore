@@ -429,21 +429,27 @@ class Pkgman:
     def ensure_browser_profile_dir(
         self,
         env: Optional[Dict[str, Union[str, float, bool]]] = None,
+        executable: Optional[str] = None,
     ) -> Optional[Path]:
         """Ensure the directory the browser probes on Linux exists before startup.
 
         The browser probes it (Product.engine.linux_profile_dir) even when
         Playwright supplies a temporary profile. On a read-only HOME, a missing
         directory makes startup stall; an existing directory may itself remain
-        read-only.
+        read-only. It is named after the build: a build made before a rename,
+        whose `executable` has an alias's name, probes the alias's.
         """
         if self.os_name != 'lin':
             return None
+        product = self.product
+        if executable:
+            named = [p for p in self.products if Path(executable).name in (p.name, p.launch_files['lin'])]
+            product = named[0] if named else product
 
         environment = os.environ if env is None else env
         configured_home = environment.get('HOME')
         home = Path(str(configured_home)).expanduser() if configured_home else Path.home()
-        profile_dir = home / self.product.engine.linux_profile_dir.format(name=self.product.name)
+        profile_dir = home / product.engine.linux_profile_dir.format(name=product.name)
         if profile_dir.is_dir():
             return profile_dir
 
@@ -769,11 +775,25 @@ class Pkgman:
             f"published yet; wait for it, or install an older {self.product.name} release."
         )
 
-    def _in_build(self, root: Path, file: str) -> str:
+    @property
+    def products(self) -> Tuple[Product, ...]:
+        """The launcher, then the launcher under each alias."""
+        return (self.product, *self.product.alias_products)
+
+    def build_product(self, root: Path) -> Product:
+        """What the build at `root` is named after: the launcher, or, for a
+        build made before a rename, the alias whose executable it has."""
+        for product in self.products:
+            if os.path.exists(self._in_build(root, product.launch_files[self.os_name], product)):
+                return product
+        return self.product
+
+    def _in_build(self, root: Path, file: str, product: Optional[Product] = None) -> str:
         """`file` in the build at `root`: in the app bundle's Contents/Resources on macOS."""
         if self.os_name == 'mac':
-            return os.path.abspath(root / self.product.mac_app / 'Contents' / 'Resources' / file)
-        return str(root / file)
+            app = (product or self.build_product(root)).mac_app
+            return os.path.abspath(Path(root) / app / 'Contents' / 'Resources' / file)
+        return str(Path(root) / file)
 
     def get_path(self, file: str) -> str:
         """
@@ -785,12 +805,13 @@ class Pkgman:
         """
         Get the path to the browser executable
         """
-        launch_file = self.launch_files[self.os_name]
-        exec_path = self._in_build(browser_path, launch_file) if browser_path else self.get_path(launch_file)
+        root = browser_path or self.browser_path()
+        product = self.build_product(root)
+        exec_path = self._in_build(root, product.launch_files[self.os_name], product)
 
         if not os.path.exists(exec_path):
             raise self.not_installed(
-                f"{self.product.title} is not installed at {browser_path or self.browser_path()}. "
+                f"{self.product.title} is not installed at {root}. "
                 f"Please run `{self.product.name} fetch` to install."
             )
         return exec_path

@@ -2,7 +2,7 @@
  * Extensions: the caller's unpacked ones, and the default uBlock Origin Lite.
  *
  * Chromium has no Manifest V2, so the default ad blocker is uBlock Origin Lite
- * (Manifest V3) where Camoufox ships uBlock Origin. It is not vendored and not
+ * (Manifest V3) where Camoucat ships uBlock Origin. It is not vendored and not
  * part of the browser bundle: `camouwolf fetch` downloads the release pinned in
  * data/ubo.json (version, url, sha256) and unpacks it under the cache directory.
  *

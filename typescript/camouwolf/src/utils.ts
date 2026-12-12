@@ -1061,7 +1061,7 @@ export const WEBRTC_BLOCK_SWITCH =
 	"--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
 
 /**
- * Camoufox's NewContext options that would name another browser build than the
+ * Camoucat's NewContext options that would name another browser build than the
  * one running, which every context shares.
  */
 export const OTHER_BUILD_OPTIONS: readonly string[] = [
@@ -1099,7 +1099,7 @@ export async function keepsIpv6(
 
 /**
  * Throw for a NewContext option a context cannot take: NotImplementedError for
- * a Camoufox one naming another browser build than the one every context runs
+ * a Camoucat one naming another browser build than the one every context runs
  * in, IncoherentIdentity for one its pages would contradict.
  */
 export function refuseContextOptions(contextOptions: Config): void {
@@ -1536,7 +1536,7 @@ function reprPairs(pairs: ReadonlyArray<readonly [string, string]>): string {
 }
 
 /** An fpgen condition on navigator.languages: the first is `language`'s. */
-/** A Camoufox-format preset's OS, GPU and recorded config values. */
+/** A Camoucat-format preset's OS, GPU and recorded config values. */
 export interface PresetIdentity {
 	os: OsName;
 	webglConfig: [string, string];
@@ -1562,7 +1562,7 @@ const PRESET_KEYS: Readonly<Record<string, Readonly<Record<string, string>>>> =
 	};
 
 /**
- * The OS, GPU and recorded values of a Camoufox-format preset recorded from
+ * The OS, GPU and recorded values of a Camoucat-format preset recorded from
  * Chrome. Its user agent names only the OS: the version is the binary's.
  */
 export function presetIdentity(preset: unknown): PresetIdentity {
@@ -2033,7 +2033,7 @@ export interface LaunchOptions {
 	window?: [number, number];
 	/** An fpgen Chrome fingerprint to use instead of drawing one. */
 	fingerprint?: Record<string, any>;
-	/** A device recorded from real Chrome, in Camoufox's preset format
+	/** A device recorded from real Chrome, in Camoucat's preset format
 	 * ({navigator: {userAgent, hardwareConcurrency, maxTouchPoints}, screen:
 	 * {width, height, colorDepth, availWidth, availHeight, devicePixelRatio},
 	 * webgl: {unmaskedVendor, unmaskedRenderer}, timezone}). The rest is drawn
@@ -2043,11 +2043,11 @@ export interface LaunchOptions {
 	/** Chromium milestone to claim. Defaults to the browser's own; another one
 	 * disagrees with what the binary can do, and warns. */
 	chrome_version?: number;
-	/** Camoufox's option; throws NotImplementedError naming chrome_version. */
+	/** Camoucat's option; throws NotImplementedError naming chrome_version. */
 	ff_version?: number;
 	/** Whether to run Chromium's own headless mode. Defaults to false. */
 	headless?: boolean | null;
-	/** Accepted for Camoufox compatibility; nothing to switch on. */
+	/** Accepted for Camoucat compatibility; nothing to switch on. */
 	main_world_eval?: boolean;
 	/** Let extensions open tabs and windows of their own (chrome.tabs.create,
 	 * chrome.windows.create, an options page). Off by default, so automation
@@ -2061,7 +2061,7 @@ export interface LaunchOptions {
 	/** Chromium preferences, merged into the profile's Preferences file before
 	 * launch. Needs a persistent context (`user_data_dir`). */
 	chromium_prefs?: Record<string, any>;
-	/** Camoufox's option; throws NotImplementedError. */
+	/** Camoucat's option; throws NotImplementedError. */
 	firefox_user_prefs?: Record<string, any>;
 	/** Proxy to use for the browser. A socks5:// proxy may carry a username
 	 * and password: the browser answers the proxy's RFC 1929 challenge with
@@ -2607,12 +2607,12 @@ async function buildLaunchOptions({
 	}
 	if (ff_version !== undefined && ff_version !== null) {
 		throw new NotImplementedError(
-			"ff_version is Camoufox's option. Use chrome_version (a Chromium milestone).",
+			"ff_version is Camoucat's option. Use chrome_version (a Chromium milestone).",
 		);
 	}
 	if (fingerprint_preset === true) {
 		throw new ValueError(
-			"fingerprint_preset=True picks a bundled preset, and Camouwolf bundles none: Camoufox's " +
+			"fingerprint_preset=True picks a bundled preset, and Camouwolf bundles none: Camoucat's " +
 				"presets are recorded from Firefox. Pass a preset recorded from Chrome as a dict, or leave " +
 				"it unset to draw an fpgen fingerprint.",
 		);

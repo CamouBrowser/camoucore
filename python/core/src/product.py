@@ -3,15 +3,15 @@ What a launcher built on camoucore is: its name, and the engine it drives.
 
 Nothing in camoucore names a launcher. A module that needs a launcher's name
 (its environment variables, its CLI in a message) takes its Product, so
-camoufox and camouwolf can both be imported in one process.
+camoucat and camouwolf can both be imported in one process.
 """
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Dict, Literal, Optional, Tuple
+from typing import Callable, Dict, Literal, Optional, Tuple
 
-from platformdirs import user_cache_dir
+from platformdirs import user_cache_dir, user_config_dir
 
 from ._warnings import register_internal
 
@@ -54,25 +54,54 @@ CHROMIUM = Engine(
 
 @dataclass(frozen=True)
 class Product:
-    # Distribution, CLI, cache and environment-variable name: 'camoufox'.
+    # Distribution, CLI, cache and environment-variable name: 'camoucat'.
     name: str
-    # How messages name it: 'Camoufox'.
+    # How messages name it: 'Camoucat'.
     title: str
     engine: Engine
     # The launcher's package directory. Warnings raised from inside it point at
     # the user's call instead.
     package: Path
-    # Other names the launcher is published under, each a package of its own
-    # (camoucore.<alias>, camoucore/<alias> in npm) that is this launcher's
-    # modules under that name, with a browser repository wrapper of its own.
+    # The names the launcher had before ('camoufox'), still accepted: each is a
+    # package of its own (camoucore.<alias>, camoucore/<alias> in npm) that is
+    # this launcher under that name, with a browser repository wrapper of its
+    # own, and whatever is named after the launcher (an environment variable,
+    # the install and config folders, a build's binary and app bundle) is still
+    # found under it, the new name first.
     aliases: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         register_internal(self.package)
 
     @property
+    def names(self) -> Tuple[str, ...]:
+        """The launcher's name, then its aliases."""
+        return (self.name, *self.aliases)
+
+    @property
+    def alias_products(self) -> Tuple['Product', ...]:
+        """The launcher under each alias: what a build made before the rename
+        is named after (its binary, its app bundle)."""
+        return tuple(replace(self, name=alias, title=alias.title(), aliases=()) for alias in self.aliases)
+
+    def _user_dir(self, base: Callable[[str], str]) -> Path:
+        """The launcher's folder under `base`: its own name's, unless that does
+        not exist and an alias's does, so an install made before a rename is
+        still found and used."""
+        for name in self.names:
+            if Path(base(name)).exists():
+                return Path(base(name))
+        return Path(base(self.name))
+
+    @property
     def cache_dir(self) -> Path:
-        return Path(user_cache_dir(self.name))
+        """Where the browser is installed (_user_dir)."""
+        return self._user_dir(user_cache_dir)
+
+    @property
+    def config_dir(self) -> Path:
+        """Where the user's defaults file is (_user_dir)."""
+        return self._user_dir(user_config_dir)
 
     @property
     def launch_files(self) -> Dict[str, str]:
@@ -82,11 +111,18 @@ class Product:
 
     @property
     def mac_app(self) -> str:
-        """The app bundle a macOS build installs: Camoufox.app."""
+        """The app bundle a macOS build installs: Camoucat.app."""
         return f'{self.title}.app'
 
     def env_var(self, key: str) -> str:
+        """The environment variable `key` under the launcher's name: CAMOUCAT_<key>."""
         return f'{self.name.upper()}_{key}'
 
     def getenv(self, key: str) -> Optional[str]:
-        return os.environ.get(self.env_var(key))
+        """The environment variable `key`, under the launcher's name or, when
+        that is not set, an alias's (CAMOUFOX_<key>)."""
+        for name in self.names:
+            value = os.environ.get(f'{name.upper()}_{key}')
+            if value is not None:
+                return value
+        return None

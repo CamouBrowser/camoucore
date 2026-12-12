@@ -152,7 +152,7 @@ export class NotImplementedError extends Error {
  */
 
 /** The launcher's browser is not installed. Each launcher throws its own
- *  subclass, named for it (CamoufoxNotInstalled, ...). */
+ *  subclass, named for it (CamoucatNotInstalled, ...). */
 export class BrowserNotInstalled extends FileNotFoundError {
 	constructor(message?: string) {
 		super(message ?? "The browser is not installed.");

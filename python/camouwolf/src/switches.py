@@ -1,6 +1,6 @@
 """Chromium command-line hygiene.
 
-Camoufox has no counterpart: Firefox's automation surface is Juggler, compiled
+Camoucat has no counterpart: Firefox's automation surface is Juggler, compiled
 in. Chromium's is the command line, which holds three kinds of problem:
 
 1. Switches that mark the process as automated (`--enable-automation`, which

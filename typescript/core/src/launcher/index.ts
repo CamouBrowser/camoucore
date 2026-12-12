@@ -1,5 +1,5 @@
 /**
- * The launcher code camoufox and camouwolf share. TypeScript twin of
+ * The launcher code camoucat and camouwolf share. TypeScript twin of
  * python/core/src/launcher/, whose __init__.py says how it is built: code
  * here never names a launcher; what differs comes from the launcher's
  * Product, from hooks into its own modules passed to a binding class, or

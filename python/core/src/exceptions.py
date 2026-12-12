@@ -138,7 +138,7 @@ class FpgenModelError(RuntimeError):
 class BrowserNotInstalled(FileNotFoundError):
     """
     Raised when the launcher's browser is not installed. Each launcher raises
-    its own subclass, named for it (CamoufoxNotInstalled, ...).
+    its own subclass, named for it (CamoucatNotInstalled, ...).
     """
 
     ...

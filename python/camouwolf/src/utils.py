@@ -699,7 +699,7 @@ _LAUNCH_OPTIONS = '_camouwolf_launch_options'
 # TCP there, with no UDP at all.
 WEBRTC_BLOCK_SWITCH = '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'
 
-# Camoufox's NewContext options that would name another browser build than the
+# Camoucat's NewContext options that would name another browser build than the
 # one running, which every context shares.
 OTHER_BUILD_OPTIONS = ('preset', 'ff_version', 'chrome_version')
 
@@ -722,7 +722,7 @@ def keeps_ipv6(geo_config: Dict[str, Any], geoip_db: Optional[str], i_know_what_
 
 def refuse_context_options(context_kwargs: Dict[str, Any]) -> None:
     """Raise for a NewContext option a context cannot take: NotImplementedError
-    for a Camoufox one naming another browser build than the one every context
+    for a Camoucat one naming another browser build than the one every context
     runs in, IncoherentIdentity for one its pages would contradict."""
     for option in OTHER_BUILD_OPTIONS:
         if context_kwargs.get(option) is not None:
@@ -1034,7 +1034,7 @@ _PRESET_KEYS = {
 
 
 def preset_identity(preset: Dict[str, Any]) -> PresetIdentity:
-    """The OS, GPU and recorded values of a Camoufox-format preset recorded
+    """The OS, GPU and recorded values of a Camoucat-format preset recorded
     from Chrome. Its user agent names only the OS: the version is the binary's."""
     if not isinstance(preset, dict):
         raise ValueError(f'fingerprint_preset must be a dict, not {type(preset).__name__}')
@@ -1694,7 +1694,7 @@ def launch_options(
         fingerprint (Optional[Dict[str, Any]]):
             An fpgen Chrome fingerprint to use instead of drawing one.
         fingerprint_preset (Optional[Union[bool, Dict[str, Any]]]):
-            A device recorded from real Chrome, in Camoufox's preset format:
+            A device recorded from real Chrome, in Camoucat's preset format:
             {"navigator": {"userAgent", "hardwareConcurrency", "maxTouchPoints"},
             "screen": {"width", "height", "colorDepth", "availWidth",
             "availHeight", "devicePixelRatio"}, "webgl": {"unmaskedVendor",
@@ -1705,14 +1705,14 @@ def launch_options(
             Chromium milestone to claim. Defaults to the browser's own; another
             one disagrees with what the binary can do, and warns.
         ff_version (Optional[int]):
-            Camoufox's option; raises NotImplementedError naming chrome_version.
+            Camoucat's option; raises NotImplementedError naming chrome_version.
         headless (Optional[bool]):
             Whether to run Chromium's own headless mode. Defaults to False.
             On Linux, passing headless='virtual' to Camouwolf, AsyncCamouwolf or
             launch_server runs a headed browser on Xvfb, and
             headless='virtual-gpu' on a headless Xorg server bound to one GPU.
         main_world_eval (Optional[bool]):
-            Accepted for Camoufox compatibility. Playwright evaluates in the
+            Accepted for Camoucat compatibility. Playwright evaluates in the
             page's main world on Chromium, with or without the "mw:" prefix,
             which JavaScript reads as a label.
         allow_addon_new_tab (Optional[bool]):
@@ -1729,7 +1729,7 @@ def launch_options(
             before launch. Needs a persistent context (`user_data_dir`);
             without one it raises ValueError.
         firefox_user_prefs (Optional[Dict[str, Any]]):
-            Camoufox's option; raises NotImplementedError naming chromium_prefs and args.
+            Camoucat's option; raises NotImplementedError naming chromium_prefs and args.
         proxy (Optional[Dict[str, str]]):
             Proxy to use for the browser.
             Note: If geoip is True, a request will be sent through this proxy to find the target IP.
@@ -1803,10 +1803,10 @@ def launch_options(
             'Chromium preferences in `chromium_prefs` together with persistent_context=True and a user_data_dir.'
         )
     if ff_version is not None:
-        raise NotImplementedError("ff_version is Camoufox's option. Use chrome_version (a Chromium milestone).")
+        raise NotImplementedError("ff_version is Camoucat's option. Use chrome_version (a Chromium milestone).")
     if fingerprint_preset is True:
         raise ValueError(
-            'fingerprint_preset=True picks a bundled preset, and Camouwolf bundles none: Camoufox\'s '
+            'fingerprint_preset=True picks a bundled preset, and Camouwolf bundles none: Camoucat\'s '
             'presets are recorded from Firefox. Pass a preset recorded from Chrome as a dict, or leave '
             'it unset to draw an fpgen fingerprint.'
         )

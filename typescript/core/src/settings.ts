@@ -10,14 +10,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { userConfigDir } from "./host.js";
 import type { Product } from "./product.js";
 
-/** Where a user's own defaults live: `<NAME>_DEFAULTS`, or the user config directory. */
+/**
+ * Where a user's own defaults live: `<NAME>_DEFAULTS`, or the user config
+ * directory (Product.configDir: a folder under an alias, made before a
+ * rename, is still read).
+ */
 export function userDefaultsPath(product: Product): string {
 	const override = product.getenv("DEFAULTS");
 	if (override) return override.replace(/^~(?=$|[\\/])/, os.homedir());
-	return path.join(userConfigDir(product.name), "defaults.json");
+	return path.join(product.configDir, "defaults.json");
 }
 
 function read(file: string): Record<string, unknown> {

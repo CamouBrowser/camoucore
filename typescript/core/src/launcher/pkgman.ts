@@ -629,8 +629,16 @@ export class Pkgman {
 	 */
 	ensureBrowserProfileDir = (
 		env?: Record<string, unknown>,
+		executable?: string,
 	): string | undefined => {
 		if (this.osName !== "lin") return undefined;
+		// Named after the build: a build made before a rename, whose executable
+		// has an alias's name, probes the alias's.
+		const base = executable ? path.basename(executable) : undefined;
+		const product =
+			this.products.find(
+				(p) => base === p.name || base === p.launchFiles.lin,
+			) ?? this.product;
 
 		const environment = env ?? process.env;
 		const configuredHome = environment.HOME;
@@ -639,10 +647,7 @@ export class Pkgman {
 			: os.homedir();
 		const profileDir = path.join(
 			home,
-			this.product.engine.linuxProfileDir.replaceAll(
-				"{name}",
-				this.product.name,
-			),
+			product.engine.linuxProfileDir.replaceAll("{name}", product.name),
 		);
 		if (fs.existsSync(profileDir) && fs.statSync(profileDir).isDirectory()) {
 			return profileDir;
@@ -1073,11 +1078,30 @@ export class Pkgman {
 		);
 	};
 
+	/** The launcher, then the launcher under each alias. */
+	get products(): Product[] {
+		return [this.product, ...this.product.aliasProducts];
+	}
+
+	/**
+	 * What the build at `root` is named after: the launcher, or, for a build
+	 * made before a rename, the alias whose executable it has.
+	 */
+	buildProduct(root: string): Product {
+		return (
+			this.products.find((product) =>
+				fs.existsSync(
+					this.inBuild(root, product.launchFiles[this.osName], product),
+				),
+			) ?? this.product
+		);
+	}
+
 	/** `file` in the build at `root`: in the app bundle's Contents/Resources on macOS. */
-	private inBuild(root: string, file: string): string {
-		return this.osName === "mac"
-			? path.resolve(root, this.product.macApp, "Contents", "Resources", file)
-			: path.join(root, file);
+	private inBuild(root: string, file: string, product?: Product): string {
+		if (this.osName !== "mac") return path.join(root, file);
+		const app = (product ?? this.buildProduct(root)).macApp;
+		return path.resolve(root, app, "Contents", "Resources", file);
 	}
 
 	/** Get the path to a file in the active browser directory. */
@@ -1087,14 +1111,17 @@ export class Pkgman {
 	 * Get the path to the browser executable.
 	 */
 	launchPath = (browserPath?: string): string => {
-		const launchFile = this.launchFiles[this.osName];
-		const execPath = browserPath
-			? this.inBuild(browserPath, launchFile)
-			: this.getPath(launchFile);
+		const root = browserPath ?? this.browserPath();
+		const product = this.buildProduct(root);
+		const execPath = this.inBuild(
+			root,
+			product.launchFiles[this.osName],
+			product,
+		);
 
 		if (!fs.existsSync(execPath)) {
 			throw new this.hooks.notInstalled(
-				`${this.product.title} is not installed at ${browserPath ?? this.browserPath()}. ` +
+				`${this.product.title} is not installed at ${root}. ` +
 					`Please run \`${this.product.name} fetch\` to install.`,
 			);
 		}

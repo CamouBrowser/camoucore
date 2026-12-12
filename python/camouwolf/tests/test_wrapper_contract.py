@@ -4,7 +4,7 @@ and `camouwolf` on the command line keep meaning what they meant before the
 launcher moved into camoucore. This builds that wrapper exactly as documented,
 in a temporary directory, and checks it.
 
-The twin is python/camoufox/tests/test_wrapper_contract.py.
+The twin is python/camoucat/tests/test_wrapper_contract.py.
 """
 
 import json
