@@ -1,4 +1,4 @@
-"""The async API's context manager every launcher's (AsyncCamoufox(), ...) is,
+"""The async API's context manager every launcher's (AsyncCamoucat(), ...) is,
 and the lock that keeps two launches on one driver from interleaving their
 CPU pinning."""
 

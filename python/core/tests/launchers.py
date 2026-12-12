@@ -57,7 +57,8 @@ def bind(tmp_path, name, engine):
     (package / 'browser-pin.json').write_text('{}')
     (package / 'warnings.yml').write_text('{}')
     (package / f'{name}.defaults.json').write_text('{"headless": false}\n')
-    product = Product(name, name.title(), engine, package=package)
+    # A launcher renamed from old<name>: what an install made under that name has is still found.
+    product = Product(name, name.title(), engine, package=package, aliases=(f'old{name}',))
 
     class RepoConfig(core.RepoConfig):
         data_dir = package

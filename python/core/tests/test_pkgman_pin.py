@@ -128,13 +128,17 @@ def test_a_missing_paired_build_is_reported_as_not_installed_not_outdated(launch
         launcher.pkgman.browser_path(download_if_missing=False)
 
 
+@pytest.mark.parametrize("old", [False, True], ids=["new-name", "old-name"])
 @pytest.mark.parametrize("os_name", ["lin", "win", "mac"])
-def test_the_selected_build_launches_its_engines_executable(launcher, monkeypatch, os_name):
-    """`browser=` resolves the named install's executable, where its engine keeps it."""
+def test_the_selected_build_launches_its_engines_executable(launcher, monkeypatch, os_name, old):
+    """`browser=` resolves the named install's executable, where its engine
+    keeps it, under the launcher's name or, for a build made before a rename,
+    its old name."""
     root = _setup(launcher, pin=PIN, installed=["152.0.4-beta.31"], config={})
     monkeypatch.setattr(launcher.pkgman, "os_name", os_name)
     build = root / "browsers" / "official" / "152.0.4-beta.31"
-    title, name = launcher.product.title, launcher.name
+    product = launcher.product.alias_products[0] if old else launcher.product
+    title, name = product.title, product.name
     executable = {
         "lin": {"firefox": f"{name}-bin", "chromium": name}[launcher.product.engine.name],
         "win": f"{name}.exe",

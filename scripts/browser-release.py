@@ -53,13 +53,17 @@ from camou_browser_ci import pair  # noqa: E402
 # Every part of python/ with a repos.yml (AGENTS.md, "Adding a launcher").
 PYTHON = ROOT / 'python'
 LAUNCHERS = tuple(sorted(p.parents[1].name for p in PYTHON.glob('*/src/repos.yml')))
-# The browser binary in a release, for a launcher whose binary is not named
-# after it (a Firefox build ships <name>-bin, for one).
-EXECUTABLES: dict = {"camoufox": "camoufox-bin"}
+# A launcher's earlier names (its Product.aliases): a release made before the
+# rename names its asset, and the binary in it, after one of them.
+ALIASES: dict = {"camoucat": ("camoufox",)}
+# The browser binary in a release, by the name its asset carries, for a
+# launcher whose binary is not named after it (a Firefox build ships
+# <name>-bin, for one).
+EXECUTABLES: dict = {"camoucat": "{name}-bin"}
 # launcher: (the artifact its browser repository's CI uploads the Linux x86_64
 # build as, already staged with everything its own test jobs launch it with;
 # the archive inside, a release zip or a .tar.zst of the build's directory)
-BUILDS = {'camoufox': ('camoufox-dist', 'camoufox-dist.tar.zst'),
+BUILDS = {'camoucat': ('camoufox-dist', 'camoufox-dist.tar.zst'),
           'camouwolf': ('CamouwolfBuilds-linux-x86_64', 'camouwolf-*-lin.x86_64.zip')}
 # v158.0.8127.36-alpha.1
 TAG_RE = re.compile(r'^v(?P<version>[^-]+)-(?P<prefix>[a-z]+)\.(?P<n>\d+)$')
@@ -92,14 +96,20 @@ def newest_release(launcher: str) -> dict:
         if release.get('draft') or not match:
             continue
         version, build = match['version'], f"{match['prefix']}.{match['n']}"
-        asset = f'{launcher}-{version}-{build}-lin.x86_64.zip'
         urls = {a['name']: a['browser_download_url'] for a in release.get('assets', [])}
-        if asset not in urls:
-            continue
-        return {'tag': release['tag_name'], 'repo': repo, 'version': version, 'build': build,
-                'prerelease': str(bool(release.get('prerelease'))).lower(),
-                'asset': asset, 'url': urls[asset], 'sha256_url': urls.get(f'{asset}.sha256', '')}
+        for name in (launcher, *ALIASES.get(launcher, ())):
+            asset = f'{name}-{version}-{build}-lin.x86_64.zip'
+            if asset in urls:
+                return {'tag': release['tag_name'], 'repo': repo, 'version': version, 'build': build,
+                        'prerelease': str(bool(release.get('prerelease'))).lower(), 'asset': asset,
+                        'url': urls[asset], 'executable': executable(launcher, name),
+                        'sha256_url': urls.get(f'{asset}.sha256', '')}
     sys.exit(f'{repo} has no release with a Linux x86_64 {launcher} build')
+
+
+def executable(launcher: str, name: str) -> str:
+    """The browser binary in a build of `launcher` named `name` (an alias for one made before a rename)."""
+    return EXECUTABLES.get(launcher, '{name}').format(name=name)
 
 
 def resolve(launcher: str) -> dict:
@@ -110,8 +120,9 @@ def resolve(launcher: str) -> dict:
     except (pair.BuildUnavailable, ValueError) as err:
         sys.exit(f'::error file={pair.browser_ref_path(launcher)}::{err}')
     if found['source'] == 'build':
-        found['archive'] = archive
-    return {**found, 'executable': EXECUTABLES.get(launcher, launcher)}
+        # A browser pull request's build is named after the launcher.
+        found = {**found, 'archive': archive, 'executable': executable(launcher, launcher)}
+    return found
 
 
 def stamp(launcher: str, repo: str, tag: str) -> Path:

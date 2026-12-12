@@ -1,4 +1,4 @@
-"""The sync API's context manager every launcher's (Camoufox(), ...) is."""
+"""The sync API's context manager every launcher's (Camoucat(), ...) is."""
 
 from typing import Any, Dict, Optional, Union
 

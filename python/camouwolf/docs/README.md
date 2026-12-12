@@ -8,7 +8,7 @@
 
 `camouwolf` drives the Camouwolf browser, a patched Chromium, through
 Playwright. It is the Chromium counterpart of
-[Camoufox](https://github.com/daijro/camoufox)'s Python launcher and keeps its
+[Camoucat](https://github.com/daijro/camoufox)'s Python launcher and keeps its
 API: on every launch it draws a Chrome device identity from
 [fpgen](https://github.com/scrapfly/fingerprint-generator), a model of
 real-world traffic, checks that the parts agree with each other, and hands it
@@ -35,7 +35,7 @@ from the release pinned in `python/camouwolf/src/data/ubo.json`).
 
 The parts that do not depend on the browser engine -- locales, GeoIP, proxy
 lookup, the fpgen model pin, the virtual display -- come from
-[camoucore](https://github.com/CamouBrowser/camoucore), which the Camoufox
+[camoucore](https://github.com/CamouBrowser/camoucore), which the Camoucat
 launcher shares. The GeoIP database and the fpgen model are therefore one copy
 per machine, whichever launcher fetched them.
 
@@ -67,13 +67,13 @@ instance you own, and `launch_options(...)` returns the options for
 | `screen`, `window` | Constrain the drawn screen (`camouwolf.fingerprints.Screen`); fix the outer window size. |
 | `fingerprint` | An fpgen Chrome fingerprint to use instead of drawing one. |
 | `webgl_config` | A `(vendor, renderer)` pair fpgen has recorded from Chrome on `os`; the identity is drawn from a machine with that GPU. |
-| `fingerprint_preset` | A device recorded from real Chrome, in Camoufox's preset format (user agent, cores, touch points, screen, GPU, timezone); the rest is drawn from a machine fpgen recorded with that GPU. |
+| `fingerprint_preset` | A device recorded from real Chrome, in Camoucat's preset format (user agent, cores, touch points, screen, GPU, timezone); the rest is drawn from a machine fpgen recorded with that GPU. |
 | `cpu` | `{"arch": "x86" \| "arm", "manufacturer": "intel" \| "amd" \| "apple" \| "qualcomm"}`, either key optional. Narrows the drawn machine: the GPU it comes with, the OS, and `userAgentData`'s architecture; a CPU no machine has with the GPU raises `ValueError`. The drawn CPU also sets `cpu:identity`, so Skia and Opus compute as that CPU does (0048); an x86 identity on an ARM host can only be the host's arithmetic and warns. |
 | `config` | Config keys set directly; they win over drawn values. An unknown key raises `UnknownProperty`. |
 | `locale` | The UI and `Intl` locale (`--lang`), `navigator.languages`, and the `Accept-Language` header. One locale claims Chrome's default list for it (`de-DE` is `de-DE, de, en-US, en`); a non-persistent context serves that default for the first of a longer list, as Chrome does off the record. The identity is drawn from a machine set up in that language where fpgen records one, so its voices and fonts follow it; with `geoip`, the place's language does the same. |
 | `geoip`, `proxy` | `geoip=True` (or an IP) sets the timezone, locale and geolocation from the exit IP. A SOCKS5 proxy's `username` and `password` go to the browser in its config, not on the command line. Without a proxy, the browser behaves as on an IPv4-only network unless this host's IPv6 address geolocates to the same place, so a site reached over IPv6 cannot see an address elsewhere. |
 | `headless` | `True` (Chromium headless), `False`, `"virtual"` (headed on Xvfb), `"virtual-gpu"` (headed on a headless Xorg bound to `gpu`; `require_gpu`). |
-| `humanize` | `True`, or a dict of [myuri](https://pypi.org/project/myuri/) engines per channel, plus an integer `seed` and myuri's `settings` (the seed draws one person around them; `{"variation": 0}` plays them as given). Runs in the driver, as in Camoufox. |
+| `humanize` | `True`, or a dict of [myuri](https://pypi.org/project/myuri/) engines per channel, plus an integer `seed` and myuri's `settings` (the seed draws one person around them; `{"variation": 0}` plays them as given). Runs in the driver, as in Camoucat. |
 | `fonts`, `custom_fonts_only` | Extra font families to report installed; or only those. |
 | `addons`, `exclude_addons` | Unpacked extension directories; `DefaultAddons.UBO` is uBlock Origin Lite. Extensions run only with `persistent_context=True`: Chromium runs none in the incognito-like contexts of a non-persistent launch (the launch warns). |
 | `block_images`, `block_webrtc`, `block_webgl`, `enable_cache` | As named. `enable_cache` is on by default; `False` leaves the browser with no usable HTTP cache, which a page can see. `block_webrtc` keeps WebRTC to TCP through the proxy. Without it, a proxied launch's WebRTC looks like a machine's at the proxy's exit: UDP goes through a SOCKS5 proxy's relay and through no other proxy, and with `geoip` its address is the exit's. |
@@ -88,7 +88,7 @@ instance you own, and `launch_options(...)` returns the options for
 | `executable_path` | A specific build; `CAMOUWOLF_EXECUTABLE_PATH` does the same. |
 | `passthrough` | Launch as this machine, with nothing spoofed ([Passthrough](#passthrough)). |
 | `telemetry` | `False` sends no telemetry ([Telemetry](#telemetry)). |
-| `persistent_context`, `from_options`, `debug`, `i_know_what_im_doing` | As in Camoufox. `debug` also sends Chromium's log to stderr, and prints the config with proxy passwords masked. |
+| `persistent_context`, `from_options`, `debug`, `i_know_what_im_doing` | As in Camoucat. `debug` also sends Chromium's log to stderr, and prints the config with proxy passwords masked. |
 
 ### How the identity reaches the browser
 
@@ -156,7 +156,7 @@ raises.
 
 Camouwolf sends anonymous counts of how pages behind anti-bot systems treated
 each launch, to publish proxy providers' success rates (against no proxy, by
-release, cross-OS or not) on the Camoufox website.
+release, cross-OS or not) on the Camoucat website.
 
 - **Collected:** per anti-bot provider (Cloudflare, Turnstile, DataDome,
   Akamai, PerimeterX, Kasada, Imperva, AWS WAF, hCaptcha, reCAPTCHA, Arkose
@@ -173,16 +173,16 @@ release, cross-OS or not) on the Camoufox website.
 
 A failure in telemetry never fails a launch or a page.
 
-### Differences from Camoufox
+### Differences from Camoucat
 
-| Camoufox | Camouwolf |
+| Camoucat | Camouwolf |
 |---|---|
 | `firefox_user_prefs` | Raises `NotImplementedError`; use `args`, or `chromium_prefs` with a persistent context. |
 | `ff_version` | Raises `NotImplementedError`; use `chrome_version`. |
 | `fingerprint_preset=True` picks a bundled Firefox preset | Raises `ValueError`: no Chrome presets are bundled. A preset dict works. |
-| `cpu` | As in Camoufox, except that a Linux identity has no `arm` CPU: fpgen records no Chrome on Linux ARM. |
+| `cpu` | As in Camoucat, except that a Linux identity has no `arm` CPU: fpgen records no Chrome on Linux ARM. |
 | `showcursor` draws the pointer | `show_cursor` shows where clicks land, not where the pointer is: Chromium's DevTools click visualization. |
-| `memorysaver` | Not ported: Camoufox removed it. |
+| `memorysaver` | Not ported: Camoucat removed it. |
 | `main_world_eval` | Accepted, nothing to enable: Playwright evaluates in the main world on Chromium, and an isolated-world `evaluate` is not available. |
 | `addons` take `.xpi`-style extracted Firefox addons; uBlock Origin is bundled | Unpacked Chrome extensions; uBlock Origin Lite, installed by `camouwolf fetch`. |
 | `NewContext()` draws an identity per context | The same, on the browser's OS, screen, window and core count. `preset`, `ff_version` and `chrome_version` raise `NotImplementedError`: every context runs the browser's own build. |
@@ -219,5 +219,5 @@ CLI.
 
 ## License
 
-MIT. Derived from the Camoufox Python launcher by daijro and the Camoufox
+MIT. Derived from the Camoufox Python launcher by daijro and the Camoucat
 contributors; see [LICENSE](https://github.com/CamouBrowser/camoucore/blob/main/python/LICENSE).

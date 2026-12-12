@@ -7,13 +7,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 # One distribution: the core and every launcher built on it, as subpackages
-# (camoucore.camoufox, camoucore.camouwolf). The `camoufox` and `camouwolf`
-# names, their import packages and console scripts belong to the browser
-# repositories' wrapper packages, which pin exactly one release of this one
-# (RELEASING.md, "The wrapper packages").
+# (camoucore.camoucat, camoucore.camouwolf). The `camoucat`, `camoufox` and
+# `camouwolf` names, their import packages and console scripts belong to the
+# browser repositories' wrapper packages, which pin exactly one release of
+# this one (RELEASING.md, "The wrapper packages").
 name = "camoucore"
 version = "0.7.0"
-description = "The Camoufox and Camouwolf launchers and the core they share"
+description = "The Camoucat (formerly Camoufox) and Camouwolf launchers and the core they share"
 authors = [{ name = "JWriter20" }, { name = "daijro", email = "daijro.dev@gmail.com" }]
 license = "MIT"
 license-files = ["LICENSE"]
@@ -58,15 +58,15 @@ dependencies = [
     "inquirer",
     "fpgen>=1.3.0,<2.0.0",
     # Keep a ceiling. Every Playwright minor is free to change Juggler (1.61
-    # added Juggler params camoufox's protocol schema had to learn),
+    # added Juggler params camoucat's protocol schema had to learn),
     # camouwolf.switches restates the --disable-features list of Playwright's
     # Chromium launch (Chromium reads only the last one), and both launchers'
     # server modules import playwright._impl._driver, a private API with no
     # compat guarantee. Bump deliberately, with a run of `make -C browser tests`
-    # in camoufox and a check of chromiumSwitches against
+    # in the camoufox browser repository and a check of chromiumSwitches against
     # switches.PLAYWRIGHT_DISABLED_FEATURES.
     "playwright<1.63",
-    # camoufox reads the platform from a user agent with it.
+    # camoucat reads the platform from a user agent with it.
     "ua_parser",
     # humanize's default engine. Pinned: a seed must plan the same input in
     # Python and TypeScript, and in every install of one release.
@@ -84,13 +84,13 @@ Repository = "https://github.com/CamouBrowser/camoucore"
 # from the wheel, which the release's wheel check catches.
 # camouwolf/src/data/ holds JSON only, but Python can import any folder, so
 # setuptools wants it listed too.
-packages = ["camoucore", "camoucore.launcher", "camoucore.camoufox", "camoucore.camoucat", "camoucore.camouwolf", "camoucore.camouwolf.data"]
+packages = ["camoucore", "camoucore.launcher", "camoucore.camoucat", "camoucore.camoufox", "camoucore.camouwolf", "camoucore.camouwolf.data"]
 
 [tool.setuptools.package-dir]
 "camoucore" = "core/src"
-"camoucore.camoufox" = "camoufox/src"
-# Camoufox under the name it is moving to (camoucore.launcher.alias).
 "camoucore.camoucat" = "camoucat/src"
+# Camoucat under its name before the rename (camoucore.launcher.alias).
+"camoucore.camoufox" = "camoufox/src"
 "camoucore.camouwolf" = "camouwolf/src"
 
 [tool.setuptools.package-data]
@@ -98,7 +98,7 @@ packages = ["camoucore", "camoucore.launcher", "camoucore.camoufox", "camoucore.
 "*" = ["*.json", "*.yml", "*.xml", "*.js", "py.typed"]
 
 [tool.pytest.ini_options]
-# Each suite runs on its own (pytest core/tests, camoufox/tests,
+# Each suite runs on its own (pytest core/tests, camoucat/tests,
 # camouwolf/tests): each has its own conftest and imports its sibling test
 # modules by name. conftest.py checks that camoucore is this checkout's
 # editable install.

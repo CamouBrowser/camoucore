@@ -1,6 +1,18 @@
-"""Camoucat, the name Camoufox is moving to: camoucore.camoufox under it
-(camoucore.launcher.alias)."""
+from .addons import DefaultAddons
+from .async_api import AsyncCamoucat, AsyncCamoufox, AsyncNewBrowser, AsyncNewContext
+from .sync_api import Camoucat, Camoufox, NewBrowser, NewContext
+from .utils import launch_options
 
-from camoucore.launcher.alias import alias
-
-alias(globals(), "camoucore.camoufox")
+__all__ = [
+    "Camoucat",
+    "NewBrowser",
+    "NewContext",
+    "AsyncCamoucat",
+    "AsyncNewBrowser",
+    "AsyncNewContext",
+    "DefaultAddons",
+    # Their names before Camoufox became Camoucat.
+    "Camoufox",
+    "AsyncCamoufox",
+    "launch_options",
+]

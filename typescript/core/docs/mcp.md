@@ -1,7 +1,7 @@
 # The MCP server (`camoucore/mcp`)
 
 An [MCP](https://modelcontextprotocol.io) server that lets an agent drive a
-Camoufox or Camouwolf browser. The agent reads each page as an accessibility
+Camoucat or Camouwolf browser. The agent reads each page as an accessibility
 tree with a ref on every element and acts on those refs; input goes through
 the launcher's `humanize` engines, so it moves, types and scrolls like a
 person. It types passwords and one-time codes it is never shown, and hands
@@ -19,7 +19,7 @@ npx -y camouwolf fetch
 npx -y camouwolf mcp
 ```
 
-`npx camoufox mcp` drives Camoufox the same way. A launcher of your own is
+`npx camoucat mcp` drives Camoucat the same way. A launcher of your own is
 served with `serve()` from `camoucore/mcp`, given a module that exports
 `PRODUCT` and `NewBrowser`.
 
@@ -124,7 +124,7 @@ under `~/.mozilla/firefox/`, or `~/snap/firefox/common/.mozilla/firefox/` for
 the snap; `about:profiles` shows it):
 
 ```bash
-npx camoufox mcp --profile ~/.mozilla/firefox/abcd1234.default-release
+npx camoucat mcp --profile ~/.mozilla/firefox/abcd1234.default-release
 ```
 
 - **Each session runs on a private copy,** made when it opens and deleted when
@@ -136,7 +136,7 @@ npx camoufox mcp --profile ~/.mozilla/firefox/abcd1234.default-release
   needs.
 - **Use `passthrough` with it.** Sites know that profile with this machine's
   fingerprint; a drawn one on the same cookies is a mismatch they can see.
-- The profile must be the launcher's engine: a Firefox profile for camoufox,
+- The profile must be the launcher's engine: a Firefox profile for camoucat,
   a Chromium one for camouwolf.
 
 ## Uploads
@@ -148,7 +148,7 @@ absolute path or a link, is refused, and refused before it is looked at, so the
 agent never learns what exists elsewhere.
 
 ```bash
-npx camoufox mcp --uploads ~/agent-uploads
+npx camoucat mcp --uploads ~/agent-uploads
 ```
 
 ## Allowed domains

@@ -12,7 +12,7 @@ the installed one):
 
   * every public submodule of camoucore.<launcher> is the same module object as
     <launcher>.<module>, and `<launcher>` exports what camoucore.<launcher> does
-    (for a launcher's alias, such as camoucat, the launcher's modules);
+    (for a launcher's old name, such as camoufox, the launcher's modules);
   * the wrapper package holds no module but its __init__ and __main__;
   * the pin the launcher reads is the wrapper's <launcher>_pin/browser-pin.json,
     or the same pin from the wrapper of another of its names installed beside
@@ -20,6 +20,10 @@ the installed one):
   * `<launcher> --help` and `python -m <launcher> --help` run camoucore's CLI;
   * --exact-camoucore: the installed camoucore is the release the wrapper pins
     (a ci/driver-ref install is a camoucore ref, whatever its version);
+  * a launcher's old name (camoufox, now camoucat): its wrapper depends on the
+    new name's at exactly its own version instead of on camoucore, ships no
+    pin (the new name's wrapper does), and importing or running it warns
+    once that the launcher has a new name;
   * --npm-dir DIR: in a project with the npm wrapper and camoucore installed,
     `<launcher>` exports exactly camoucore/<launcher>, the wrapper's pin wins,
     `<launcher> --help` runs and `<launcher> mcp` reaches the MCP server;
@@ -42,23 +46,25 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 from typing import List, Optional
 
 LAUNCHER = ""
 IMPL = ""
-PIN_PACKAGE = ""
+# A warning that the launcher has a new name, as camoucore.launcher.alias words it.
+RENAMED = re.compile(r"Warning: \w+ is now \w+\.")
 
 
 def _set_launcher(name: str) -> None:
-    global LAUNCHER, IMPL, PIN_PACKAGE
-    LAUNCHER, IMPL, PIN_PACKAGE = name, f"camoucore.{name}", f"{name}_pin"
+    global LAUNCHER, IMPL
+    LAUNCHER, IMPL = name, f"camoucore.{name}"
 
 
 def public_modules(impl) -> List[str]:
     """Every camoucore.<launcher> module a user can import: no leading underscore, plus __version__.
 
-    For a launcher's alias (camoucore.camoucat, whose files are only its
+    For a launcher's old name (camoucore.camoufox, whose files are only its
     __init__ and __main__), the modules of the launcher it is.
     """
     launcher = importlib.import_module(importlib.import_module(f"{impl.__name__}.__version__").__package__)
@@ -70,9 +76,17 @@ def check_python(pin_tag: Optional[str], exact: bool, scratch: Path) -> List[str
     from importlib import metadata
 
     problems: List[str] = []
-    wrapper = importlib.import_module(LAUNCHER)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        wrapper = importlib.import_module(LAUNCHER)
     impl = importlib.import_module(IMPL)
     wrapper_dir = Path(wrapper.__file__).parent
+    # The launcher's name: another for an old name's wrapper.
+    current = importlib.import_module(f"{IMPL}.product").PRODUCT.name
+    renamed = current != LAUNCHER
+    warned = len([w for w in caught if RENAMED.search(f"Warning: {w.message}")])
+    if warned != (1 if renamed else 0):
+        problems.append(f"importing {LAUNCHER} warned of a rename {warned} times, expected {int(renamed)}")
 
     for name in public_modules(impl):
         try:
@@ -99,7 +113,10 @@ def check_python(pin_tag: Optional[str], exact: bool, scratch: Path) -> List[str
     browser_pin = importlib.import_module(f"{IMPL}.browser_pin")
     from importlib.resources import files
 
-    ours = Path(str(files(PIN_PACKAGE) / "browser-pin.json"))
+    # An old name's wrapper ships no pin: the wrapper it depends on does.
+    ours = Path(str(files(f"{current}_pin") / "browser-pin.json"))
+    if renamed and (wrapper_dir.parent / f"{LAUNCHER}_pin").exists():
+        problems.append(f"{LAUNCHER}_pin: an old name's wrapper ships no pin; {current}'s does")
     # The wrapper's pin wins when it names a build. An empty one (`{}`, the
     # repository's copy before the release stamps it) leaves the driver's own
     # pin in force when that names one (camoucore's browser_pin.pin_file).
@@ -115,9 +132,14 @@ def check_python(pin_tag: Optional[str], exact: bool, scratch: Path) -> List[str
             problems.append(f"the launcher's pin is {pin and pin.tag}, expected {pin_tag}")
 
     requires = metadata.requires(LAUNCHER) or []
+    if renamed:
+        want = f"{current}=={metadata.version(LAUNCHER)}"
+        if dependencies(requires) != [want]:
+            problems.append(f"{LAUNCHER} depends on {requires}; an old name's wrapper depends on {want} alone")
+        requires = metadata.requires(current) or []
     pinned = [r for r in requires if re.match(r"camoucore\s*\(?==", r)]
     if len(pinned) != 1:
-        problems.append(f"{LAUNCHER}'s metadata does not pin exactly one camoucore: {requires}")
+        problems.append(f"{current}'s metadata does not pin exactly one camoucore: {requires}")
     elif exact:
         want = re.search(r"==\s*([^\s);]+)", pinned[0])[1]
         if metadata.version("camoucore") != want:
@@ -136,6 +158,9 @@ def check_python(pin_tag: Optional[str], exact: bool, scratch: Path) -> List[str
         out = subprocess.run(cmd, cwd=scratch, env=env, capture_output=True, text=True)
         if out.returncode != 0 or "fetch" not in out.stdout:
             problems.append(f"`{what} --help` failed ({out.returncode}): {out.stderr.strip()[-400:]}")
+        elif len(RENAMED.findall(out.stderr)) != (1 if renamed else 0):
+            problems.append(f"`{what} --help` warned of a rename {len(RENAMED.findall(out.stderr))} times, "
+                            f"expected {int(renamed)}: {out.stderr.strip()[-400:]}")
     print(f"python: {LAUNCHER} {metadata.version(LAUNCHER)} -> camoucore {metadata.version('camoucore')}, "
           f"{len(public_modules(impl))} modules aliased, pin {ours}")
     return problems
@@ -148,6 +173,13 @@ def pin_names_build(path: Path) -> bool:
         return bool(json.loads(path.read_text()).get("tag"))
     except (OSError, ValueError, AttributeError):
         return False
+
+
+def dependencies(requires: List[str]) -> List[str]:
+    """A distribution's requirements outside its extras, without spaces or
+    parentheses: `camoucat (==1.0)` (poetry) and `camoucat==1.0` (setuptools)
+    are both `camoucat==1.0`."""
+    return [re.sub(r"[\s()]", "", r) for r in requires if not re.search(r";\s*extra\s*==", r)]
 
 
 def same_pin(read: Path, expected: Path) -> bool:
@@ -174,17 +206,25 @@ const wrapper = await import(launcher);
 const a = Object.keys(impl).sort(), b = Object.keys(wrapper).sort();
 if (JSON.stringify(a) !== JSON.stringify(b)) problems.push(`${launcher} exports differ from camoucore/${launcher}`);
 for (const k of a) if (wrapper[k] !== impl[k]) problems.push(`${launcher}.${k} is not camoucore/${launcher}'s`);
-const pin = require(`${launcher}/${launcher}_pin/browser-pin.json`);
+// The launcher's name: another for an old name's wrapper, which ships no pin
+// and depends on the new name's wrapper, which does.
+const { PRODUCT } = await import(`camoucore/${launcher}/product.js`);
+const name = PRODUCT.name, renamed = name !== launcher;
+const pin = require(`${name}/${name}_pin/browser-pin.json`);
 const { loadPin } = await import(`camoucore/${launcher}/browser-pin.js`);
 const read = loadPin();
 // The wrapper's pin wins when it names a build; an empty one leaves the driver's in force.
 if (pin.tag && read?.tag !== pin.tag) problems.push(`the launcher reads pin ${read?.tag}, the wrapper ships ${pin.tag}`);
 if (pinTag && pin.tag !== pinTag) problems.push(`the wrapper pins ${pin.tag}, expected ${pinTag}`);
-const ours = require(`${launcher}/package.json`), core = require("camoucore/package.json");
+const own = require(`${launcher}/package.json`), core = require("camoucore/package.json");
+const ours = renamed ? require(`${name}/package.json`) : own;
+if (renamed && JSON.stringify(own.dependencies) !== JSON.stringify({ [name]: own.version }))
+  problems.push(`${launcher} depends on ${JSON.stringify(own.dependencies)}; an old name's wrapper depends on ${name}@${own.version} alone`);
+if (renamed && own.exports?.[`./${launcher}_pin/browser-pin.json`]) problems.push(`${launcher} ships a pin; an old name's wrapper does not`);
 if (ours.dependencies?.camoucore !== core.version) problems.push(`camoucore ${core.version} is installed; the wrapper pins ${ours.dependencies?.camoucore}`);
 if (ours.peerDependencies?.["playwright-core"] !== core.peerDependencies?.["playwright-core"])
   problems.push(`playwright-core peer ${ours.peerDependencies?.["playwright-core"]} != camoucore's ${core.peerDependencies?.["playwright-core"]}`);
-console.log(JSON.stringify({ problems, wrapper: ours.version, camoucore: core.version, exports: a.length, pin: pin.tag ?? null }));
+console.log(JSON.stringify({ problems, wrapper: own.version, camoucore: core.version, exports: a.length, pin: pin.tag ?? null, renamed }));
 """
 
 
@@ -204,6 +244,9 @@ def check_npm(npm_dir: Path, pin_tag: Optional[str], exact: bool) -> List[str]:
     helped = subprocess.run([str(bin_), "--help"], cwd=npm_dir, capture_output=True, text=True)
     if helped.returncode != 0 or "fetch" not in helped.stdout:
         problems.append(f"npm: `{LAUNCHER} --help` failed ({helped.returncode}): {helped.stderr.strip()[-400:]}")
+    elif len(RENAMED.findall(helped.stderr)) != (1 if report["renamed"] else 0):
+        problems.append(f"npm: `{LAUNCHER} --help` warned of a rename {len(RENAMED.findall(helped.stderr))} "
+                        f"times, expected {int(report['renamed'])}: {helped.stderr.strip()[-400:]}")
     # A stray positional: the MCP server refuses with its usage before loading
     # anything, so this needs no browser.
     mcp = subprocess.run([str(bin_), "mcp", "extra"], cwd=npm_dir, capture_output=True, text=True)

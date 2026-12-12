@@ -114,7 +114,7 @@ def ensure_fpgen_model(
             raise FpgenModelError(
                 f"This user cannot read or write fpgen's model file {e.filename}.\n"
                 'Install the model once as the account that owns the directory, e.g. while '
-                "building an image, with your launcher's fetch (camoufox fetch, camouwolf fetch). "
+                "building an image, with your launcher's fetch (camoucat fetch, camouwolf fetch). "
                 'A model this user cannot read was installed by another account or elevation '
                 'level: remove it from that account with `python -m fpgen remove`, then fetch again.'
             ) from e
