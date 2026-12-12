@@ -19,11 +19,13 @@
 import { chromium } from "playwright-core";
 import {
 	type Gpu,
-	HOST_GPU_PROBE_TIMEOUT_MS,
+	probeTimeoutMessage,
+	probeTimeoutMs,
 	remembered,
 	within,
 } from "../../core/src/launcher/host_rendering.js";
 import { isSoftwareRenderer } from "./fingerprints.js";
+import { PRODUCT } from "./product.js";
 
 export {
 	type Gpu,
@@ -73,12 +75,14 @@ async function readHostGpu(
 	env: Record<string, string>,
 	args: string[],
 ): Promise<Gpu | null> {
-	const deadline = Date.now() + HOST_GPU_PROBE_TIMEOUT_MS;
-	const display = env.DISPLAY ? ` (DISPLAY=${env.DISPLAY})` : "";
-	const timeoutMessage =
-		`Host GPU probe timed out after ${HOST_GPU_PROBE_TIMEOUT_MS / 1000} s ` +
-		`while launching ${executablePath}${display}. The browser did not ` +
-		"answer the WebGL probe; check that the display accepts X connections.";
+	const timeoutMs = probeTimeoutMs(PRODUCT);
+	const deadline = Date.now() + timeoutMs;
+	const timeoutMessage = probeTimeoutMessage(
+		PRODUCT,
+		timeoutMs,
+		executablePath,
+		env,
+	);
 	const remaining = () => Math.max(1, deadline - Date.now());
 	let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 	try {

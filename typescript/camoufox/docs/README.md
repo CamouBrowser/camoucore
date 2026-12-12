@@ -174,6 +174,12 @@ come from the real OS, driver and GPU, whatever the identity claims.
 `canvas_noise: true` turns the protection on for any OS, `canvas_noise: false`
 never.
 
+To read the host's GPU, the first launch in a process starts the browser once
+with no identity and asks WebGL. That read has 30 s; on a slow or loaded
+machine, `CAMOUFOX_GPU_PROBE_TIMEOUT_S` gives it more (in seconds). A read that
+runs out of time fails the launch: without it Camoufox cannot know whether the
+identity's GPU is the one the pixels come from.
+
 WebGPU follows the same rule. `navigator.gpu` exists only where Firefox on the
 claimed device has it (Windows and Apple Silicon Macs), and the adapter is the
 host's only when the identity claims the host's GPU. Otherwise

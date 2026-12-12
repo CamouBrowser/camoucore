@@ -16,12 +16,14 @@
 import { firefox } from "playwright-core";
 import {
 	type Gpu,
-	HOST_GPU_PROBE_TIMEOUT_MS,
+	probeTimeoutMessage,
+	probeTimeoutMs,
 	remembered,
 	within,
 } from "../../core/src/launcher/host_rendering.js";
 import { isSoftwareRenderer } from "./fingerprints.js";
 import { GPU_PREFS } from "./gpudisplay.js";
+import { PRODUCT } from "./product.js";
 
 export {
 	type Gpu,
@@ -140,12 +142,14 @@ async function readGpu(
 	// A display that accepts connections but never answers the X handshake
 	// leaves Firefox inside getContext() forever. The launch, the read and the
 	// cleanup share one deadline, and a timeout says what it was waiting on.
-	const deadline = Date.now() + HOST_GPU_PROBE_TIMEOUT_MS;
-	const display = env.DISPLAY ? ` (DISPLAY=${env.DISPLAY})` : "";
-	const timeoutMessage =
-		`Host GPU probe timed out after ${HOST_GPU_PROBE_TIMEOUT_MS} ms ` +
-		`while launching ${executablePath}${display}. The browser did not answer ` +
-		"the WebGL probe; check that the display accepts X connections.";
+	const timeoutMs = probeTimeoutMs(PRODUCT);
+	const deadline = Date.now() + timeoutMs;
+	const timeoutMessage = probeTimeoutMessage(
+		PRODUCT,
+		timeoutMs,
+		executablePath,
+		env,
+	);
 	const remaining = () => Math.max(1, deadline - Date.now());
 	let browser: Awaited<ReturnType<typeof firefox.launch>> | undefined;
 	let result: Gpu | null = null;
