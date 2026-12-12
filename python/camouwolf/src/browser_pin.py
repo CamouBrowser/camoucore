@@ -24,9 +24,9 @@ def _load_config() -> Dict[str, Any]:
 
 PINS = BrowserPins(PRODUCT, _load_config)
 
-# The driver's own pin, and the package the browser repository ships its pin in.
+# The driver's own pin, and the packages the browser repository ships its pin in.
 PIN_FILE = PINS.own_file
-WRAPPER_PIN_PACKAGE = PINS.wrapper_package
+WRAPPER_PIN_PACKAGES = PINS.wrapper_packages
 
 pin_file = PINS.pin_file
 load_pin = PINS.load_pin

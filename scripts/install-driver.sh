@@ -6,9 +6,9 @@
 #
 #   scripts/install-driver.sh <launcher> <python-venv-dir> <npm-target-dir> [python-extras]
 #
-#   launcher         a launcher in camoucore (camoufox, camouwolf): the one
-#                    whose import, camoucore.<launcher> and camoucore/<launcher>,
-#                    is checked
+#   launcher         a launcher in camoucore (camoufox, camouwolf) or a
+#                    launcher's alias (camoucat): the one whose import,
+#                    camoucore.<launcher> and camoucore/<launcher>, is checked
 #   python-venv-dir  a virtualenv; created when it does not exist. camoucore is
 #                    pip-installed into it (not editable).
 #   npm-target-dir   typescript is built, packed, and the tarball
@@ -25,8 +25,7 @@ usage() { echo "usage: $0 <launcher> <python-venv-dir> <npm-target-dir> [python-
 [ $# -ge 3 ] && [ $# -le 4 ] || usage
 launcher=$1 venv=$2 npm_dir=$3 extras=${4:-}
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-[ -n "$launcher" ] && [ -f "$repo/python/$launcher/src/repos.yml" ] &&
-	[ -f "$repo/typescript/$launcher/src/index.ts" ] || usage
+[ -n "$launcher" ] && [ -f "$repo/python/$launcher/src/__init__.py" ] || usage
 [ -n "$venv" ] || usage
 suffix=${extras:+[$extras]}
 

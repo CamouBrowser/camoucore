@@ -6,4 +6,7 @@
  */
 import { FIREFOX, Product } from "../../core/src/product.js";
 
-export const PRODUCT = new Product("camoufox", "Camoufox", FIREFOX);
+// camoucat: the name Camoufox is moving to; camoucore/camoucat is this launcher.
+export const PRODUCT = new Product("camoufox", "Camoufox", FIREFOX, [
+	"camoucat",
+]);

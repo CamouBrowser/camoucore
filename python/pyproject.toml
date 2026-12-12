@@ -84,11 +84,13 @@ Repository = "https://github.com/CamouBrowser/camoucore"
 # from the wheel, which the release's wheel check catches.
 # camouwolf/src/data/ holds JSON only, but Python can import any folder, so
 # setuptools wants it listed too.
-packages = ["camoucore", "camoucore.launcher", "camoucore.camoufox", "camoucore.camouwolf", "camoucore.camouwolf.data"]
+packages = ["camoucore", "camoucore.launcher", "camoucore.camoufox", "camoucore.camoucat", "camoucore.camouwolf", "camoucore.camouwolf.data"]
 
 [tool.setuptools.package-dir]
 "camoucore" = "core/src"
 "camoucore.camoufox" = "camoufox/src"
+# Camoufox under the name it is moving to (camoucore.launcher.alias).
+"camoucore.camoucat" = "camoucat/src"
 "camoucore.camouwolf" = "camouwolf/src"
 
 [tool.setuptools.package-data]

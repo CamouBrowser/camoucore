@@ -11,7 +11,8 @@
  *
  * The browser repository's pin wins: its `<launcher>` npm package depends on
  * exactly one release of this driver and ships `<launcher>_pin/browser-pin.json`
- * (exported at that subpath), naming the browser released with it. Without
+ * (exported at that subpath), naming the browser released with it; a wrapper
+ * published under one of the launcher's aliases ships `<alias>_pin`. Without
  * that package the driver reads the launcher's own file, which camoucore's
  * release stamps with the browser its CI tested.
  */
@@ -82,8 +83,12 @@ export class BrowserPins {
 		/** Where the browser repository's package is resolved from. */
 		resolveFrom: string;
 	};
-	/** The browser repository's pin, in its `<launcher>` package. */
-	readonly wrapperPin: string;
+	/**
+	 * The browser repository's pin, in its wrapper:
+	 * `<name>/<name>_pin/browser-pin.json` for the launcher's name and each
+	 * alias.
+	 */
+	readonly wrapperPins: readonly string[];
 	private warned = false;
 
 	constructor(
@@ -92,31 +97,34 @@ export class BrowserPins {
 		resolveFrom: string,
 	) {
 		this.deps = { file, resolveFrom };
-		this.wrapperPin = `${product.name}/${product.name}_pin/browser-pin.json`;
+		this.wrapperPins = [product.name, ...product.aliases].map(
+			(name) => `${name}/${name}_pin/browser-pin.json`,
+		);
 	}
 
 	/**
 	 * The browser repository's pin when its package is installed and pins a
-	 * build, else the driver's. An empty `<launcher>_pin` (`{}`) is a
-	 * development copy of the browser repository, not a choice to run
-	 * unpinned: it never hides a driver pin that names a build, which made the
+	 * build, else the driver's; with wrappers for more than one of the
+	 * launcher's names installed, the first in wrapperPins that names a
+	 * build. An empty `<launcher>_pin` (`{}`) is a development copy of the
+	 * browser repository, not a choice to run unpinned: it never hides a driver pin that names a build, which made the
 	 * browser repository's CI fetch the stable channel instead of the release
 	 * it stamped into the driver (camoufox#1186; twin of browser_pin.py).
 	 */
 	pinFile = (): string => {
-		try {
-			const wrapper = createRequire(this.deps.resolveFrom).resolve(
-				this.wrapperPin,
-			);
-			if (
-				fs.statSync(wrapper).isFile() &&
-				(readPin(wrapper) !== null || readPin(this.deps.file) === null)
-			) {
-				return wrapper;
+		const require = createRequire(this.deps.resolveFrom);
+		const wrappers = this.wrapperPins.flatMap((pin) => {
+			try {
+				const file = require.resolve(pin);
+				return fs.statSync(file).isFile() ? [file] : [];
+			} catch {
+				// Not installed, or it does not export the pin.
+				return [];
 			}
-		} catch {
-			// Not installed, or it does not export the pin: the driver's own.
-		}
+		});
+		const stamped = wrappers.find((file) => readPin(file) !== null);
+		if (stamped) return stamped;
+		if (wrappers.length && readPin(this.deps.file) === null) return wrappers[0];
 		return this.deps.file;
 	};
 

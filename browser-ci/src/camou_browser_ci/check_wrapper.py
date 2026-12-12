@@ -11,7 +11,8 @@ the installed one):
     <venv>/bin/python ci/check_wrapper.py [--pin-tag TAG] [--exact-camoucore] [--npm-dir DIR]
 
   * every public submodule of camoucore.<launcher> is the same module object as
-    <launcher>.<module>, and `<launcher>` exports what camoucore.<launcher> does;
+    <launcher>.<module>, and `<launcher>` exports what camoucore.<launcher> does
+    (for a launcher's alias, such as camoucat, the launcher's modules);
   * the wrapper package holds no module but its __init__ and __main__;
   * the pin the launcher reads is the wrapper's <launcher>_pin/browser-pin.json
     (with --pin-tag, naming TAG);
@@ -54,8 +55,13 @@ def _set_launcher(name: str) -> None:
 
 
 def public_modules(impl) -> List[str]:
-    """Every camoucore.<launcher> module a user can import: no leading underscore, plus __version__."""
-    names = {m.name for m in pkgutil.iter_modules(impl.__path__) if not m.name.startswith("_")}
+    """Every camoucore.<launcher> module a user can import: no leading underscore, plus __version__.
+
+    For a launcher's alias (camoucore.camoucat, whose files are only its
+    __init__ and __main__), the modules of the launcher it is.
+    """
+    launcher = importlib.import_module(importlib.import_module(f"{impl.__name__}.__version__").__package__)
+    names = {m.name for m in pkgutil.iter_modules(launcher.__path__) if not m.name.startswith("_")}
     return sorted(names | {"__version__"})
 
 

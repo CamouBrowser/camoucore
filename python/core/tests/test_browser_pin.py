@@ -26,7 +26,8 @@ def pins(request, tmp_path):
     package = tmp_path / name
     package.mkdir()
     configs = []
-    pins = BrowserPins(Product(name, name.title(), engine, package=package), lambda: configs[-1])
+    product = Product(name, name.title(), engine, package=package, aliases=(f"{name}alias",))
+    pins = BrowserPins(product, lambda: configs[-1])
     pins.configs = configs  # type: ignore[attr-defined]
     return pins
 
@@ -41,7 +42,8 @@ def test_an_empty_or_missing_pin_pins_nothing(tmp_path, content):
 
 def test_the_launchers_own_pin_is_beside_its_modules(pins):
     assert pins.own_file == pins.product.package / "browser-pin.json"
-    assert pins.wrapper_package == f"{pins.product.name}_pin"
+    name = pins.product.name
+    assert pins.wrapper_packages == (f"{name}_pin", f"{name}alias_pin")
 
 
 def _driver_pin(pins, pin):
@@ -50,17 +52,19 @@ def _driver_pin(pins, pin):
     return pins.own_file
 
 
-def _install_wrapper_pin(pins, tmp_path, monkeypatch, pin):
-    """Installs a fake browser-repository `<name>_pin` package carrying `pin`."""
+def _install_wrapper_pin(pins, tmp_path, monkeypatch, pin, name=None):
+    """Installs a fake browser-repository `<name>_pin` package carrying `pin`:
+    the launcher's own name's, or `name`'s."""
     site = tmp_path / "site-packages"
-    package = site / pins.wrapper_package
+    wrapper_pin = f"{name}_pin" if name else pins.wrapper_packages[0]
+    package = site / wrapper_pin
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("")
     (package / "browser-pin.json").write_text(json.dumps(pin))
     monkeypatch.syspath_prepend(str(site))
     # Recorded as absent, so monkeypatch's undo drops the import this test makes.
-    monkeypatch.setitem(sys.modules, pins.wrapper_package, None)
-    del sys.modules[pins.wrapper_package]
+    monkeypatch.setitem(sys.modules, wrapper_pin, None)
+    del sys.modules[wrapper_pin]
     return package / "browser-pin.json"
 
 
@@ -76,6 +80,28 @@ def test_the_browser_repositorys_pin_wins_over_the_drivers(pins, tmp_path, monke
     assert pins.pin_file() == wrapper
     pin = pins.load_pin()
     assert (pin.tag, pin.build) == ("v156.0.1-beta.40", "beta.40")
+
+
+def test_a_wrapper_published_under_an_alias_ships_the_pin_that_wins(pins, tmp_path, monkeypatch):
+    _driver_pin(pins, PIN)
+    alias = pins.product.aliases[0]
+    wrapper = _install_wrapper_pin(pins, tmp_path, monkeypatch, {**PIN, "tag": "v156.0.1-beta.40"}, name=alias)
+    assert pins.pin_file() == wrapper
+    assert pins.load_pin().tag == "v156.0.1-beta.40"
+
+
+def test_the_launchers_own_names_wrapper_comes_before_an_aliass(pins, tmp_path, monkeypatch):
+    _driver_pin(pins, {})
+    _install_wrapper_pin(pins, tmp_path / "alias", monkeypatch, {**PIN, "tag": "v1-alias"}, name=pins.product.aliases[0])
+    own_name = _install_wrapper_pin(pins, tmp_path / "own", monkeypatch, {**PIN, "tag": "v1-own"})
+    assert pins.pin_file() == own_name
+
+
+def test_a_stamped_alias_pin_wins_over_an_empty_one_under_the_launchers_name(pins, tmp_path, monkeypatch):
+    _driver_pin(pins, {})
+    alias = _install_wrapper_pin(pins, tmp_path / "alias", monkeypatch, PIN, name=pins.product.aliases[0])
+    _install_wrapper_pin(pins, tmp_path / "own", monkeypatch, {})
+    assert pins.pin_file() == alias
 
 
 def test_a_browser_repository_package_without_a_pin_file_falls_back_to_the_drivers(pins, tmp_path, monkeypatch):
