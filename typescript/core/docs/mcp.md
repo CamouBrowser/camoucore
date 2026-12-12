@@ -55,12 +55,13 @@ the server at a build of your own. Node.js 22.15 or newer.
 | `click`, `hover { session_id, ref }` | |
 | `type { session_id, ref, text, submit? }` | Key by key; `submit` presses Enter. |
 | `type_secret { session_id, ref, name, submit? }` | Types a [secret](#secrets) by name. Only when secrets are configured. |
+| `fill_saved_login { session_id, ref, username? }` | Has the browser fill a login form from [your saved logins](#saved-logins). Only with `--profile`, in a `profile: true` session. |
 | `select_option { session_id, ref, options }` | Chooses options in a `<select>` by label or value. |
 | `press_key { session_id, key }` | A key or chord on the focused element: `Enter`, `Escape`, `Control+a`. |
 | `go_back { session_id }` | One page back in the tab's history. |
 | `tabs`, `switch_tab { session_id, index, close? }` | Lists the session's tabs, and moves to one (closing the current one with `close`). |
 | `scroll { session_id, ref, delta_y? }` | Into view, then a wheel of `delta_y` pixels. |
-| `screenshot { session_id }` | A PNG of the viewport, refused while the page holds a secret. |
+| `screenshot { session_id }` | A PNG of the viewport, refused while the page holds a secret or a password field holds a password. |
 | `upload_file { session_id, ref, files }` | Attaches files [from the uploads directory](#uploads), by name, to a file input or to the button that opens a file picker. Only with `--uploads`. |
 | `hand_off { session_id, reason }` | Brings a visible session's window to the front. The agent stops and waits for the person. |
 | `session_close { session_id }` | Closes the browser. |
@@ -141,6 +142,32 @@ npx camoufox mcp --profile ~/.mozilla/firefox/abcd1234.default-release
   fingerprint; a drawn one on the same cookies is a mismatch they can see.
 - The profile must be the launcher's engine: a Firefox profile for camoufox,
   a Chromium one for camouwolf.
+
+### Saved logins
+
+In a profile session, `fill_saved_login` signs in with the logins the profile
+saved, through the browser's own password manager: it clicks the field the
+ref names (the username field, or the password field of a form without one)
+and picks a login from the browser's login dropdown. The password goes from
+the browser into the page; the agent never sees it, and the person never
+types or pastes it.
+
+- **`username` picks one of several logins** for the site, ignoring case;
+  without it the first is filled. The result names the username filled and
+  how many logins the site has, so the agent can ask for another.
+- **Logins are matched to the origin of the field's frame**, as the browser
+  matches them. Where the profile saved none, the tool says so and presses
+  nothing, so `hand_off` lets the person sign in.
+- **The password stays out of everything the agent is shown.** Every value a
+  password field of the session has held, filled or typed by a person during a
+  `hand_off`, is redacted from every result, in the same encoded forms as a
+  secret, and a screenshot is refused while a password field holds one.
+- **The copy's password manager is set to fill only when asked**
+  (`signon.autofillForms` off, the manager itself on), and its dropdown to
+  list logins only, without the rows for generated passwords, email masks or
+  importing.
+- It needs a browser release of 159 or later; the dropdown of 158 releases fills
+  nothing, and the tool says so.
 
 ## Uploads
 

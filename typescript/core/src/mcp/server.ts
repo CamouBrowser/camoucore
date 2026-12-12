@@ -19,11 +19,12 @@ import type {
 	Browser,
 	BrowserContext,
 	BrowserType,
+	Frame,
 	Page,
 } from "playwright-core";
 import { z } from "zod";
 
-import { redactValue, Secrets, UrlPattern } from "./secrets.js";
+import { MIN_LENGTH, redactValue, Secrets, UrlPattern } from "./secrets.js";
 import { findInTree } from "./tree.js";
 
 // The package's own package.json, by name: the same from dist/ and from the repo.
@@ -71,31 +72,58 @@ export async function loadLauncher(
 	return { launcher, browserType: playwright[launcher.PRODUCT.engine.name] };
 }
 
-/**
- * A file at the top of each engine's profile directory, so a Chromium profile
- * given to a Firefox launcher (or no profile at all) is refused before launch.
- */
-const PROFILE_MARKER: Record<Launcher["PRODUCT"]["engine"]["name"], string> = {
-	firefox: "prefs.js",
-	chromium: "Local State",
-};
+type EngineName = Launcher["PRODUCT"]["engine"]["name"];
 
-/**
- * Settings a copied profile must not override, appended to a file the engine
- * reads after the profile's own. Firefox builds set dump() on only as a
- * default, and the browser says it is ready to be driven through dump(), so a
- * profile that saved it off made every launch on it wait out the timeout.
- * user.js is read after prefs.js, and anything already in it stays ahead.
- */
-const PROFILE_FORCED: Record<
-	Launcher["PRODUCT"]["engine"]["name"],
-	{ file: string; text: string } | undefined
-> = {
+/** What the server needs to know about each engine's profile directory. */
+interface ProfileEngine {
+	/**
+	 * A file at the top of the directory, so a Chromium profile given to a
+	 * Firefox launcher (or no profile at all) is refused before launch.
+	 */
+	marker: string;
+	/**
+	 * Settings a copied profile must not override, appended to a file the
+	 * engine reads after the profile's own, where anything already in it stays
+	 * ahead.
+	 */
+	forced?: { file: string; text: string };
+	/**
+	 * The file listing the profile's saved logins, and the key that holds each
+	 * one's origin in plain text: what fill_saved_login counts before it opens
+	 * the browser's login dropdown. None where the browser cannot fill them.
+	 */
+	savedLogins?: { file: string; origin: string };
+}
+
+const PROFILE_ENGINE: Record<EngineName, ProfileEngine> = {
 	firefox: {
-		file: "user.js",
-		text: 'user_pref("browser.dom.window.dump.enabled", true);\n',
+		marker: "prefs.js",
+		// dump() is on only as a build default, and the browser says it is ready
+		// to be driven through dump(), so a profile that saved it off made every
+		// launch on it wait out the timeout. The password manager is on so its
+		// dropdown offers the saved logins, but never fills one on its own: a
+		// password goes into a page only when fill_saved_login asks. The
+		// dropdown holds only saved logins, without the rows for a generated
+		// password, an email mask or an import, so its nth row is the nth login.
+		forced: {
+			file: "user.js",
+			text: [
+				["browser.dom.window.dump.enabled", true],
+				["signon.rememberSignons", true],
+				["signon.autofillForms", false],
+				["signon.generation.enabled", false],
+				["signon.firefoxRelay.feature", "disabled"],
+				["signon.showAutoCompleteImport", ""],
+			]
+				.map(
+					([pref, value]) =>
+						`user_pref("${pref}", ${JSON.stringify(value)});\n`,
+				)
+				.join(""),
+		},
+		savedLogins: { file: "logins.json", origin: "hostname" },
 	},
-	chromium: undefined,
+	chromium: { marker: "Local State" },
 };
 
 /**
@@ -122,11 +150,8 @@ const PROFILE_SKIP = new Set([
  * to its profile (Playwright adds its own prefs), so the original is never
  * launched; what the session changes is thrown away with the copy.
  */
-function copyProfile(
-	source: string,
-	engine: Launcher["PRODUCT"]["engine"]["name"],
-): string {
-	const marker = PROFILE_MARKER[engine];
+function copyProfile(source: string, engine: EngineName): string {
+	const { marker, forced } = PROFILE_ENGINE[engine];
 	if (!fs.existsSync(path.join(source, marker))) {
 		throw new Error(
 			`${source} has no ${marker}, so it is not a ${engine} profile directory.`,
@@ -138,7 +163,6 @@ function copyProfile(
 		recursive: true,
 		filter: (from) => !PROFILE_SKIP.has(path.basename(from)),
 	});
-	const forced = PROFILE_FORCED[engine];
 	if (forced) {
 		const file = path.join(copy, forced.file);
 		// A profile's own file may not end in a newline.
@@ -149,6 +173,32 @@ function copyProfile(
 		);
 	}
 	return copy;
+}
+
+/**
+ * How many logins the profile saved for `origin`, read from the origins it
+ * keeps in plain text: no login is decrypted, and none leaves the browser.
+ */
+function savedLoginCount(
+	profile: string,
+	savedLogins: NonNullable<ProfileEngine["savedLogins"]>,
+	origin: string,
+): number {
+	const file = path.join(profile, savedLogins.file);
+	if (!fs.existsSync(file)) return 0;
+	const logins: Record<string, unknown>[] =
+		JSON.parse(fs.readFileSync(file, "utf8")).logins ?? [];
+	return logins.filter((login) => login[savedLogins.origin] === origin).length;
+}
+
+/** The values of the password fields in `frame`, empty ones left out. */
+async function passwordsIn(frame: Frame): Promise<string[]> {
+	const values: string[] = [];
+	for (const field of await frame.locator("input[type=password]").all()) {
+		const value = await field.inputValue().catch(() => "");
+		if (value) values.push(value);
+	}
+	return values;
 }
 
 /**
@@ -190,9 +240,23 @@ interface Session {
 	pages: Page[];
 	page: Page;
 	visible: boolean;
+	/** Whether it runs on a copy of the person's profile, saved logins and all. */
+	profile: boolean;
+	/**
+	 * Every value a password field of the session has held: one the browser
+	 * filled from a saved login, or the person typed during a hand_off. No
+	 * configured secret names them, so they are kept out of every result here.
+	 */
+	passwords: Set<string>;
 	/** A main-frame URL outside the allowed domains, not yet reported. */
 	blocked?: string;
 }
+
+const HIDDEN_PASSWORD = "<hidden password>";
+
+/** How long the browser's login dropdown takes to open, and to follow a key. */
+const DROPDOWN_OPENS_MS = 1000;
+const DROPDOWN_KEY_MS = 300;
 
 /**
  * The page's accessibility tree, with what any password field holds hidden: a
@@ -210,11 +274,10 @@ async function treeOf(
 		...(depth === undefined ? {} : { depth }),
 	});
 	for (const frame of page.frames()) {
-		for (const field of await frame.locator("input[type=password]").all()) {
-			const value = await field.inputValue().catch(() => "");
+		for (const value of await passwordsIn(frame)) {
 			// A configured secret keeps its name, from the redaction of every result.
-			if (value && !secrets.contains(value)) {
-				tree = redactValue(tree, value, "<hidden password>");
+			if (!secrets.contains(value)) {
+				tree = redactValue(tree, value, HIDDEN_PASSWORD);
 			}
 		}
 	}
@@ -311,23 +374,70 @@ export function createServer(
 					),
 				);
 			}
+			// Before and after the work, so a password the page held at either
+			// end, and echoed into a title, a URL or an error, is kept out.
+			await notePasswords(session);
 			try {
 				// Before and after, since a click's navigation can commit after the
 				// click returns: no tool reads or acts on a page outside the domains.
 				await keepInside(session);
 				const result = await work(session, args);
 				await keepInside(session);
-				return result;
+				return await hidePasswords(session, result);
 			} catch (error) {
 				// A navigation off the domains that commits during the work detaches
 				// the frames it was reading; that, not the detach, is what failed.
 				try {
 					await keepInside(session);
 				} catch (outside) {
-					return refuse(outside);
+					return await hidePasswords(session, refuse(outside));
 				}
-				return refuse(error);
+				return await hidePasswords(session, refuse(error));
 			}
+		};
+	}
+
+	/**
+	 * Adds what the session's password fields hold to its passwords. A frame
+	 * that detaches or a tab that closes while it is read holds none.
+	 */
+	async function notePasswords(session: Session): Promise<void> {
+		for (const page of session.pages) {
+			for (const frame of page.frames()) {
+				for (const value of await passwordsIn(frame).catch(() => [])) {
+					session.passwords.add(value);
+				}
+			}
+		}
+	}
+
+	/**
+	 * `result` with every password the session has held, in every form, as
+	 * <hidden password>. One shorter than a configured secret may be would
+	 * mangle ordinary text, so only a snapshot's field hides it (treeOf).
+	 */
+	async function hidePasswords(
+		session: Session,
+		result: ToolResult,
+	): Promise<ToolResult> {
+		await notePasswords(session);
+		const values = [...session.passwords]
+			.filter((value) => value.length >= MIN_LENGTH && !secrets.contains(value))
+			.sort((a, b) => b.length - a.length);
+		if (!values.length) return result;
+		return {
+			...result,
+			content: result.content.map((part) =>
+				part.type === "text"
+					? {
+							...part,
+							text: values.reduce(
+								(text, value) => redactValue(text, value, HIDDEN_PASSWORD),
+								part.text,
+							),
+						}
+					: part,
+			),
 		};
 	}
 
@@ -349,6 +459,10 @@ export function createServer(
 		.string()
 		.describe("An element ref, like e12, from the latest snapshot.");
 
+	// The person's saved logins, where the browser can fill them from its profile.
+	const savedLogins =
+		profile && PROFILE_ENGINE[PRODUCT.engine.name].savedLogins;
+
 	const server = new McpServer(
 		{ name: `${PRODUCT.name}-mcp`, version: VERSION },
 		{
@@ -368,6 +482,10 @@ export function createServer(
 					: "") +
 				(uploads
 					? ` upload_file attaches files from ${uploads}, by name.`
+					: "") +
+				(savedLogins
+					? " In a session opened with profile: true, sign in with fill_saved_login: the browser " +
+						"fills the person's saved login, and you never see its password."
 					: ""),
 		},
 	);
@@ -479,6 +597,8 @@ export function createServer(
 					pages: [],
 					page,
 					visible,
+					profile: Boolean(copy),
+					passwords: new Set(),
 				};
 				watch(session, page);
 				// A link or script that opens a tab adds it; switch_tab moves to it.
@@ -682,6 +802,133 @@ export function createServer(
 		);
 	}
 
+	if (profile && savedLogins) {
+		server.registerTool(
+			"fill_saved_login",
+			{
+				title: "Fill a saved login",
+				description:
+					"In a profile session, have the browser fill a login form from the person's saved " +
+					"logins, choosing from its own login dropdown: the password goes into the page " +
+					"without your seeing it, and stays hidden in everything returned. `ref` is the " +
+					"username field (or the password field of a form without one). `username` picks " +
+					"one of several saved logins for the site; without it the first is filled. The " +
+					"result names the username filled and how many the site has.",
+				inputSchema: {
+					session_id: sessionId,
+					ref,
+					username: z.string().optional(),
+				},
+				annotations: { title: "Fill a saved login", openWorldHint: true },
+			},
+			onSession(
+				async (
+					session,
+					args: {
+						session_id: string;
+						ref: string;
+						username?: string | undefined;
+					},
+				) => {
+					if (!session.profile) {
+						throw new Error(
+							"Only a session opened with profile: true has the person's saved logins.",
+						);
+					}
+					const target = locate(session, args.ref);
+					const handle = await target.elementHandle();
+					const frame = await handle.ownerFrame();
+					await handle.dispose();
+					if (!frame) throw new Error(`${args.ref} is no longer in the page.`);
+					const isPassword = (await target.getAttribute("type")) === "password";
+					if (args.username !== undefined && isPassword) {
+						throw new Error(
+							"A login is picked by username from the username field: give its ref.",
+						);
+					}
+					// The browser matches a login to the origin of the field's frame.
+					const origin = new URL(frame.url()).origin;
+					const count = savedLoginCount(profile, savedLogins, origin);
+					// Without a saved login there is no dropdown, and the Enter that
+					// would pick from it submits the form instead.
+					if (!count) {
+						throw new Error(
+							`The profile has no saved login for ${origin}. hand_off lets the person sign in.`,
+						);
+					}
+					// Empty fields: the dropdown then lists every login for the site, in
+					// the same order each time, and a password after Enter is one it filled.
+					const clear = async () => {
+						if (await target.inputValue()) await target.fill("");
+						for (const field of await frame
+							.locator("input[type=password]")
+							.all()) {
+							if (await field.inputValue()) await field.fill("");
+						}
+					};
+					const keyboard = session.page.keyboard;
+					const tries = args.username === undefined ? 1 : count;
+					for (let row = 1; row <= tries; row++) {
+						await clear();
+						// The browser opens its login dropdown when the field gains focus,
+						// so a field the page focused itself is left first. Focused as by
+						// Tab, not clicked: a humanized click's pointer events close the
+						// dropdown its focus opened.
+						await target.blur();
+						await target.focus();
+						// The dropdown opens once the browser has looked the logins up. An
+						// ArrowDown before that only opens it, and the Enter after it would
+						// submit the form instead of picking a login.
+						await session.page.waitForTimeout(DROPDOWN_OPENS_MS);
+						for (let down = 0; down < row; down++) {
+							await keyboard.press("ArrowDown");
+							// The dropdown is the browser's, outside the page: nothing in it
+							// says the selection has moved.
+							await session.page.waitForTimeout(DROPDOWN_KEY_MS);
+						}
+						await keyboard.press("Enter");
+						if (!(await filledPassword(session, frame))) {
+							throw new Error(
+								`The browser filled no password from its ${count} saved login(s) for ${origin}. hand_off lets the person sign in.`,
+							);
+						}
+						// Each login tried, the ones cleared again included: the page
+						// may have echoed it while it was there.
+						await notePasswords(session);
+						const username = isPassword ? undefined : await target.inputValue();
+						if (
+							args.username === undefined ||
+							username?.toLowerCase() === args.username.toLowerCase()
+						) {
+							return answer({
+								filled: args.ref,
+								...(username === undefined ? {} : { username }),
+								saved_logins: count,
+							});
+						}
+					}
+					// Not left filled in as a login the agent did not ask for.
+					await clear();
+					throw new Error(
+						`None of the ${count} saved logins for ${origin} is ${args.username}.`,
+					);
+				},
+			),
+		);
+	}
+
+	/** Whether a password field in `frame` fills within a few seconds. */
+	async function filledPassword(
+		session: Session,
+		frame: Frame,
+	): Promise<boolean> {
+		for (let waited = 0; waited < 5000; waited += 100) {
+			if ((await passwordsIn(frame)).length) return true;
+			await session.page.waitForTimeout(100);
+		}
+		return false;
+	}
+
 	server.registerTool(
 		"select_option",
 		{
@@ -866,6 +1113,13 @@ export function createServer(
 				throw new Error(
 					"The page holds a secret, so it cannot be shown as pixels. snapshot shows it redacted.",
 				);
+			}
+			for (const frame of session.page.frames()) {
+				if ((await passwordsIn(frame)).length) {
+					throw new Error(
+						"A password field on the page holds a password, so it cannot be shown as pixels. snapshot shows it hidden.",
+					);
+				}
 			}
 			const image = await session.page.screenshot({ type: "png" });
 			return answer({ url: session.page.url() }, [

@@ -86,6 +86,8 @@ describe("camoucore-mcp tools", () => {
 		fake.page.tree = '- button "Go" [ref=e2]';
 		fake.page.fileInput = true;
 		fake.page.navigatesDuringSnapshot = undefined;
+		fake.page.title = "A page";
+		fake.page.login = undefined;
 	});
 	afterEach(async () => {
 		await client?.close();
@@ -504,8 +506,10 @@ describe("camoucore-mcp tools", () => {
 		expect(pageCalls("launch")[0].options.user_data_dir).toBeUndefined();
 		await client?.close();
 
-		await connect({}, { profile: makeProfile() });
+		const withProfile = await connect({}, { profile: makeProfile() });
 		expect(await schemaOf()).toContain("profile");
+		// Without a profile the tool list is the base one ("offers type_secret only with secrets").
+		expect(await withProfile.toolNames()).toContain("fill_saved_login");
 	});
 
 	it("runs a session on a private copy of the profile, removed at close", async () => {
@@ -555,13 +559,246 @@ describe("camoucore-mcp tools", () => {
 			.split("\n")
 			.filter(Boolean);
 		expect(lines[0]).toBe('user_pref("a.b", 1);');
-		expect(lines.at(-1)).toBe(
+		expect(lines.slice(1)).toContain(
 			'user_pref("browser.dom.window.dump.enabled", true);',
+		);
+		// The password manager offers the saved logins, and fills one only when
+		// fill_saved_login picks it from a dropdown of logins alone.
+		expect(lines.slice(1)).toEqual(
+			expect.arrayContaining([
+				'user_pref("signon.rememberSignons", true);',
+				'user_pref("signon.autofillForms", false);',
+				'user_pref("signon.generation.enabled", false);',
+				'user_pref("signon.firefoxRelay.feature", "disabled");',
+				'user_pref("signon.showAutoCompleteImport", "");',
+			]),
 		);
 		// The person's own profile is never written to.
 		expect(fs.readFileSync(path.join(profile, "user.js"), "utf8")).toBe(
 			'user_pref("a.b", 1);',
 		);
+	});
+
+	/** A profile with these logins saved, by origin; their secrets are encrypted. */
+	function profileWithLogins(origins: string[]): string {
+		const dir = makeProfile();
+		fs.writeFileSync(
+			path.join(dir, "logins.json"),
+			JSON.stringify({
+				logins: origins.map((hostname) => ({
+					hostname,
+					encryptedUsername: "MEIE...",
+					encryptedPassword: "MEIE...",
+				})),
+			}),
+		);
+		return dir;
+	}
+
+	const SAVED = [
+		{ username: "ada@example.com", password: "first-saved-password" },
+		{ username: "bob@example.com", password: "second-saved-password" },
+	];
+
+	it("fills a saved login by username from the browser's dropdown, never showing it", async () => {
+		const mcp = await connect(
+			{},
+			{
+				profile: profileWithLogins([
+					"https://example.com",
+					"https://example.com",
+					"https://elsewhere.example",
+				]),
+			},
+		);
+		const session_id = await open(mcp, { profile: true });
+		await mcp.tool("navigate", {
+			session_id,
+			url: "https://example.com/login",
+		});
+		fake.page.login = fake.loginForm(SAVED);
+		calls.length = 0;
+
+		const filled = await mcp.tool("fill_saved_login", {
+			session_id,
+			ref: "user",
+			username: "Bob@example.com",
+		});
+		expect(filled.isError, filled.text).toBe(false);
+		// The first row is Ada's; the second, one more ArrowDown, is Bob's.
+		expect(filled.json).toEqual({
+			filled: "user",
+			username: "bob@example.com",
+			saved_logins: 2,
+		});
+		expect(pageCalls("key").map((c) => c.key)).toEqual([
+			"ArrowDown",
+			"Enter",
+			"ArrowDown",
+			"ArrowDown",
+			"Enter",
+		]);
+		// The page had focused the field: it is left before the focus that
+		// opens the dropdown, since only gaining focus opens it.
+		expect(
+			calls
+				.filter((c) => c.selector === "aria-ref=user")
+				.map((c) => c.action)
+				.slice(0, 2),
+		).toEqual(["blur", "focus"]);
+		expect(fake.page.login.pass).toBe("second-saved-password");
+
+		// Every later result keeps it out, a title that echoes it included.
+		fake.page.title = "Signed in with second-saved-password";
+		const navigated = await mcp.tool("navigate", {
+			session_id,
+			url: "https://example.com/home",
+		});
+		expect(navigated.json.title).toBe("Signed in with <hidden password>");
+		// The first login tried was filled too, for a moment.
+		fake.page.title = "first-saved-password";
+		expect((await mcp.tool("snapshot", { session_id })).json.title).toBe(
+			"<hidden password>",
+		);
+		const shot = await mcp.tool("screenshot", { session_id });
+		expect(shot.isError).toBe(true);
+		expect(shot.json.message).toContain("holds a password");
+	});
+
+	it("fills the first saved login without a username, and says how many there are", async () => {
+		const mcp = await connect(
+			{},
+			{
+				profile: profileWithLogins([
+					"https://example.com",
+					"https://example.com",
+				]),
+			},
+		);
+		const session_id = await open(mcp, { profile: true });
+		await mcp.tool("navigate", {
+			session_id,
+			url: "https://example.com/login",
+		});
+		fake.page.login = fake.loginForm(SAVED);
+		const filled = await mcp.tool("fill_saved_login", {
+			session_id,
+			ref: "user",
+		});
+		expect(filled.json).toEqual({
+			filled: "user",
+			username: "ada@example.com",
+			saved_logins: 2,
+		});
+		expect(filled.text).not.toContain("first-saved-password");
+	});
+
+	it("presses nothing where the profile saved no login, since Enter would submit the form", async () => {
+		const mcp = await connect(
+			{},
+			{ profile: profileWithLogins(["https://elsewhere.example"]) },
+		);
+		const session_id = await open(mcp, { profile: true });
+		await mcp.tool("navigate", {
+			session_id,
+			url: "https://example.com/login",
+		});
+		fake.page.login = fake.loginForm(SAVED);
+		calls.length = 0;
+		const refused = await mcp.tool("fill_saved_login", {
+			session_id,
+			ref: "user",
+		});
+		expect(refused.isError).toBe(true);
+		expect(refused.json.message).toContain(
+			"no saved login for https://example.com",
+		);
+		expect(pageCalls("key")).toEqual([]);
+	});
+
+	it("leaves no login filled when none has the username asked for", async () => {
+		const mcp = await connect(
+			{},
+			{
+				profile: profileWithLogins([
+					"https://example.com",
+					"https://example.com",
+				]),
+			},
+		);
+		const session_id = await open(mcp, { profile: true });
+		await mcp.tool("navigate", {
+			session_id,
+			url: "https://example.com/login",
+		});
+		fake.page.login = fake.loginForm(SAVED);
+		const refused = await mcp.tool("fill_saved_login", {
+			session_id,
+			ref: "user",
+			username: "eve@example.com",
+		});
+		expect(refused.isError).toBe(true);
+		expect(refused.json.message).toContain(
+			"None of the 2 saved logins for https://example.com is eve@example.com",
+		);
+		expect(fake.page.login).toMatchObject({ user: "", pass: "" });
+	});
+
+	it("fills a saved login only in a profile session, and picks one only from the username field", async () => {
+		const mcp = await connect(
+			{},
+			{ profile: profileWithLogins(["https://example.com"]) },
+		);
+		const plain = await open(mcp);
+		await mcp.tool("navigate", {
+			session_id: plain,
+			url: "https://example.com/login",
+		});
+		fake.page.login = fake.loginForm(SAVED);
+		const notProfile = await mcp.tool("fill_saved_login", {
+			session_id: plain,
+			ref: "user",
+		});
+		expect(notProfile.json.message).toContain("profile: true");
+
+		const session_id = await open(mcp, { profile: true });
+		await mcp.tool("navigate", {
+			session_id,
+			url: "https://example.com/login",
+		});
+		const fromPassword = await mcp.tool("fill_saved_login", {
+			session_id,
+			ref: "pass",
+			username: "ada@example.com",
+		});
+		expect(fromPassword.json.message).toContain("username field");
+		// From the password field of a form without a username: no username back.
+		const filled = await mcp.tool("fill_saved_login", {
+			session_id,
+			ref: "pass",
+		});
+		expect(filled.json).toEqual({ filled: "pass", saved_logins: 1 });
+	});
+
+	it("hides a password the person typed from every result, not only the snapshot", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		// As after a hand_off: typed in the window, no configured secret.
+		fake.page.login = { ...fake.loginForm(), pass: "typed-during-handoff" };
+		fake.page.title = "Welcome typed-during-handoff";
+		const clicked = await mcp.tool("navigate", {
+			session_id,
+			url: "https://example.com/next",
+		});
+		expect(clicked.json.title).toBe("Welcome <hidden password>");
+		// Too short to redact out of ordinary text; a snapshot's field still hides it.
+		fake.page.login.pass = "abc";
+		fake.page.title = "abc";
+		expect(
+			(await mcp.tool("navigate", { session_id, url: "https://example.com/" }))
+				.json.title,
+		).toBe("abc");
 	});
 
 	it("removes the profile copy when the browser goes away", async () => {
