@@ -12,3 +12,8 @@ geoip_frozen: >-
     The newest "{name}" GeoIP database was built {days} days ago, so its source may have
     stopped publishing and locations may be out of date. The sources are listed in
     camoucore's geoip.yml.
+
+cpu_pin_failed: >-
+    The browser could not be pinned to the {count} CPU cores its identity reports:
+    {reason}. It runs on every core this process may use, so a page that times
+    parallel workers can measure more cores than navigator.hardwareConcurrency claims.
