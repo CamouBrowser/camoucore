@@ -79,6 +79,8 @@ for name in modules:
     alias = importlib.import_module(LAUNCHER + "." + name)
     real = importlib.import_module("camoucore.camoufox." + name)
     assert alias is real, name
+    # Importing it under the wrapper's name leaves its spec camoucore's.
+    assert real.__spec__.name == "camoucore.camoufox." + name, (name, real.__spec__.name)
     assert importlib.import_module("camoucore." + LAUNCHER + "." + name) is real, name
     assert getattr(wrapper, name) is real, name
 
