@@ -78,3 +78,21 @@ def test_a_portrait_screen_is_turned_with_its_available_area():
     assert config == {'screen.width': 1920, 'screen.height': 1080, 'screen.availWidth': 1880, 'screen.availHeight': 1080}
     assert not screen_is_implausible(config)
     assert not repair_screen_orientation(config)
+
+
+def test_an_available_area_past_the_screen_is_moved_onto_it():
+    # A secondary monitor's recording: its available area starts at 1920 on
+    # the desktop, past the 2560-wide screen the identity places at 0,0.
+    config = {'screen.width': 2560, 'screen.height': 1440, 'screen.availLeft': 1920,
+              'screen.availTop': 1500, 'screen.availWidth': 2512, 'screen.availHeight': 1400}
+    assert check_avail_bounds(config, 'win') == (
+        'screen.availLeft 1920 + availWidth 2512 runs past screen.width 2560')
+    repair_avail_bounds(config, 'win')
+    assert (config['screen.availLeft'], config['screen.availTop']) == (48, 40)
+    assert check_avail_bounds(config, 'win') is None
+
+
+def test_an_available_area_inset_inside_the_screen_is_kept():
+    config = {'screen.width': 1920, 'screen.height': 1080, 'screen.availLeft': 72,
+              'screen.availTop': 0, 'screen.availWidth': 1848, 'screen.availHeight': 1080}
+    assert check_avail_bounds(config, 'linux') is None
