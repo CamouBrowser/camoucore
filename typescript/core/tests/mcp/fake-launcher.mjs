@@ -20,7 +20,28 @@ export const page = {
 	 * then fails as Playwright's does when a frame detaches under it.
 	 */
 	navigatesDuringSnapshot: undefined,
+	/** The page's title, which a test can have echo a field. */
+	title: "A page",
+	/**
+	 * A login form: the username field is ref `user`, the password field ref
+	 * `pass`, and the browser's dropdown fills `saved[n - 1]` on Enter after
+	 * n ArrowDowns, as Firefox's does with its rows in order.
+	 */
+	login: undefined,
 };
+
+/** A login form with these saved logins and nothing typed. */
+export function loginForm(saved = []) {
+	// The page focused the username field itself, as many login pages do.
+	return {
+		user: "",
+		pass: "",
+		saved,
+		downs: 0,
+		open: false,
+		focused: "aria-ref=user",
+	};
+}
 
 function note(entry) {
 	calls.push(entry);
@@ -44,7 +65,20 @@ export const PRODUCT = {
 function fakePage() {
 	let url = "about:blank";
 	const listeners = {};
-	const mainFrame = { url: () => url };
+	const passwordField = {
+		inputValue: async () => page.login.pass,
+		fill: async (value) => {
+			note({ action: "fill", selector: "password field", argument: value });
+			page.login.pass = value;
+		},
+	};
+	const mainFrame = {
+		url: () => url,
+		locator: () => ({
+			all: async () => (page.login ? [passwordField] : []),
+		}),
+	};
+	const field = { "aria-ref=user": "user", "aria-ref=pass": "pass" };
 	const locator = (selector) => {
 		const act = (action) => async (argument) => {
 			if (selector === "aria-ref=gone")
@@ -52,6 +86,31 @@ function fakePage() {
 			note({ action, selector, argument });
 		};
 		return {
+			fill: async (value) => {
+				await act("fill")(value);
+				if (page.login && field[selector]) page.login[field[selector]] = value;
+			},
+			inputValue: async () => page.login?.[field[selector]] ?? "",
+			getAttribute: async (name) =>
+				name === "type" && selector === "aria-ref=pass" ? "password" : null,
+			elementHandle: async () => ({
+				ownerFrame: async () => mainFrame,
+				dispose: async () => {},
+			}),
+			blur: async () => {
+				await act("blur")();
+				if (page.login?.focused === selector) page.login.focused = undefined;
+			},
+			focus: async () => {
+				await act("focus")();
+				const login = page.login;
+				// As Firefox: its login dropdown opens when the field gains focus,
+				// not when the field that has it is focused again.
+				if (login && field[selector] && login.focused !== selector) {
+					login.focused = selector;
+					login.open = true;
+				}
+			},
 			click: act("click"),
 			hover: act("hover"),
 			pressSequentially: act("pressSequentially"),
@@ -76,7 +135,7 @@ function fakePage() {
 			return { status: () => 200 };
 		},
 		url: () => url,
-		title: async () => "A page",
+		title: async () => page.title,
 		ariaSnapshot: async (options) => {
 			note({ action: "ariaSnapshot", options });
 			const target = page.navigatesDuringSnapshot;
@@ -97,14 +156,35 @@ function fakePage() {
 		bringToFront: async () => note({ action: "bringToFront" }),
 		screenshot: async () => Buffer.from("not really a png"),
 		mouse: { wheel: async (x, y) => note({ action: "wheel", x, y }) },
-		keyboard: { press: async (key) => note({ action: "key", key }) },
+		keyboard: {
+			press: async (key) => {
+				note({ action: "key", key });
+				const login = page.login;
+				if (!login) return;
+				if (key === "ArrowDown") {
+					// On a closed dropdown, ArrowDown only opens it.
+					if (login.open) login.downs += 1;
+					login.open = true;
+				}
+				if (key === "Enter") {
+					const chosen = login.saved[login.downs - 1];
+					login.open = false;
+					if (chosen) {
+						login.user = chosen.username;
+						login.pass = chosen.password;
+					}
+					login.downs = 0;
+				}
+			},
+		},
+		waitForTimeout: async () => {},
 		goBack: async () => note({ action: "goBack" }),
 		on: (event, listener) => {
 			listeners[event] = [...(listeners[event] ?? []), listener];
 		},
 		mainFrame: () => mainFrame,
 		context: () => ({ on: () => {} }),
-		frames: () => [],
+		frames: () => [mainFrame],
 	};
 }
 
