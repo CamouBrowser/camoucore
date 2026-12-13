@@ -108,6 +108,26 @@ describe("the coherence machinery", () => {
 		expect(checkAvailBounds(config, "win")).toBeNull();
 	});
 
+	it("moves an available area that starts before the screen onto it", () => {
+		// A monitor left of the primary one: its desktop offset is negative.
+		const config: Record<string, unknown> = {
+			"screen.width": 1920,
+			"screen.height": 1080,
+			"screen.availLeft": -1920,
+			"screen.availTop": -40,
+			"screen.availWidth": 1920,
+			"screen.availHeight": 1040,
+		};
+		expect(checkAvailBounds(config, "win")).toBe(
+			"screen.availLeft -1920 starts before the screen",
+		);
+		repairAvailBounds(config, "win");
+		expect([config["screen.availLeft"], config["screen.availTop"]]).toEqual([
+			0, 0,
+		]);
+		expect(checkAvailBounds(config, "win")).toBeNull();
+	});
+
 	it("keeps an available area inset inside the screen", () => {
 		const config: Record<string, unknown> = {
 			"screen.width": 1920,

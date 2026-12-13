@@ -92,6 +92,16 @@ def test_an_available_area_past_the_screen_is_moved_onto_it():
     assert check_avail_bounds(config, 'win') is None
 
 
+def test_an_available_area_before_the_screen_is_moved_onto_it():
+    # A monitor left of the primary one: its desktop offset is negative.
+    config = {'screen.width': 1920, 'screen.height': 1080, 'screen.availLeft': -1920,
+              'screen.availTop': -40, 'screen.availWidth': 1920, 'screen.availHeight': 1040}
+    assert check_avail_bounds(config, 'win') == 'screen.availLeft -1920 starts before the screen'
+    repair_avail_bounds(config, 'win')
+    assert (config['screen.availLeft'], config['screen.availTop']) == (0, 0)
+    assert check_avail_bounds(config, 'win') is None
+
+
 def test_an_available_area_inset_inside_the_screen_is_kept():
     config = {'screen.width': 1920, 'screen.height': 1080, 'screen.availLeft': 72,
               'screen.availTop': 0, 'screen.availWidth': 1848, 'screen.availHeight': 1080}
