@@ -87,6 +87,39 @@ describe("the coherence machinery", () => {
 		});
 	});
 
+	it("moves an available area that runs past the screen onto it", () => {
+		// A secondary monitor's recording: its available area starts at 1920
+		// on the desktop, past the 2560-wide screen the identity places at 0,0.
+		const config: Record<string, unknown> = {
+			"screen.width": 2560,
+			"screen.height": 1440,
+			"screen.availLeft": 1920,
+			"screen.availTop": 1500,
+			"screen.availWidth": 2512,
+			"screen.availHeight": 1400,
+		};
+		expect(checkAvailBounds(config, "win")).toBe(
+			"screen.availLeft 1920 + availWidth 2512 runs past screen.width 2560",
+		);
+		repairAvailBounds(config, "win");
+		expect([config["screen.availLeft"], config["screen.availTop"]]).toEqual([
+			48, 40,
+		]);
+		expect(checkAvailBounds(config, "win")).toBeNull();
+	});
+
+	it("keeps an available area inset inside the screen", () => {
+		const config: Record<string, unknown> = {
+			"screen.width": 1920,
+			"screen.height": 1080,
+			"screen.availLeft": 72,
+			"screen.availTop": 0,
+			"screen.availWidth": 1848,
+			"screen.availHeight": 1080,
+		};
+		expect(checkAvailBounds(config, "linux")).toBeNull();
+	});
+
 	it("names keys added, removed or changed", () => {
 		expect(
 			changed({ a: 1, b: 2 }, { a: 1, c: 3 }, new Set(["a", "b", "c"])),

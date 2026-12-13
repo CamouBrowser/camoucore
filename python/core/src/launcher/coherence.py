@@ -63,6 +63,15 @@ def check_avail_bounds(config: Dict[str, Any], target_os: str) -> Optional[str]:
         return f'screen.availWidth {avail_w} exceeds screen.width {width}'
     if height and avail_h and avail_h > height:
         return f'screen.availHeight {avail_h} exceeds screen.height {height}'
+    # The browser places the claimed screen at 0,0, so its available area must
+    # end inside it. A secondary monitor's recording starts it at the
+    # monitor's desktop offset (availLeft 1920), and Firefox then keeps popups
+    # inside an area the screen does not have.
+    for edge, size, total in (('Left', 'Width', width), ('Top', 'Height', height)):
+        start, extent = config.get(f'screen.avail{edge}'), config.get(f'screen.avail{size}')
+        if total and start and extent and start + extent > total:
+            return (f'screen.avail{edge} {start} + avail{size} {extent} '
+                    f'runs past screen.{size.lower()} {total}')
     return None
 
 
@@ -72,6 +81,12 @@ def repair_avail_bounds(config: Dict[str, Any], target_os: str) -> None:
         config['screen.availWidth'] = width
     if height and config.get('screen.availHeight', 0) > height:
         config['screen.availHeight'] = height
+    # The area keeps its size and moves to end at the screen's edge, so its
+    # inset is the one a primary monitor with that panel reports.
+    for edge, size, total in (('Left', 'Width', width), ('Top', 'Height', height)):
+        start, extent = config.get(f'screen.avail{edge}'), config.get(f'screen.avail{size}')
+        if total and start and extent and start + extent > total:
+            config[f'screen.avail{edge}'] = total - extent
 
 
 def screen_is_implausible(config: Dict[str, Any]) -> bool:

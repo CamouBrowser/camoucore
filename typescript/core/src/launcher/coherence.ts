@@ -93,7 +93,30 @@ export function checkAvailBounds(
 	if (pyTruthy(height) && pyTruthy(availH) && num(availH) > num(height)) {
 		return `screen.availHeight ${pyStr(availH)} exceeds screen.height ${pyStr(height)}`;
 	}
+	// The browser places the claimed screen at 0,0, so its available area must
+	// end inside it. A secondary monitor's recording starts it at the
+	// monitor's desktop offset (availLeft 1920), and Firefox then keeps popups
+	// inside an area the screen does not have.
+	for (const [edge, size, total] of availEdges(config)) {
+		const start = config[`screen.avail${edge}`];
+		const extent = config[`screen.avail${size}`];
+		if (
+			pyTruthy(total) &&
+			pyTruthy(start) &&
+			pyTruthy(extent) &&
+			num(start) + num(extent) > num(total)
+		) {
+			return `screen.avail${edge} ${pyStr(start)} + avail${size} ${pyStr(extent)} runs past screen.${size.toLowerCase()} ${pyStr(total)}`;
+		}
+	}
 	return null;
+}
+
+function availEdges(config: Config): [string, string, unknown][] {
+	return [
+		["Left", "Width", config["screen.width"]],
+		["Top", "Height", config["screen.height"]],
+	];
 }
 
 export function repairAvailBounds(config: Config, _targetOs: string): void {
@@ -107,6 +130,20 @@ export function repairAvailBounds(config: Config, _targetOs: string): void {
 		config["screen.availWidth"] = width;
 	if (pyTruthy(height) && num(availH) > num(height))
 		config["screen.availHeight"] = height;
+	// The area keeps its size and moves to end at the screen's edge, so its
+	// inset is the one a primary monitor with that panel reports.
+	for (const [edge, size, total] of availEdges(config)) {
+		const start = config[`screen.avail${edge}`];
+		const extent = config[`screen.avail${size}`];
+		if (
+			pyTruthy(total) &&
+			pyTruthy(start) &&
+			pyTruthy(extent) &&
+			num(start) + num(extent) > num(total)
+		) {
+			config[`screen.avail${edge}`] = num(total) - num(extent);
+		}
+	}
 }
 
 /** Whether the screen is one no desktop reports (portrait, or tiny). */
