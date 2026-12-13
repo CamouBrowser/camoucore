@@ -1052,7 +1052,7 @@ def test_a_fetched_build_from_another_firefox_generation_is_refused():
 
 
 def test_a_fetched_build_other_than_the_pinned_release_is_refused():
-    """camoufox#1186: CI pinned prerelease v159.0-beta.44, fetch installed the
+    """camoucat#1186: CI pinned prerelease v159.0-beta.44, fetch installed the
     stable v159.0-beta.43, and the engine-generation check passed it."""
     from camou_browser_ci.versions import fetched_build, fetched_tag_mismatch
 

@@ -12,7 +12,7 @@ from camoucore.camoucat import fingerprints as fp
 from camoucore.camoucat import utils
 from camoucore.camoucat._warnings import FallbackWarning
 
-REPORT = r"Please report this at https://github\.com/daijro/camoufox/issues/new"
+REPORT = r"Please report this at https://github\.com/daijro/camoucat/issues/new"
 
 
 def _fail(error):

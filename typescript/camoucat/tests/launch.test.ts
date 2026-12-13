@@ -85,7 +85,7 @@ async function launchWarning(
 		),
 	};
 }
-const REPORT = "github.com/daijro/camoufox/issues/new";
+const REPORT = "github.com/daijro/camoucat/issues/new";
 
 describe("test_launch_environment: virtual display", () => {
 	beforeEach(() => isolateLaunch());
@@ -351,7 +351,7 @@ describe("test_launch_environment: prefs", () => {
 	});
 
 	describe("geoip and IPv6 (test_launch_environment.py)", () => {
-		// network.dns.disableIPv6 broke IPv6-only sites (daijro/camoufox#849)
+		// network.dns.disableIPv6 broke IPv6-only sites (daijro/camoucat#849)
 		// while IPv6 literals still connected. IPv6 is kept when the host's
 		// address geolocates where the identity does; otherwise
 		// network:ipv4Only makes the browser behave as on an IPv4-only network.
@@ -1676,7 +1676,7 @@ describe.skipIf(!MODEL.ok)(
 			// preset's GPU is read. On a host whose count no Intel iGPU Mac
 			// reports, the count is the value that yields (16 is the most such a
 			// Mac claims), not the GPU -- the old order dropped the GPU and redrew
-			// it from the generic pool (daijro/camoufox#1090).
+			// it from the generic pool (daijro/camoucat#1090).
 			const base = fingerprints.loadPresets("152")?.presets.macos[0];
 			const preset = {
 				...base,
@@ -1830,7 +1830,7 @@ describe.skipIf(!MODEL.ok)(
 			// The launch replaces the preset's core count with the host's; on a
 			// host whose count no Intel-iGPU Mac reports, that used to cost the
 			// preset its GPU, redrawn from the generic pool
-			// (daijro/camoufox#1090). The host count is pinned so the guard
+			// (daijro/camoucat#1090). The host count is pinned so the guard
 			// holds on runners of any size (test_identity_salt.py).
 			deps.fixHardwareConcurrency = (config, canPin, _host, targetOs) =>
 				fingerprints.fixHardwareConcurrency(

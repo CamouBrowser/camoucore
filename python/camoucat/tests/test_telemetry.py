@@ -183,7 +183,7 @@ def test_new_browser_reports_on_its_browser(sent, monkeypatch):
     sync_api.NewBrowser(playwright, headless=True, passthrough=True)
     assert 'disconnected' in browser.handlers
     assert sent.built[0].dimensions['passthrough'] is True
-    assert browser._camoufox_passthrough is True
+    assert browser._camoucat_passthrough is True
 
 
 def test_async_new_browser_reports_on_its_browser(sent, monkeypatch):

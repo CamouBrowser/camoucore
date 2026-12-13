@@ -300,7 +300,7 @@ def _resolved_playwright_version_str() -> str:
 
 def get_pref_env_vars(prefs: Dict[str, Any]) -> Dict[str, str]:
     """
-    Pass the launcher's Firefox prefs to browser/settings/camoufox.cfg, which applies them
+    Pass the launcher's Firefox prefs to browser/settings/camoucat.cfg, which applies them
     at STARTUP (CAMOU_PREFS_1..N, chunked like CAMOU_CONFIG).
 
     Playwright's non-persistent launch writes no user.js: firefox_user_prefs only
@@ -904,7 +904,7 @@ def attach_no_viewport_default(target: Any) -> Any:
     the content window to become 1280x720 (TargetRegistry.updateViewportSize).
     When Camoucat is pinning the window to a spoofed size, that request can
     never be satisfied, and awaitViewportDimensions has no timeout -- so the
-    second new_page() hangs forever (daijro/camoufox#666).
+    second new_page() hangs forever (daijro/camoucat#666).
 
     With no_viewport, Juggler measures the window instead of resizing it, so the
     handshake resolves immediately and the page reports the spoofed dimensions
@@ -961,7 +961,7 @@ def attach_socks5_auth(target: Any) -> Any:
     """
     impl = getattr(target, '_impl_obj', target)
     original = getattr(impl, 'new_context', None)
-    if original is None or getattr(original, '_camoufox_socks5_auth', False):
+    if original is None or getattr(original, '_camoucat_socks5_auth', False):
         return target
 
     @wraps(original)
@@ -972,7 +972,7 @@ def attach_socks5_auth(target: Any) -> Any:
             await context.add_init_script(script=proxy_auth_init_script(auth))
         return context
 
-    new_context._camoufox_socks5_auth = True  # type: ignore[attr-defined]
+    new_context._camoucat_socks5_auth = True  # type: ignore[attr-defined]
     impl.new_context = new_context
     return target
 
@@ -1041,7 +1041,7 @@ def context_identity(
     On a browser without the canvas placeholder they are the host's, since the
     canvas renders there; asking for anything else raises.
     """
-    host_identity = vars(browser).get('_camoufox_host_identity')
+    host_identity = vars(browser).get('_camoucat_host_identity')
     if host_identity is None:
         return os, None
     host_os, gpu = host_identity
@@ -1323,7 +1323,7 @@ def launch_options(
 
     Parameters:
         config (Optional[Dict[str, Any]]):
-            Camoucat properties to use. (read https://github.com/daijro/camoufox/blob/main/README.md)
+            Camoucat properties to use. (read https://github.com/daijro/camoucat/blob/main/README.md)
         os (Optional[ListOrString]):
             Operating system to use for the fingerprint generation.
             Can be "windows", "macos", "linux", or a list to randomly choose from.
@@ -1719,7 +1719,7 @@ def launch_options(
     # random 1-5 because browser.sessionhistory.max_entries=0 left the real
     # session history empty, so the honest value was 0 -- an impossible number,
     # since the HTML spec guarantees a browsing context always keeps its current
-    # entry. browser/settings/camoufox.cfg now runs Firefox's stock max_entries, so the
+    # entry. browser/settings/camoucat.cfg now runs Firefox's stock max_entries, so the
     # real value starts at 1 and grows with each navigation.
     #
     # Pinning it on top of that is strictly worse than leaving it alone: the
@@ -1863,7 +1863,7 @@ def launch_options(
     # _stock_profile_disk_capacity_kb for how Gecko derives it. Playwright's
     # profile is a throwaway directory under the system temp dir, which on a
     # tmpfs /tmp is a RAM-sized volume, so leaving Gecko to measure it reports a
-    # disk this machine does not have. Pinning the limit instead -- camoufox.cfg
+    # disk this machine does not have. Pinning the limit instead -- camoucat.cfg
     # used to set 50 GiB, which is exactly nsRFPService::GetSpoofedStorageLimit()
     # -- reports 10 GiB on every host, including hosts whose real disk is far
     # smaller and whose stock Firefox therefore reports capacity / 10.
@@ -1884,7 +1884,7 @@ def launch_options(
 
     # navigator.doNotTrack and navigator.globalPrivacyControl are pref-backed: the
     # getters, the worker getters and the DNT / Sec-GPC headers all read the same
-    # pref, so they are applied as prefs (daijro/camoufox#760). Stock Firefox 152
+    # pref, so they are applied as prefs (daijro/camoucat#760). Stock Firefox 152
     # reports "unspecified" and false, so a generated value is dropped unless the
     # caller set it.
     #
@@ -1959,7 +1959,7 @@ def launch_options(
     # permissions.query({name: 'geolocation'}) report "granted" -- that is
     # what a real Firefox with a stored site grant does. The C++ auto-grant
     # alone delivers the fix while the Permissions API still says "prompt",
-    # which is an incoherence a page can test (daijro/camoufox#769). The
+    # which is an incoherence a page can test (daijro/camoucat#769). The
     # allow-by-default pref is the same state a user creates by choosing
     # "Always allow", so both APIs agree without any per-site permission.
     if 'geolocation:latitude' in config and 'geolocation:longitude' in config:

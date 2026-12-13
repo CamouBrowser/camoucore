@@ -1,4 +1,4 @@
-"""The browser repositories' shared CI: one copy, for camoufox and camouwolf.
+"""The browser repositories' shared CI: one copy, for camoucat and camouwolf.
 
 A browser repository's `ci/` keeps only what is its own (building its engine,
 its own suites, its release), and runs these through thin `ci/<stage>.py`

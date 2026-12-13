@@ -321,7 +321,7 @@ class TestIntelMacDraws:
         preset's GPU has been read. On a host whose count no Intel iGPU Mac
         reports, the count is the value that yields (16 is the most such a Mac
         claims), not the GPU -- the old order dropped the GPU and redrew it
-        from the generic pool (daijro/camoufox#1090)."""
+        from the generic pool (daijro/camoucat#1090)."""
         preset = dict(fp.load_presets("150")["presets"]["macos"][0])
         preset["navigator"] = {**preset["navigator"], "hardwareConcurrency": 8}
         preset["screen"] = {**preset["screen"], "width": 1440, "height": 900, "availWidth": 1440,

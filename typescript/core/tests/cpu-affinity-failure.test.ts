@@ -1,7 +1,7 @@
 /**
  * Mirrors the failure tests of python/core/tests/test_cpu_affinity.py: a pin
  * the OS refuses is a failure and a LeakWarning, where it used to read the
- * same as nothing to narrow (daijro/camoufox#1085).
+ * same as nothing to narrow (daijro/camoucat#1085).
  */
 import { afterEach, expect, it, vi } from "vitest";
 

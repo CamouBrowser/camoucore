@@ -1,6 +1,6 @@
 /**
  * Mirrors python/camoucat/tests/test_cpu_pin_failure.py: a launch whose CPU pin
- * cannot be applied says so (daijro/camoufox#1085). The identity already
+ * cannot be applied says so (daijro/camoucat#1085). The identity already
  * reports the pinned core count, so a launch that went on unpinned without a
  * word left a page measuring the host's cores instead.
  */

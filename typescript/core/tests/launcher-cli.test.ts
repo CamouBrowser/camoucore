@@ -8,7 +8,7 @@
  * first. The sync spent a request per source on every fetch, which exhausted
  * the unauthenticated API quota on shared CI runners, and it reads only the
  * newest page of releases, so an older build could not be found at all
- * (camoufox#919). Every fetch that installs nothing exits non-zero, so CI
+ * (camoucat#919). Every fetch that installs nothing exits non-zero, so CI
  * stops at the step that failed.
  */
 import { EventEmitter } from "node:events";

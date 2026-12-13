@@ -163,7 +163,7 @@ def identity_salt(pinned: Any = None) -> int:
 
     Pass whatever the caller pinned the identity with -- an fpgen fingerprint,
     a preset dict, the caller's own config -- to get a salt that
-    is stable across launches of that identity (daijro/camoufox#442, #765);
+    is stable across launches of that identity (daijro/camoucat#442, #765);
     pass nothing for a fresh identity, which gets a random salt.
     """
     if pinned is None:
@@ -198,7 +198,7 @@ def identity_seed(config: Dict[str, Any], salt: int = 0) -> int:
     Two launches that present the same identity must present the same font and
     voice lists: a page that keeps cookies across launches and sees the font
     set or the voice list change under an otherwise identical device reads it
-    as a spoofed browser (daijro/camoufox#442, #765, #378). The presented
+    as a spoofed browser (daijro/camoucat#442, #765, #378). The presented
     values alone are far too common to tell identities apart, so callers mix in
     identity_salt() (see there).
     """
@@ -766,7 +766,7 @@ def fix_hardware_concurrency(
     measurable from a page: timing N parallel workers reveals how many cores
     are really usable, and both "more usable than reported" and "fewer usable
     than reported" are flagged by WebCPU-style checks (sundial "CPU: reported
-    vs measured cores"; daijro/camoufox#442 for the drift across launches).
+    vs measured cores"; daijro/camoucat#442 for the drift across launches).
     So the drawn value is discarded, not clamped: min(drawn, host) still lets
     a draw of 2 be measured as 16.
 
@@ -1618,7 +1618,7 @@ def generate_context_fingerprint(
 
 
 def _cast_to_properties(
-    camoufox_data: Dict[str, Any],
+    camoucat_data: Dict[str, Any],
     cast_enum: Dict[str, Any],
     bf_dict: Dict[str, Any],
     ff_version: Optional[str] = None,
@@ -1636,7 +1636,7 @@ def _cast_to_properties(
             continue
         # If the value is a dictionary, recursively recall
         if isinstance(data, dict):
-            _cast_to_properties(camoufox_data, type_key, data, ff_version)
+            _cast_to_properties(camoucat_data, type_key, data, ff_version)
             continue
         # fpgen carries header values as a list of the values seen for that
         # header; a single one is the header itself, and the config wants the
@@ -1652,24 +1652,24 @@ def _cast_to_properties(
         # Replace the Firefox versions with ff_version
         if ff_version and isinstance(data, str):
             data = re.sub(r'(?<!\d)(1[0-9]{2})(\.0)(?!\d)', rf'{ff_version}\2', data)
-        camoufox_data[type_key] = data
+        camoucat_data[type_key] = data
 
 
 def from_fpgen(fingerprint: Dict[str, Any], ff_version: Optional[str] = None) -> Dict[str, Any]:
     """
     Converts an fpgen fingerprint to a Camoucat config.
     """
-    camoufox_data: Dict[str, Any] = {}
+    camoucat_data: Dict[str, Any] = {}
     _cast_to_properties(
-        camoufox_data,
+        camoucat_data,
         cast_enum=FPGEN_DATA,
         bf_dict=fingerprint,
         ff_version=ff_version,
     )
-    handle_screenXY(camoufox_data, fingerprint)
-    _set_app_version(camoufox_data)
+    handle_screenXY(camoucat_data, fingerprint)
+    _set_app_version(camoucat_data)
 
-    return camoufox_data
+    return camoucat_data
 
 
 def generate_fingerprint(

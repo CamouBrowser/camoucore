@@ -17,7 +17,7 @@ from camoucore.camoucat.exceptions import UnsupportedVersion
 
 PIN = {
     "tag": "v156.0.1-beta.33",
-    "repo": "daijro/camoufox",
+    "repo": "daijro/camoucat",
     "repo_name": "Official",
     "version": "156.0.1",
     "build": "beta.33",

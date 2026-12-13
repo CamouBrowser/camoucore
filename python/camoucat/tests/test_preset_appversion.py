@@ -4,7 +4,7 @@ Tests that a device preset does not leak the host's operating system.
 Run with:
     cd python && python -m pytest tests/test_preset_appversion.py -v
 
-The regression these guard (daijro/camoufox#744): from_preset() sets
+The regression these guard (daijro/camoucat#744): from_preset() sets
 navigator.userAgent, platform and oscpu from the captured device, but never
 appVersion. Firefox reports appVersion as "5.0 (<OS token>)", so an unset value
 falls through to the host's own -- and a page reading two properties sees a

@@ -111,7 +111,7 @@ describe("webdl network failures", () => {
 describe("a download that stops arriving", () => {
 	// webdl() had no timeout of its own, so a server that accepted the request
 	// and then sent nothing, or stopped partway through the body, kept a launch
-	// waiting on its GeoIP refresh (daijro/camoufox#1145).
+	// waiting on its GeoIP refresh (daijro/camoucat#1145).
 	let server: http.Server;
 
 	afterEach(async () => {

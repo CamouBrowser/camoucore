@@ -146,7 +146,7 @@ export async function NewBrowser(
 	}
 
 	// Playwright's default viewport deadlocks Juggler when the window is spoofed
-	// to a different size (daijro/camoufox#666), so default to no viewport.
+	// to a different size (daijro/camoucat#666), so default to no viewport.
 	const noViewportDefault = spoofsWindowDimensions(fromOptions);
 
 	// Pin the driver (and so the browser it is about to spawn) to as many cores

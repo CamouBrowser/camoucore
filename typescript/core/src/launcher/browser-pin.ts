@@ -109,7 +109,7 @@ export class BrowserPins {
 	 * build. An empty `<launcher>_pin` (`{}`) is a development copy of the
 	 * browser repository, not a choice to run unpinned: it never hides a driver pin that names a build, which made the
 	 * browser repository's CI fetch the stable channel instead of the release
-	 * it stamped into the driver (camoufox#1186; twin of browser_pin.py).
+	 * it stamped into the driver (camoucat#1186; twin of browser_pin.py).
 	 */
 	pinFile = (): string => {
 		const require = createRequire(this.deps.resolveFrom);

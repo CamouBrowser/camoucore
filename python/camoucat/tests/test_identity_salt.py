@@ -107,7 +107,7 @@ class TestPinnedIdentityIsStable:
         # The preset's recorded core count is not the host's, so the launch
         # replaces it with the host's; on a host whose count no Intel-iGPU Mac
         # reports, that used to cost the preset its GPU, redrawn from the
-        # generic pool (daijro/camoufox#1090). Pinning the host count here is
+        # generic pool (daijro/camoucat#1090). Pinning the host count here is
         # what keeps the guard honest on CI runners of any size.
         presets = fp.load_presets("150")["presets"]["macos"]
         monkeypatch.setattr(fp, "host_cpu_count", lambda: cores)

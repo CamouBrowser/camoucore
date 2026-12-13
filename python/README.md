@@ -1,6 +1,6 @@
 # CamouCore
 
-The [Camoucat](https://github.com/daijro/camoufox) (formerly Camoufox; Firefox)
+The [Camoucat](https://github.com/daijro/camoucat) (formerly Camoufox; Firefox)
 and [Camouwolf](https://github.com/CamouBrowser/camouwolf) (Chromium) launchers,
 `camoucore.camoucat` and `camoucore.camouwolf`, and the browser-independent
 core they share. A launcher keeps only what its engine needs and takes

@@ -14,7 +14,7 @@ import { DATA_FILES, LOCAL_DATA } from "../src/paths.js";
 import { MODEL } from "./fpgen-setup.js";
 
 const REPORT =
-	"Please report this at https://github.com/daijro/camoufox/issues/new";
+	"Please report this at https://github.com/daijro/camoucat/issues/new";
 
 let tmp: string;
 

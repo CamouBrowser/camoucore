@@ -113,7 +113,7 @@ class BrowserPins:
         the checkout's `<launcher>_pin` ahead of the installed one, so the
         browser repository's CI, which stamps the installed driver with the
         release it tests, fetched the stable channel's newest build instead
-        (camoufox#1186).
+        (camoucat#1186).
         """
         wrappers = [path for path in map(_wrapper_pin, self.wrapper_packages) if path]
         for path in wrappers:

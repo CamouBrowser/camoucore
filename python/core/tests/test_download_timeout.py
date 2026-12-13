@@ -2,7 +2,7 @@
 
 webdl() asked for the file with no timeout, so a server that accepted the
 connection and then sent nothing, or stopped partway through the body, kept a
-launch waiting on its GeoIP refresh forever (daijro/camoufox#1145).
+launch waiting on its GeoIP refresh forever (daijro/camoucat#1145).
 """
 
 import socket

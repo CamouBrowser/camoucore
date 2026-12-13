@@ -536,7 +536,7 @@ export function warnIfExecutablePredatesPlaywright(
 }
 
 /**
- * Pass the launcher's Firefox prefs to browser/settings/camoufox.cfg, which applies them
+ * Pass the launcher's Firefox prefs to browser/settings/camoucat.cfg, which applies them
  * at STARTUP (CAMOU_PREFS_1..N, chunked like CAMOU_CONFIG).
  *
  * Playwright's non-persistent launch writes no user.js: firefoxUserPrefs only
@@ -1297,7 +1297,7 @@ export function attachStockMediaDefaults<T>(target: T): T {
 	return target;
 }
 
-const SOCKS5_AUTH = Symbol.for("camoufox.socks5Auth");
+const SOCKS5_AUTH = Symbol.for("camoucat.socks5Auth");
 
 /**
  * Let newContext()/newPage() of `target` take a SOCKS5 proxy with a username
@@ -1493,7 +1493,7 @@ export function applyNoViewport(
  * the content window to become 1280x720 (TargetRegistry.updateViewportSize).
  * When Camoucat is pinning the window to a spoofed size, that request can
  * never be satisfied, and awaitViewportDimensions has no timeout -- so the
- * second newPage() hangs forever (daijro/camoufox#666). An explicit viewport
+ * second newPage() hangs forever (daijro/camoucat#666). An explicit viewport
  * from the caller always wins.
  */
 export function attachNoViewportDefault<T>(target: T): T {
@@ -1613,7 +1613,7 @@ function toScreen(screen: ScreenConstraint): Screen {
 
 export interface LaunchOptions {
 	/** Camoucat properties to use.
-	 * (read https://github.com/daijro/camoufox/blob/main/README.md) */
+	 * (read https://github.com/daijro/camoucat/blob/main/README.md) */
 	config?: Record<string, any>;
 	/** Operating system to use for the fingerprint generation. Can be
 	 * "windows", "macos", "linux", or a list to randomly choose from. */
@@ -2063,7 +2063,7 @@ async function buildLaunchOptions({
 		utilsDeps.clampWindowPosition(config);
 	}
 
-	// Deliberately NOT setting window.history.length: browser/settings/camoufox.cfg runs
+	// Deliberately NOT setting window.history.length: browser/settings/camoucat.cfg runs
 	// Firefox's stock max_entries, so the real value starts at 1 and grows with
 	// each navigation; pinning it would contradict history.back().
 
@@ -2208,7 +2208,7 @@ async function buildLaunchOptions({
 
 	// navigator.doNotTrack and navigator.globalPrivacyControl are pref-backed in
 	// Firefox; spoofing them anywhere else leaves the wire (or the worker)
-	// contradicting the API (daijro/camoufox#760). A stock Firefox 152 reports
+	// contradicting the API (daijro/camoucat#760). A stock Firefox 152 reports
 	// "unspecified" and false, so generated values are dropped unless the
 	// caller set them explicitly. screen.colorDepth is left as drawn.
 	if (!userSetDnt) {

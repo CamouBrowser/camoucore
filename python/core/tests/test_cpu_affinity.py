@@ -53,7 +53,7 @@ def test_nothing_to_narrow_is_silent(recwarn):
 
 @pytest.mark.skipif(sys.platform != "linux", reason="sched_setaffinity is Linux's")
 def test_a_pin_the_kernel_refuses_is_a_failure(monkeypatch):
-    """daijro/camoufox#1085: containers and restricted cgroups answer EPERM,
+    """daijro/camoucat#1085: containers and restricted cgroups answer EPERM,
     which read the same as nothing to narrow."""
     if len(cpu_affinity.host_cores() or []) < 2:
         pytest.skip("one core: nothing to narrow")

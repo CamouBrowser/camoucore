@@ -8,7 +8,7 @@
 
 `camouwolf` drives the Camouwolf browser, a patched Chromium, through
 Playwright. It is the Chromium counterpart of
-[Camoucat](https://github.com/daijro/camoufox)'s Python launcher and keeps its
+[Camoucat](https://github.com/daijro/camoucat)'s Python launcher and keeps its
 API: on every launch it draws a Chrome device identity from
 [fpgen](https://github.com/scrapfly/fingerprint-generator), a model of
 real-world traffic, checks that the parts agree with each other, and hands it

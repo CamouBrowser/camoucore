@@ -193,7 +193,7 @@
   "executable_path": {
     "default": null,
     "about": "The browser binary to launch. null uses CAMOUCAT_EXECUTABLE_PATH, else the installed build. Cannot be combined with browser.",
-    "examples": ["/opt/camoufox/camoufox-bin"]
+    "examples": ["/opt/camoucat/camoucat-bin"]
   },
   "browser": {
     "default": null,

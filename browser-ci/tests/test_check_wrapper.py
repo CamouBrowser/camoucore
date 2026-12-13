@@ -10,7 +10,7 @@ import pytest
 from camou_browser_ci.check_wrapper import (RENAMED, any_later_release, dependencies, expected_pin_file, pin_names_build,
                                             public_modules, same_pin)
 
-STAMPED = {"tag": "v159.0-beta.44", "repo": "daijro/camoufox", "repo_name": "official",
+STAMPED = {"tag": "v159.0-beta.44", "repo": "daijro/camoucat", "repo_name": "official",
            "version": "159.0", "build": "beta.44"}
 
 
@@ -31,7 +31,7 @@ def test_a_pin_names_a_build_only_with_a_tag(tmp_path):
     (STAMPED, {}, "wrapper"),
     ({}, {}, "wrapper"),
     # The repository's unstamped copy does not hide the driver's pin
-    # (camoufox#1186 failed its wrapper check after camoucore#35).
+    # (camoucat#1186 failed its wrapper check after camoucore#35).
     ({}, STAMPED, "driver"),
 ])
 def test_the_launcher_reads_the_wrappers_pin_when_it_names_a_build(tmp_path, wrapper, driver, reads):

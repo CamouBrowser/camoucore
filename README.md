@@ -26,7 +26,7 @@ so the import package and CLI are named after the launcher
 A bug in a launch option, the identity a launcher draws, or the Python or npm
 API belongs here. A bug in what the browser itself reports, renders or leaks
 belongs in that browser's repository
-([camoufox](https://github.com/daijro/camoufox),
+([camoucat](https://github.com/daijro/camoucat),
 [camouwolf](https://github.com/CamouBrowser/camouwolf)).
 
 ## Development

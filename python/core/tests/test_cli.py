@@ -5,7 +5,7 @@ fetch that names its build, explicitly or through the release's browser pin,
 reads that build's release by tag instead of syncing every repository first.
 The sync spent a request per source on every fetch, which exhausted the
 unauthenticated API quota on shared CI runners, and it reads only the newest
-page of releases, so an older build could not be found at all (camoufox#919).
+page of releases, so an older build could not be found at all (camoucat#919).
 Every fetch that installs nothing exits non-zero, so CI stops at the step
 that failed.
 """
@@ -224,7 +224,7 @@ def test_the_paired_build_is_fetched_with_one_api_call(launcher, github, install
 def test_a_checkouts_empty_pin_does_not_turn_a_paired_fetch_into_the_stable_channel(
     launcher, github, installs, tmp_path, monkeypatch
 ):
-    """camoufox#1186: CI stamped the installed driver with prerelease beta.44 and
+    """camoucat#1186: CI stamped the installed driver with prerelease beta.44 and
     ran `python -m camoufox fetch` from the browser repository's checkout. Its
     `camoufox_pin/browser-pin.json` (`{}`) came first on sys.path, the pin read
     as none, and fetch installed the stable channel's newest build, beta.43."""

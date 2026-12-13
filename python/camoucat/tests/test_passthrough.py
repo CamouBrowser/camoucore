@@ -74,7 +74,7 @@ def test_its_virtual_display_is_a_common_screen(monkeypatch):
 
 
 def test_its_contexts_claim_nothing():
-    browser = mock.Mock(_camoufox_passthrough=True)
+    browser = mock.Mock(_camoucat_passthrough=True)
     sync_api.NewContext(browser, proxy={'server': 'http://proxy.example.com:8080'}, locale='fr-FR')
     browser.new_context.assert_called_once_with(locale='fr-FR', proxy={'server': 'http://proxy.example.com:8080'})
     with pytest.raises(ValueError, match='os'):
