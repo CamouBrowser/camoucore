@@ -77,7 +77,12 @@ import {
 	targetOsFromPlatform,
 	WINDOWS_11_MARKER_FONTS,
 } from "./fingerprints.js";
-import { GPU_PREFS, GpuDisplay, selectGpu } from "./gpudisplay.js";
+import {
+	GPU_PREFS,
+	GpuDisplay,
+	headlessRenderNode,
+	selectGpu,
+} from "./gpudisplay.js";
 import {
 	addCanvasPlaceholder,
 	type Gpu,
@@ -92,7 +97,12 @@ import {
 	publicIPv6,
 	socks5Auth,
 } from "./ip.js";
-import { INSTALL_DIR, LAUNCHER_CONSTANTS, OS_NAME } from "./paths.js";
+import {
+	HEADLESS_DESKTOP,
+	INSTALL_DIR,
+	LAUNCHER_CONSTANTS,
+	OS_NAME,
+} from "./paths.js";
 import {
 	buildFile,
 	effectiveVersionMin,
@@ -351,6 +361,7 @@ export const utilsDeps = {
 	setMediaDevicesDefaults,
 	hostGpu,
 	selectGpu,
+	headlessRenderNode,
 	// The WebGL draws read fpgen's model, fetched on first use like Python's.
 	firefoxGpus: async (targetOs: string) => {
 		await ensureModel();
@@ -1502,6 +1513,12 @@ export function attachNoViewportDefault<T>(target: T): T {
  * the display. Returns the display, or null, and the headless value to launch
  * with.
  */
+/**
+ * The render node a display-less headless launch draws with (headlessRenderNode);
+ * the browser's glxtest and GfxInfo read it. Unset: Mesa's software rasterizer.
+ */
+export const HEADLESS_RENDER_NODE_ENV = "CAMOU_HEADLESS_RENDER_NODE";
+
 export async function startVirtualDisplay(
 	headless: Headless | undefined,
 	debug: boolean | undefined,
@@ -1510,6 +1527,24 @@ export async function startVirtualDisplay(
 	const { gpu, require_gpu } = options;
 	delete options.gpu;
 	delete options.require_gpu;
+	const env = options.env ?? process.env;
+	if (
+		headless === true &&
+		utilsDeps.hostOsKey() === "lin" &&
+		!(env.DISPLAY || env.WAYLAND_DISPLAY)
+	) {
+		// A desktop draws with its GPU, so a headless browser does too: the card
+		// gpu names, else the host's only or boot GPU (headlessRenderNode). With a
+		// display, headless Firefox uses that display's GL instead.
+		if (require_gpu !== undefined) {
+			throw new ValueError(
+				"require_gpu applies to headless='virtual-gpu' only",
+			);
+		}
+		const node = utilsDeps.headlessRenderNode(gpu);
+		if (node) options.env = { ...env, [HEADLESS_RENDER_NODE_ENV]: node };
+		return [null, headless];
+	}
 	let display: VirtualDisplay;
 	if (headless === "virtual-gpu") {
 		display = new GpuDisplay(
@@ -1523,7 +1558,8 @@ export async function startVirtualDisplay(
 		};
 	} else if (gpu !== undefined || require_gpu !== undefined) {
 		throw new ValueError(
-			"gpu and require_gpu apply to headless='virtual-gpu' only",
+			"gpu applies to headless='virtual-gpu' and a display-less headless=true on Linux; " +
+				"require_gpu to headless='virtual-gpu' only",
 		);
 	} else if (headless === "virtual") {
 		display = new VirtualDisplay(PRODUCT, debug ?? false);
@@ -1766,6 +1802,20 @@ async function buildLaunchOptions({
 	// mappings supplied by callers. In particular, DISPLAY must not outlive the
 	// virtual display that owns it.
 	env = env == null ? ({ ...process.env } as EnvVars) : { ...env };
+	// A display-less headless launch on Linux draws on a GPU, as a desktop does:
+	// the one gpu named (startVirtualDisplay set it), else CAMOUCAT_GPU's or the
+	// host's only or boot GPU. Here and not only in NewBrowser, so a caller that
+	// launches with these options itself (Playwright's launch(), a Pro lease)
+	// gets the same GPU.
+	if (
+		headless === true &&
+		utilsDeps.hostOsKey() === "lin" &&
+		env[HEADLESS_RENDER_NODE_ENV] == null &&
+		!(env.DISPLAY || env.WAYLAND_DISPLAY)
+	) {
+		const node = utilsDeps.headlessRenderNode(undefined);
+		if (node) env[HEADLESS_RENDER_NODE_ENV] = node;
+	}
 	// CAMOUCAT_EXECUTABLE_PATH points every launch at a specific build without
 	// threading the path through each call site; the CI runners set it.
 	const envExecutable = (PRODUCT.getenv("EXECUTABLE_PATH") ?? "").trim();
@@ -2086,6 +2136,20 @@ async function buildLaunchOptions({
 		setInto(firefox_user_prefs, "ui.useOverlayScrollbars", windows11 ? 1 : 0);
 	} else {
 		setInto(firefox_user_prefs, "ui.useOverlayScrollbars", 1);
+	}
+
+	// Headless Firefox on Linux has no GTK: its look-and-feel is a table of
+	// stand-ins a page reads. A ui.* pref comes before that table, so headless
+	// reads what stock reads on the desktop a Linux identity claims
+	// (headless-desktop.json). Headed, GTK gives the desktop's own values.
+	if (
+		headless === true &&
+		targetOs === "lin" &&
+		utilsDeps.hostOsKey() === "lin"
+	) {
+		for (const [pref, value] of Object.entries(HEADLESS_DESKTOP.lin.prefs)) {
+			setInto(firefox_user_prefs, pref, value);
+		}
 	}
 
 	// Stock doubles a wheel's lines on Windows and Linux and never on macOS, and

@@ -36,6 +36,7 @@ GPU_ENV_VAR: str = VIRTUAL_GPU.gpu_env_var
 GPU_WAIT_ENV_VAR: str = VIRTUAL_GPU.gpu_wait_env_var
 
 select_gpu = VIRTUAL_GPU.select_gpu
+headless_render_node = VIRTUAL_GPU.headless_render_node
 xorg_config = VIRTUAL_GPU.xorg_config
 config_name = VIRTUAL_GPU.config_name
 setup_command = VIRTUAL_GPU.setup_command

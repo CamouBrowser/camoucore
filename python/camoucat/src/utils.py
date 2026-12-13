@@ -56,6 +56,7 @@ from .product import PRODUCT
 from .pkgman import (
     INSTALL_DIR,
     LAUNCHER_CONSTANTS,
+    LOCAL_DATA,
     OS_NAME,
     Version,
     build_file,
@@ -67,7 +68,7 @@ from .pkgman import (
     selected_launch_path,
     warn_if_package_outdated,
 )
-from .gpudisplay import GPU_PREFS, GpuDisplay, select_gpu
+from .gpudisplay import GPU_PREFS, GpuDisplay, headless_render_node, select_gpu
 from ._warnings import WARNINGS_DATA, FallbackWarning, LeakWarning, _warn_from_caller
 from .host_rendering import Gpu, add_canvas_placeholder, has_canvas_placeholder, host_gpu, set_webgpu
 from .webgl import firefox_gpus, sample_webgl_for_screen, webgl_for_gpu
@@ -98,6 +99,9 @@ PROXY_DOH_PREFS: Dict[str, Any] = LAUNCHER_CONSTANTS['proxyDohPrefs']
 # Linux build and is left out, as is media.eme.enabled: Windows has PlayReady
 # behind EME, which a Linux build cannot supply.
 WINDOWS_BEHAVIOUR_PREFS: Dict[str, Any] = LAUNCHER_CONSTANTS['windowsBehaviourPrefs']
+
+# The look-and-feel prefs a headless Linux identity reads (launch_options).
+HEADLESS_DESKTOP: Dict[str, Any] = json.loads((LOCAL_DATA / 'headless-desktop.json').read_bytes())
 
 
 def _physical_scale(config: Dict[str, Any], prefs: Optional[Dict[str, Any]] = None) -> float:
@@ -1107,23 +1111,43 @@ def new_context_options(
     return opts
 
 
+# The render node a display-less headless launch draws with (headless_render_node);
+# the browser's glxtest and GfxInfo read it. Unset: Mesa's software rasterizer.
+HEADLESS_RENDER_NODE_ENV = 'CAMOU_HEADLESS_RENDER_NODE'
+
+
 def start_virtual_display(
     headless: Any, debug: Optional[bool], kwargs: Dict[str, Any]
 ) -> Tuple[Optional[VirtualDisplay], Any]:
-    """Start the display headless='virtual' or 'virtual-gpu' asks for.
+    """Start the display headless='virtual' or 'virtual-gpu' asks for, or pick
+    the GPU a display-less headless=True launch on Linux draws with.
 
     Pops the display's own options from `kwargs` and points the launch at the
     display. Returns the display, or None, and the headless value to launch with.
     """
     gpu = kwargs.pop('gpu', None)
     require_gpu = kwargs.pop('require_gpu', None)
+    env = environ if kwargs.get('env') is None else kwargs['env']
+    if headless is True and _host_os_key() == 'lin' and not (env.get('DISPLAY') or env.get('WAYLAND_DISPLAY')):
+        # A desktop draws with its GPU, so a headless browser does too: the card
+        # gpu= names, else the host's only or boot GPU (headless_render_node).
+        # With a display, headless Firefox uses that display's GL instead.
+        if require_gpu is not None:
+            raise ValueError("require_gpu applies to headless='virtual-gpu' only")
+        node = headless_render_node(gpu)
+        if node:
+            kwargs['env'] = {**env, HEADLESS_RENDER_NODE_ENV: node}
+        return None, headless
     if headless == 'virtual-gpu':
         display: VirtualDisplay = GpuDisplay(
             select_gpu(gpu), debug=bool(debug), require_gpu=require_gpu is not False
         )
         kwargs['firefox_user_prefs'] = {**GPU_PREFS, **(kwargs.get('firefox_user_prefs') or {})}
     elif gpu is not None or require_gpu is not None:
-        raise ValueError("gpu and require_gpu apply to headless='virtual-gpu' only")
+        raise ValueError(
+            "gpu applies to headless='virtual-gpu' and a display-less headless=True on Linux; "
+            "require_gpu to headless='virtual-gpu' only"
+        )
     elif headless == 'virtual':
         # A passthrough browser reports the display's own size, so its display is a
         # common monitor rather than the 1x1 root an injected screen hides.
@@ -1472,6 +1496,16 @@ def launch_options(
     # mappings supplied by callers. In particular, DISPLAY must not outlive the
     # virtual display that owns it.
     env = dict(environ) if env is None else dict(env)
+    # A display-less headless launch on Linux draws on a GPU, as a desktop does:
+    # the one gpu= named (start_virtual_display set it), else CAMOUCAT_GPU's or
+    # the host's only or boot GPU. Here and not only in NewBrowser, so a caller
+    # that launches with these options itself (Playwright's launch(), a Pro
+    # lease) gets the same GPU.
+    if (headless is True and _host_os_key() == 'lin' and HEADLESS_RENDER_NODE_ENV not in env
+            and not (env.get('DISPLAY') or env.get('WAYLAND_DISPLAY'))):
+        node = headless_render_node(None)
+        if node:
+            env[HEADLESS_RENDER_NODE_ENV] = node
     # CAMOUCAT_EXECUTABLE_PATH points every launch at a specific build without
     # threading the path through each call site; the CI runners set it for the
     # browser/tests/playwright/patches guards, which construct AsyncCamoucat directly.
@@ -1756,6 +1790,15 @@ def launch_options(
         firefox_user_prefs.setdefault('ui.useOverlayScrollbars', 1 if windows_11 else 0)
     else:
         firefox_user_prefs.setdefault('ui.useOverlayScrollbars', 1)
+
+    # Headless Firefox on Linux has no GTK: its look-and-feel is a table of
+    # stand-ins (system colors, system fonts, drag threshold, scrollbar
+    # behaviour) a page reads. A ui.* pref comes before that table, so headless
+    # reads what stock reads on the desktop a Linux identity claims
+    # (headless-desktop.json). Headed, GTK gives the desktop's own values.
+    if headless is True and target_os == 'lin' and _host_os_key() == 'lin':
+        for pref, value in HEADLESS_DESKTOP['lin']['prefs'].items():
+            firefox_user_prefs.setdefault(pref, value)
 
     # Stock doubles a wheel's lines on Windows and Linux and never on macOS, and
     # a page reads the result in deltaY (docs/input-dispatch.md).

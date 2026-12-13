@@ -39,8 +39,14 @@ export const VIRTUAL_GPU = new VirtualGpu(PRODUCT, () => loadWarnings());
 export const GPU_ENV_VAR = VIRTUAL_GPU.gpuEnvVar;
 export const GPU_WAIT_ENV_VAR = VIRTUAL_GPU.gpuWaitEnvVar;
 
-export const { selectGpu, xorgConfig, configName, setupCommand, setupScript } =
-	VIRTUAL_GPU;
+export const {
+	selectGpu,
+	headlessRenderNode,
+	xorgConfig,
+	configName,
+	setupCommand,
+	setupScript,
+} = VIRTUAL_GPU;
 
 /**
  * Firefox's GPU paths, on by default for this display only; the caller's prefs
