@@ -29,6 +29,9 @@ class FakePlaywright:
 @pytest.fixture(autouse=True)
 def linux_host(monkeypatch):
     monkeypatch.setattr(utils, 'OS_NAME', 'lin')
+    # launch_options starts from this process's environment; these must come from the launch alone.
+    for name in ('FONTCONFIG_FILE', 'TZ', 'LANGUAGE'):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_no_identity_is_sent(options):

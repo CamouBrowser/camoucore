@@ -100,6 +100,13 @@ def test_every_context_and_page_is_watched(options, made):
     assert telemetry.dimensions['proxy_provider'] == 'none'
 
 
+def test_an_opt_out_given_to_launch_options_holds_for_new_browser(options, made):
+    # NewBrowser(from_options=...) takes no telemetry argument of its own here.
+    sync_api.NewBrowser(Playwright(Browser()), from_options=options(os='linux', telemetry=False))
+
+    assert made == []
+
+
 def test_the_dimensions_say_cross_os_and_passthrough(options, made, monkeypatch):
     monkeypatch.setattr(utils, 'OS_NAME', 'lin')
     for launch in (options(os='windows'), options(os='linux'), options(passthrough=True)):

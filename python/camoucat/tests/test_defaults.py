@@ -41,7 +41,7 @@ def test_every_launch_option_has_a_default_and_says_what_it_does():
 
 def test_the_telemetry_entry_says_what_is_sent_and_how_to_stop_it():
     about = entries()['telemetry']['about']
-    for words in ('Collected', 'Never collected', 'Used for', 'CAMOUCAT_TELEMETRY=0', 'DO_NOT_TRACK=1',
+    for words in ('Collected', 'Never sent', 'rate-limit key', 'Used for', 'CAMOUCAT_TELEMETRY=0', 'DO_NOT_TRACK=1',
                   'success', 'challenge', 'block', 'unknown', 'domain only'):
         assert words in about
 
