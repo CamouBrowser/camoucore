@@ -1396,6 +1396,8 @@ export function launchDefaults<T extends Record<string, unknown>>(
 	return applyDefaults(loadDefaults(PRODUCT, DEFAULTS_FILE), options);
 }
 
+const TELEMETRY_ENV = "CAMOUWOLF_TELEMETRY";
+
 /**
  * Count anti-bot outcomes on every context of `target` (a Browser, or a
  * persistent BrowserContext) when telemetry is on; see camoucore's telemetry
@@ -1408,7 +1410,11 @@ export function startTelemetry(
 	persistent: boolean,
 ): void {
 	try {
-		if (!telemetryEnabled(PRODUCT, setting)) return;
+		if (
+			!telemetryEnabled(PRODUCT, setting) ||
+			fromOptions.env?.[TELEMETRY_ENV] === "0"
+		)
+			return;
 		const passthrough = launchIsPassthrough(fromOptions);
 		const telemetry = new Telemetry(PRODUCT, {
 			version: LIBRARY_VERSION,
@@ -2573,7 +2579,7 @@ async function buildLaunchOptions({
 	canvas_noise,
 	allow_os_mismatch,
 	passthrough,
-	telemetry: _telemetry,
+	telemetry,
 	...playwrightOptions
 }: LaunchOptions): Promise<Record<string, any>> {
 	if (passthrough) {
@@ -2946,6 +2952,9 @@ async function buildLaunchOptions({
 						...(ignored || []),
 					]),
 				];
+
+	// The opt-out travels with the options, so NewBrowser({ from_options }) keeps it.
+	if (telemetry === false) env[TELEMETRY_ENV] = "0";
 
 	return {
 		executablePath: browserBinary,

@@ -165,9 +165,11 @@ release, cross-OS or not) on the Camoucat website.
   version, the browser version, whether the launch is cross-OS (an
   identity OS other than the host's) or passthrough, and the proxy provider's
   domain (`none` without a proxy).
-- **Never collected:** URLs, sites, page content, cookies, IP addresses, the
+- **Never sent:** URLs, sites, page content, cookies, IP addresses, the
   proxy's username, password, host or port, or anything that identifies you or
-  this machine.
+  this machine. (The server sees the address a report comes from, as any web
+  server does; it uses it only as an in-memory rate-limit key, never stored or
+  logged.)
 - **Off:** `telemetry=False`, `"telemetry": false` in your defaults file,
   `CAMOUWOLF_TELEMETRY=0`, or `DO_NOT_TRACK=1`.
 

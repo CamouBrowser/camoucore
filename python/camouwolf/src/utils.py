@@ -942,12 +942,15 @@ def _with_launch_defaults(func: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
+TELEMETRY_ENV = 'CAMOUWOLF_TELEMETRY'
+
+
 def start_telemetry(target: Any, from_options: Dict[str, Any], setting: Optional[bool], persistent: bool) -> None:
     """Count anti-bot outcomes on every context of `target` (a Browser, or a
     persistent BrowserContext) when telemetry is on; see camoucore.telemetry
     for what is sent. Telemetry never fails a launch."""
     try:
-        if not telemetry_enabled(PRODUCT, setting):
+        if not telemetry_enabled(PRODUCT, setting) or (from_options.get('env') or {}).get(TELEMETRY_ENV) == '0':
             return
         passthrough = launch_is_passthrough(from_options)
         telemetry = Telemetry(
@@ -2045,6 +2048,10 @@ def launch_options(
         ignore_default_args = list(dict.fromkeys([
             *IGNORED_DEFAULT_ARGS, *([PLAYWRIGHT_HEADLESS_BLINK_SETTINGS] if headless is True else []), *(ignored or [])
         ]))
+
+    if telemetry is False:
+        # The opt-out travels with the options, so NewBrowser(from_options=...) keeps it.
+        env[TELEMETRY_ENV] = '0'
 
     return {
         'executable_path': browser_binary,

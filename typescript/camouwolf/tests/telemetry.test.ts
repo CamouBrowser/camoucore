@@ -122,6 +122,22 @@ describe.skipIf(!MODEL.ok)("telemetry", () => {
 		expect(watched).toEqual([]);
 	});
 
+	it("keeps an opt-out given to launchOptions", async () => {
+		const { launchOptions } = await import("../src/utils.js");
+		const { telemetry: _, ...opts } = base();
+		const from_options = await launchOptions({
+			...opts,
+			os: "linux",
+			telemetry: false,
+		});
+		await (
+			await NewBrowser({ launch: async () => new Browser() } as any, {
+				from_options,
+			})
+		).newContext();
+		expect(watched).toEqual([]);
+	});
+
 	it("never breaks a launch", async () => {
 		vi.spyOn(telemetry.Telemetry.prototype, "watch").mockImplementation(() => {
 			throw new Error("telemetry broke");
