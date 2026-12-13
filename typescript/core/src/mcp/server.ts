@@ -356,9 +356,27 @@ export function createServer(
 		});
 		page.on("framenavigated", (frame) => {
 			if (frame !== page.mainFrame() || isAllowed(frame.url())) return;
-			session.blocked = frame.url();
-			page.goto("about:blank").catch(() => {});
+			// Already on its way back: keepInside saw the URL first and reported it.
+			if (!leaving.has(page)) session.blocked = frame.url();
+			void sendBack(page);
 		});
+	}
+
+	// One navigation back per page: a second goto would interrupt the first.
+	const leaving = new WeakMap<Page, Promise<void>>();
+	function sendBack(page: Page): Promise<void> {
+		let back = leaving.get(page);
+		if (!back) {
+			back = page
+				.goto("about:blank")
+				.then(
+					() => {},
+					() => {},
+				)
+				.finally(() => leaving.delete(page));
+			leaving.set(page, back);
+		}
+		return back;
 	}
 
 	/** A tool on an open session: an unknown id and any failure are refusals. */
@@ -446,7 +464,7 @@ export function createServer(
 		const blocked = session.blocked ?? (isAllowed(url) ? undefined : url);
 		if (!blocked) return;
 		session.blocked = undefined;
-		if (!isAllowed(url)) await session.page.goto("about:blank");
+		if (!isAllowed(url)) await sendBack(session.page);
 		throw new Error(
 			`The page went to ${blocked}, outside the allowed domains, and was sent back to about:blank.`,
 		);
