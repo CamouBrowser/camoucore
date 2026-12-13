@@ -65,6 +65,9 @@ export const PRODUCT = {
 function fakePage() {
 	let url = "about:blank";
 	const listeners = {};
+	// As Playwright's: a goto commits on a later turn, and a newer one
+	// interrupts it before it does.
+	let inFlight;
 	const passwordField = {
 		inputValue: async () => page.login.pass,
 		fill: async (value) => {
@@ -129,10 +132,27 @@ function fakePage() {
 		};
 	};
 	return {
-		goto: async (target) => {
+		goto: (target) => {
 			note({ action: "goto", url: target });
-			url = target;
-			return { status: () => 200 };
+			inFlight?.interrupt(target);
+			return new Promise((resolve, reject) => {
+				const navigation = {
+					interrupt: (next) => {
+						clearTimeout(navigation.timer);
+						reject(
+							new Error(
+								`page.goto: Navigation to "${target}" is interrupted by another navigation to "${next}"`,
+							),
+						);
+					},
+					timer: setTimeout(() => {
+						if (inFlight === navigation) inFlight = undefined;
+						url = target;
+						resolve({ status: () => 200 });
+					}),
+				};
+				inFlight = navigation;
+			});
 		},
 		url: () => url,
 		title: async () => page.title,
@@ -141,9 +161,13 @@ function fakePage() {
 			const target = page.navigatesDuringSnapshot;
 			if (target) {
 				page.navigatesDuringSnapshot = undefined;
+				// Playwright updates the frame's URL first and runs the page's
+				// framenavigated listeners on a later turn.
 				url = target;
-				for (const listener of listeners.framenavigated ?? [])
-					listener(mainFrame);
+				setTimeout(() => {
+					for (const listener of listeners.framenavigated ?? [])
+						listener(mainFrame);
+				});
 				throw new Error("locator.all: Frame was detached");
 			}
 			return page.tree;

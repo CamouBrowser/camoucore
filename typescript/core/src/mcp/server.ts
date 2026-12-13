@@ -357,8 +357,27 @@ export function createServer(
 		page.on("framenavigated", (frame) => {
 			if (frame !== page.mainFrame() || isAllowed(frame.url())) return;
 			session.blocked = frame.url();
-			page.goto("about:blank").catch(() => {});
+			blank(page).catch(() => {});
 		});
+	}
+
+	/** Each page's navigation back to about:blank, while it is in flight. */
+	const blanking = new WeakMap<Page, Promise<unknown>>();
+
+	/**
+	 * Sends the page back to about:blank. The framenavigated listener and the
+	 * next tool call can both see the blocked URL; a second goto would
+	 * interrupt the first, so they share one.
+	 */
+	function blank(page: Page): Promise<unknown> {
+		let navigation = blanking.get(page);
+		if (!navigation) {
+			navigation = page
+				.goto("about:blank")
+				.finally(() => blanking.delete(page));
+			blanking.set(page, navigation);
+		}
+		return navigation;
 	}
 
 	/** A tool on an open session: an unknown id and any failure are refusals. */
@@ -446,7 +465,7 @@ export function createServer(
 		const blocked = session.blocked ?? (isAllowed(url) ? undefined : url);
 		if (!blocked) return;
 		session.blocked = undefined;
-		if (!isAllowed(url)) await session.page.goto("about:blank");
+		if (!isAllowed(url)) await blank(session.page);
 		throw new Error(
 			`The page went to ${blocked}, outside the allowed domains, and was sent back to about:blank.`,
 		);
