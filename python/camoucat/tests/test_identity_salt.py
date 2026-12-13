@@ -6,16 +6,17 @@ distinct values, and every install drew its fonts, voices, GPU, media devices an
 canvas/audio noise seeds from that same short list.
 """
 
+import json
 from contextlib import contextmanager
 from unittest import mock
 
-import orjson
 import pytest
 
 from camoucore import cpu_affinity
 
 from camoucore.camoucat import utils
 from camoucore.camoucat import fingerprints as fp
+from camoucore.compact_json import dumps
 
 
 @contextmanager
@@ -33,7 +34,7 @@ def config_of(options):
     chunks = sorted(
         (int(k.rsplit("_", 1)[1]), v) for k, v in env.items() if k.startswith("CAMOU_CONFIG_")
     )
-    return orjson.loads("".join(chunk for _, chunk in chunks))
+    return json.loads("".join(chunk for _, chunk in chunks))
 
 
 def launch(browser_version="150.0.2", **kwargs):
@@ -48,7 +49,7 @@ DRAWN = ("fonts", "voices", "webGl:renderer")
 
 
 def drawn(config):
-    return {k: orjson.dumps(config.get(k)) for k in DRAWN}
+    return {k: dumps(config.get(k)).encode('utf-8') for k in DRAWN}
 
 
 class TestUnpinnedLaunchesAreDistinct:
@@ -201,7 +202,7 @@ class TestPrefsEnvIsAscii:
         env = utils.get_pref_env_vars(prefs)
         joined = "".join(env[f"CAMOU_PREFS_{i}"] for i in range(1, len(env) + 1))
         assert joined.isascii()
-        assert orjson.loads(joined) == prefs
+        assert json.loads(joined) == prefs
 
 
 @pytest.mark.parametrize("off", [None, False])

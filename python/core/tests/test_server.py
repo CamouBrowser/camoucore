@@ -21,10 +21,10 @@ import threading
 import time
 from pathlib import Path
 
-import orjson
 import pytest
 
 from camoucore import CHROMIUM, FIREFOX, Product
+from camoucore.compact_json import dumps
 from camoucore.launcher import server
 from camoucore.launcher.server import LAUNCH_SCRIPT, Server, get_nodejs
 
@@ -115,7 +115,7 @@ def test_launch_script_resolves_driver_against_installed_playwright(engine):
     result = subprocess.run(
         [nodejs, str(LAUNCH_SCRIPT), str(package), engine],
         input=base64.b64encode(
-            orjson.dumps({"executablePath": "/nonexistent/browser-bin"})
+            dumps({"executablePath": "/nonexistent/browser-bin"}).encode('utf-8')
         ).decode(),
         capture_output=True,
         text=True,
@@ -152,7 +152,7 @@ def test_launch_script_closes_server_gracefully(tmp_path, engine):
     )
     assert process.stdin is not None
     try:
-        config = base64.b64encode(orjson.dumps({})).decode()
+        config = base64.b64encode(dumps({}).encode('utf-8')).decode()
         midpoint = len(config) // 2
         process.stdin.write(config[:midpoint])
         process.stdin.flush()
@@ -208,7 +208,7 @@ def test_launch_script_closes_server_on_stdin_close_or_error(
     )
     assert process.stdin is not None
     try:
-        config = base64.b64encode(orjson.dumps({})).decode()
+        config = base64.b64encode(dumps({}).encode('utf-8')).decode()
         process.stdin.write(config + "\n")
         process.stdin.flush()
         _read_until(process, "ws://test-server")

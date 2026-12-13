@@ -17,9 +17,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Dict, NoReturn, Optional, Tuple, Union
 
-import orjson
 from playwright._impl._driver import compute_driver_executable
 
+from camoucore.compact_json import dumps
 from ..product import Product
 from ..virtdisplay import VirtualDisplay
 
@@ -150,7 +150,7 @@ class Server:
         nodejs = get_nodejs()
         gpu_display = virtual_display if isinstance(virtual_display, self.gpu_display) else None
 
-        data = orjson.dumps(to_camel_case_dict(config))
+        data = dumps(to_camel_case_dict(config)).encode('utf-8')
 
         # The Playwright driver's package directory, which bundles playwright-core.
         driver_package = Path(nodejs).parent / "package"

@@ -24,13 +24,13 @@ there is no release to pair with yet. An empty browser-repository pin never
 hides a driver pin that names a build (pin_file()).
 """
 
+import json
 import warnings
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-import orjson
 
 from ..product import Product
 
@@ -52,8 +52,8 @@ class BrowserPin:
 def read_pin(path: Path) -> Optional[BrowserPin]:
     """The pin in `path`, or None for an empty, unreadable or missing one."""
     try:
-        data: Dict[str, Any] = orjson.loads(path.read_bytes())
-    except (FileNotFoundError, orjson.JSONDecodeError):
+        data: Dict[str, Any] = json.loads(path.read_bytes())
+    except (FileNotFoundError, ValueError):
         return None
     if not data or not data.get("tag"):
         return None

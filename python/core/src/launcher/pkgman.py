@@ -11,6 +11,7 @@ subclasses and its `<Title>Fetcher`. Installs are kept side by side by the
 Pkgman's Multiversion (camoucore.launcher.multiversion).
 """
 
+import json
 import os
 import platform
 import re
@@ -21,7 +22,6 @@ from functools import total_ordering
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Dict, List, Optional, Tuple, Type, Union
 
-import orjson
 import requests
 
 from ..download import GITHUB_TOKEN, DownloadBuffer, load_yaml, rprint, webdl
@@ -342,7 +342,7 @@ class AvailableVersion:
 def installed_interface(path: Path) -> int:
     """The interface recorded in an install's version.json at install time."""
     with open(path / 'version.json', 'rb') as f:
-        return int(orjson.loads(f.read()).get('interface', 1))
+        return int(json.loads(f.read()).get('interface', 1))
 
 
 def github_api(path: str) -> Any:
@@ -480,7 +480,7 @@ class Pkgman:
                 f"Please run `{self.product.name} fetch` to install."
             )
         with open(version_path, 'rb') as f:
-            version_data = orjson.loads(f.read())
+            version_data = json.loads(f.read())
             if 'release' in version_data:
                 version_data['build'] = version_data.pop('release')
             elif 'tag' in version_data:

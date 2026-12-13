@@ -404,6 +404,23 @@ describe("test_launch_environment: prefs", () => {
 			expect(warned).toBe(false);
 		});
 
+		it("keeps the caller's coordinates over the IP's", async () => {
+			const mine = {
+				"geolocation:latitude": 41.8,
+				"geolocation:longitude": -87.7,
+			};
+			PLACES["203.0.113.8"] = {
+				...HERE,
+				"geolocation:latitude": 41.9,
+				"geolocation:longitude": -87.6,
+			} as any;
+			const { sent } = await launchWith(null, {
+				geoip: "203.0.113.8",
+				...ua(WIN_UA, mine),
+			});
+			expect(sent).toMatchObject({ ...mine, ...HERE });
+		});
+
 		it("is an IPv4-only network with no IPv6 route", async () => {
 			const { sent, warned } = await launchWith(null, { geoip: IPV4 });
 			expect(sent["network:ipv4Only"]).toBe(true);

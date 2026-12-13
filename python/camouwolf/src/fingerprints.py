@@ -7,6 +7,7 @@ binary really is, and the client hints that milestone and OS imply
 (camouwolf.clienthints).
 """
 
+import json
 import math
 import os
 import struct
@@ -14,7 +15,6 @@ from dataclasses import dataclass
 from random import random
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import orjson
 
 from camoucore.launcher.fingerprints import (  # noqa: F401 -- part of this module's API
     MODERN_SCREEN_FLOOR,
@@ -352,7 +352,7 @@ ESSENTIAL_FONTS: Dict[str, List[str]] = LAUNCHER_CONSTANTS['essentialFonts']
 # caught by one measureText call, so nothing outside this list is claimed.
 BUNDLE_FONTS: Dict[str, frozenset] = {
     os_key: frozenset(f.lower() for f in families)
-    for os_key, families in orjson.loads((LOCAL_DATA / 'data' / 'bundle-fonts.json').read_bytes())['families'].items()
+    for os_key, families in json.loads((LOCAL_DATA / 'data' / 'bundle-fonts.json').read_bytes())['families'].items()
 }
 
 # The devices a machine with nothing plugged in enumerates, before the page has

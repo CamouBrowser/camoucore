@@ -3,10 +3,10 @@ Browser package management: this launcher's binding of
 camoucore.launcher.pkgman, which finds, fetches and resolves its builds.
 """
 
+import json
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-import orjson
 import requests  # noqa: F401 -- part of this module's API
 from camoucore.download import (  # noqa: F401 -- re-exported for the launcher's modules
     GITHUB_TOKEN,
@@ -51,7 +51,7 @@ from .product import PRODUCT
 
 LOCAL_DATA: Path = PRODUCT.package
 # Values both launchers hard-code, kept in one file the TypeScript package also ships.
-LAUNCHER_CONSTANTS: Dict[str, Any] = orjson.loads((LOCAL_DATA / 'launcher-constants.json').read_bytes())
+LAUNCHER_CONSTANTS: Dict[str, Any] = json.loads((LOCAL_DATA / 'launcher-constants.json').read_bytes())
 
 
 class RepoConfig(_core.RepoConfig):

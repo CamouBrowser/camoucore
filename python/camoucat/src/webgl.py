@@ -10,12 +10,13 @@ Every draw takes one `random.Random`, in a fixed order (GPU, then webgl, then
 webgl2), so a seeded identity always presents the same device.
 """
 
+import json
 from functools import lru_cache
 from random import Random
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
-import orjson
 
+from camoucore.compact_json import dumps
 from .coherence import gpu_fits_cpu, gpu_fits_machine, gpu_fits_os
 from .fingerprints import _FPGEN_OS, gpu_screen_is_plausible, is_software_renderer
 from camoucore.fpgen_model import load_fpgen
@@ -109,7 +110,7 @@ def _pin(node: str, value: Any) -> Tuple[str, str]:
     applies ("Mesa" and "AMD" Radeon HD 3200 would come back mixed). Pinning
     the value's own lookup index is exact.
     """
-    return node, _lookup_index(node)[orjson.dumps(value).decode()]
+    return node, _lookup_index(node)[dumps(value)]
 
 
 @lru_cache(maxsize=None)
@@ -201,7 +202,7 @@ def to_config(webgl: Dict[str, Any], webgl2: Any, target_os: str) -> Dict[str, A
         if _MAX_UNIFORM_BLOCK_SIZE in parameters:
             parameters[_MAX_UNIFORM_BLOCK_SIZE] = min(parameters[_MAX_UNIFORM_BLOCK_SIZE], _MAX_UNIFORM_BLOCK_SIZE_CAP)
     # The values are fpgen's cached objects; the caller gets its own copy.
-    return orjson.loads(orjson.dumps(config))
+    return json.loads(dumps(config))
 
 
 def recorded_devices(target_os: str, vendor: str, renderer: str) -> List[Dict[str, Any]]:

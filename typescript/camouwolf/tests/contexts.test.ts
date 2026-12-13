@@ -899,6 +899,21 @@ describe.skipIf(!MODEL.ok)("geoip without a proxy", () => {
 			await utils.launchOptions({ ...base(), geoip: "203.0.113.5", ...extra }),
 		);
 
+	it("keeps the caller's coordinates over the IP's", async () => {
+		places["203.0.113.5"] = {
+			...BERLIN,
+			"geolocation:latitude": 52.5,
+			"geolocation:longitude": 13.4,
+		} as any;
+		const config = await launch({
+			config: { "geolocation:latitude": 52.51, "geolocation:longitude": 13.39 },
+			i_know_what_im_doing: true,
+		});
+		expect(config["geolocation:latitude"]).toBe(52.51);
+		expect(config["geolocation:longitude"]).toBe(13.39);
+		expect(config.timezone).toBe("Europe/Berlin");
+	});
+
 	it("is an IPv4-only network on a host without IPv6", async () => {
 		expect((await launch())["network:ipv4Only"]).toBe(true);
 	});
