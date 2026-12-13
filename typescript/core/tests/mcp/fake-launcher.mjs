@@ -20,6 +20,11 @@ export const page = {
 	 * then fails as Playwright's does when a frame detaches under it.
 	 */
 	navigatesDuringSnapshot: undefined,
+	/**
+	 * As a real browser: framenavigated reaches listeners a moment after the
+	 * URL changes, and a goto takes a moment, failing when another starts.
+	 */
+	slowNavigation: false,
 	/** The page's title, which a test can have echo a field. */
 	title: "A page",
 	/**
@@ -64,6 +69,7 @@ export const PRODUCT = {
 
 function fakePage() {
 	let url = "about:blank";
+	let pending;
 	const listeners = {};
 	const passwordField = {
 		inputValue: async () => page.login.pass,
@@ -131,6 +137,15 @@ function fakePage() {
 	return {
 		goto: async (target) => {
 			note({ action: "goto", url: target });
+			if (page.slowNavigation) {
+				const mine = (pending = { target });
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				if (pending !== mine)
+					throw new Error(
+						`page.goto: Navigation to "${target}" is interrupted by another navigation to "${pending.target}"`,
+					);
+				pending = undefined;
+			}
 			url = target;
 			return { status: () => 200 };
 		},
@@ -142,8 +157,12 @@ function fakePage() {
 			if (target) {
 				page.navigatesDuringSnapshot = undefined;
 				url = target;
-				for (const listener of listeners.framenavigated ?? [])
-					listener(mainFrame);
+				const navigated = () => {
+					for (const listener of listeners.framenavigated ?? [])
+						listener(mainFrame);
+				};
+				if (page.slowNavigation) setTimeout(navigated, 5);
+				else navigated();
 				throw new Error("locator.all: Frame was detached");
 			}
 			return page.tree;
