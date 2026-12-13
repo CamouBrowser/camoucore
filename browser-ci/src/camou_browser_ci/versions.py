@@ -9,7 +9,7 @@ Called by every entry point, so every run agrees on what "the tests" means:
                     and the same resolution runs against that instead.
 
 Suite selection is "newest released tag whose pinned engine is not ahead of
-ours, and which is below the Playwright ceiling in npm/package.json".
+ours, and which is below the Playwright ceiling in the npm wrapper's package.json".
 Playwright's pin and the browser's engine rarely match exactly (Playwright
 trails Firefox, and runs a few milestones ahead of stable Chromium), so
 requiring an exact match would mean no suite at all for most of a release
@@ -49,7 +49,7 @@ BROWSERS_JSON = "https://raw.githubusercontent.com/microsoft/playwright/{ref}/pa
 TAGS_API = "https://api.github.com/repos/microsoft/playwright-python/tags?per_page=100"
 # The wrapper's playwright-core peer range, which ci/check_wrapper.py holds equal
 # to camoucore's (and camoucore holds equal to its Python `playwright` cap).
-CEILING_FILE = "npm/package.json"
+CEILING_FILE = f"{BROWSER.npm_dir}/package.json"
 _CEILING = re.compile(r'^<\s*([0-9][0-9.]*)$')
 
 ENGINE = BROWSER.engine

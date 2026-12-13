@@ -6,6 +6,8 @@ each keeps a test that its own checked-in files pass. The fixture browser is
 """
 
 import io
+import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -65,6 +67,35 @@ def test_driver_code_is_refused(path):
 ])
 def test_the_browser_and_the_wrapper_are_allowed(path):
     assert violation(path) is None
+
+
+PACKAGES = """
+import sys
+from pathlib import Path
+from camou_browser_ci.config import FIREFOX, Browser, configure
+configure(Browser(name="camoutest", title="Camoutest", engine=FIREFOX, repo_root=Path("."), id_salt="x",
+                  require_binary=Path, code_roots=("browser", "ci", ".github", "packages/camouold"),
+                  pypi_dir="packages/camoutest/pypi", npm_dir="packages/camoutest/npm"))
+from camou_browser_ci import check_no_driver, versions
+init = check_no_driver.WRAPPER_INIT.read_text(encoding="utf-8")
+assert versions.CEILING_FILE == "packages/camoutest/npm/package.json"
+for path in sys.argv[1:]:
+    print(path if check_no_driver.violation(path, lambda rel: init) else "")
+"""
+
+
+def test_the_wrapper_may_live_under_packages():
+    allowed = ["packages/camoutest/pypi/pyproject.toml", "packages/camoutest/pypi/README.md",
+               "packages/camoutest/pypi/camoutest/__init__.py", "packages/camoutest/pypi/camoutest_pin/browser-pin.json",
+               "packages/camoutest/npm/index.js", "packages/camoutest/npm/camoutest_pin/browser-pin.json",
+               "packages/camouold/npm/index.js", "packages/camouold/pypi/camouold/__init__.py"]
+    refused = ["packages/camoutest/pypi/camoutest/utils.py", "packages/camoutest/pypi/launcher.py",
+               "packages/camoutest/npm/launch.js", "packages/other/index.js", "npm/index.js", "camoutest/__init__.py",
+               # Not the CLI and nothing else: the reader gives the __init__.py's text.
+               "packages/camoutest/pypi/camoutest/__main__.py"]
+    out = subprocess.run([sys.executable, "-c", PACKAGES, *allowed, *refused], cwd=SRC.parent, check=True,
+                         capture_output=True, text=True).stdout.splitlines()
+    assert [line for line in out if line] == refused
 
 
 def test_the_wrapper_holds_no_module_of_its_own():
