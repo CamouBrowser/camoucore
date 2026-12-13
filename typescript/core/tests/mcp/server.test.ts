@@ -86,6 +86,7 @@ describe("camoucore-mcp tools", () => {
 		fake.page.tree = '- button "Go" [ref=e2]';
 		fake.page.fileInput = true;
 		fake.page.navigatesDuringSnapshot = undefined;
+		fake.page.slowNavigation = false;
 		fake.page.title = "A page";
 		fake.page.login = undefined;
 	});
@@ -357,6 +358,22 @@ describe("camoucore-mcp tools", () => {
 		expect(refused.json.message).toContain("outside the allowed domains");
 		expect(refused.json.message).not.toContain("detached");
 		expect(pageCalls("goto").at(-1).url).toBe("about:blank");
+	});
+
+	it("sends a page that left the allowed domains back once, however the news arrives", async () => {
+		// The tool can see the new URL before framenavigated reaches the guard:
+		// both sending the page back made one goto interrupt the other.
+		const mcp = await connect({}, { allowedDomains: ["*.example.com"] });
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://www.example.com/" });
+		fake.page.slowNavigation = true;
+		fake.page.navigatesDuringSnapshot = "https://example.org/";
+		const refused = await mcp.tool("snapshot", { session_id });
+		expect(refused.json.message).toContain("outside the allowed domains");
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect((await mcp.tool("snapshot", { session_id })).json.url).toBe(
+			"about:blank",
+		);
 	});
 
 	it("navigates only inside the allowed domains", async () => {
