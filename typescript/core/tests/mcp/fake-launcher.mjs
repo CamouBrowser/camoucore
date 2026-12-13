@@ -138,7 +138,8 @@ function fakePage() {
 		goto: async (target) => {
 			note({ action: "goto", url: target });
 			if (page.slowNavigation) {
-				const mine = (pending = { target });
+				const mine = { target };
+				pending = mine;
 				await new Promise((resolve) => setTimeout(resolve, 20));
 				if (pending !== mine)
 					throw new Error(
