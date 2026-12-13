@@ -69,7 +69,7 @@
   "//@jwriter20/myuri": "Pinned to the release python/pyproject.toml pins, so a humanize seed plans the same input in both languages.",
   "//fpgen-js": "Pinned with the fpgen model pin (python/core/src/fpgen-model.json).",
   "dependencies": {
-    "@jwriter20/myuri": "5.1.0",
+    "@jwriter20/myuri": "5.1.1",
     "@modelcontextprotocol/sdk": "1.30.0",
     "adm-zip": "^0.6.1",
     "cli-progress": "^3.12.0",

@@ -70,7 +70,7 @@ dependencies = [
     "ua_parser",
     # humanize's default engine. Pinned: a seed must plan the same input in
     # Python and TypeScript, and in every install of one release.
-    "myuri==5.1.0",
+    "myuri==5.1.1",
 ]
 
 [project.optional-dependencies]
