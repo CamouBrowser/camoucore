@@ -533,7 +533,8 @@ def gather(github: GitHub, launcher: str, official: str, browser_pull: Tuple[str
             driver_release = _driver_release(github, driver.merge_commit)
             ref_file = _file(github, official, DRIVER_REF, "main")
             main_ref = ref_in(ref_file["text"]) if ref_file else ""
-            pyproject = _file(github, official, "pyproject.toml", "main")
+            pyproject = (_file(github, official, f"packages/{launcher}/pypi/pyproject.toml", "main")
+                         or _file(github, official, "pyproject.toml", "main"))
             pin = PIN.search(pyproject["text"]) if pyproject else None
             main_pin = pin[1] if pin else ""
     return Pair(launcher=launcher, browser=browser, driver=driver,

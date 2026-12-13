@@ -129,8 +129,11 @@ class Browser:
     summary_footer: str = ""
     # Where to find the binary, said when no `--binary` was given.
     binary_hint: str = ""
-    # Top-level directories where code belongs (the browser, its tests, CI).
+    # Directories where code belongs (the browser, its tests, CI).
     code_roots: Tuple[str, ...] = ("browser", "ci", ".github")
+    # The release wrapper's PyPI and npm packages, from the repository's root.
+    pypi_dir: str = "."
+    npm_dir: str = "npm"
     extra: Dict[str, Any] = field(default_factory=dict)
 
     @property

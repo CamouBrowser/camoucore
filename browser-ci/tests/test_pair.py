@@ -599,7 +599,8 @@ def test_a_failed_check_and_an_unlisted_fork_are_read_as_such():
     assert found.driver.green is None and found.built_at == ""
 
 
-def test_a_merged_pair_reads_the_releases_and_the_browsers_main():
+@pytest.mark.parametrize("path", ["packages/camoutest/pypi/pyproject.toml", "pyproject.toml"])
+def test_a_merged_pair_reads_the_releases_and_the_browsers_main(path):
     merged_browser, merged_driver = "d" * 40, "e" * 40
     pages = {
         **side_pages(OFFICIAL, 12, A, "browser-side", "friend/browser", "ci/driver-ref", f"{B}\n",
@@ -614,7 +615,7 @@ def test_a_merged_pair_reads_the_releases_and_the_browsers_main():
             {"name": "v0.10.0"}],
         f"repos/{pair.CAMOUCORE}/compare/{merged_driver}...v0.10.0": {"status": "identical"},
         **contents(OFFICIAL, "ci/driver-ref", "main", f"{B}\n"),
-        **contents(OFFICIAL, "pyproject.toml", "main", 'dependencies = [\n    "camoucore==0.7.0",\n]\n'),
+        **contents(OFFICIAL, path, "main", 'dependencies = [\n    "camoucore==0.7.0",\n]\n'),
     }
     found = gathered(pages, newest="v1.0-beta.2")
     assert (found.browser.state, found.browser.merge_commit) == ("merged", merged_browser)

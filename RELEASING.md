@@ -131,6 +131,11 @@ one copy in camoucore, so `import camoucat.sync_api` and
 section and checks it; a browser repository's `ci/check_wrapper.py` checks an
 install of it.
 
+In the browser repository each package has a folder of its own,
+`packages/<launcher>/pypi` and `packages/<launcher>/npm`, which its
+`ci/_util.py` names for the shared checks (`Browser.pypi_dir`, `npm_dir`;
+without them, the root and `npm/`).
+
 ### PyPI
 
 - Depends on `camoucore` `==` exactly one release, with an extra

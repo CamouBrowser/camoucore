@@ -30,12 +30,16 @@ from .util import BROWSER, REPO_ROOT, WORK_DIR, log, run
 CAMOUCORE = "https://github.com/CamouBrowser/camoucore"
 LAUNCHER = BROWSER.name
 PIN_PACKAGE = f"{LAUNCHER}_pin"
+# The wrapper's packages: pyproject.toml, <launcher>/ and <launcher>_pin/ are
+# in PYPI, package.json in NPM.
+PYPI = PurePosixPath(BROWSER.pypi_dir)
+NPM = PurePosixPath(BROWSER.npm_dir)
 WRAPPER_INIT = Path(__file__).with_name("wrapper-init.py")
 # Copies of this package's files that a browser repository carries, byte for
 # byte: the wrapper's __init__.py, and ci/_bootstrap.py, which fetches this
 # package and so cannot come from it.
 COPIES = {
-    f"{LAUNCHER}/__init__.py": WRAPPER_INIT,
+    str(PYPI / LAUNCHER / "__init__.py"): WRAPPER_INIT,
     "ci/_bootstrap.py": Path(__file__).with_name("bootstrap.py"),
 }
 
@@ -48,10 +52,10 @@ CODE_ROOTS = BROWSER.code_roots
 # The whole of the release wrapper, file by file: anything else under these
 # directories is driver code in the wrong place.
 WRAPPER = {
-    LAUNCHER: {f"{LAUNCHER}/__init__.py", f"{LAUNCHER}/__main__.py", f"{LAUNCHER}/LICENSE"},
-    PIN_PACKAGE: {f"{PIN_PACKAGE}/__init__.py", f"{PIN_PACKAGE}/browser-pin.json"},
-    "npm": {"npm/index.js", "npm/index.d.ts", "npm/cli.js", "npm/package.json", "npm/README.md",
-            "npm/LICENSE", f"npm/{PIN_PACKAGE}/browser-pin.json"},
+    PYPI / LAUNCHER: {"__init__.py", "__main__.py", "LICENSE"},
+    PYPI / PIN_PACKAGE: {"__init__.py", "browser-pin.json"},
+    NPM: {"index.js", "index.d.ts", "cli.js", "package.json", "README.md", "LICENSE",
+          f"{PIN_PACKAGE}/browser-pin.json"},
 }
 MAIN = f'''from camoucore.{LAUNCHER}.__main__ import cli
 
@@ -62,20 +66,23 @@ if __name__ == "__main__":
 
 def violation(rel: str, read: Callable[[str], Optional[str]] = lambda rel: None) -> Optional[str]:
     """Why tracked path `rel` is driver code, or None. `read` gives a file's text."""
-    parts = PurePosixPath(rel).parts
+    path = PurePosixPath(rel)
+    parts = path.parts
     top = parts[0]
     if len(parts) > 1 and top in DRIVER_DIRS:
         return f"{top}/ is where the driver used to live"
     if rel in COPIES and read(rel) != COPIES[rel].read_text(encoding="utf-8"):
         return (f"{rel} is camoucore's browser-ci/src/camou_browser_ci/{COPIES[rel].name}, "
                 "byte for byte, at ci/browser-ci-ref; copy it from there")
-    if top in WRAPPER:
-        if len(parts) > 1 and rel not in WRAPPER[top]:
-            return f"the release wrapper's {top}/ holds only {', '.join(sorted(WRAPPER[top]))}"
-        if rel == f"{LAUNCHER}/__main__.py" and read(rel) != MAIN:
+    for folder, files in WRAPPER.items():
+        if not path.is_relative_to(folder) or path == folder:
+            continue
+        if str(path.relative_to(folder)) not in files:
+            return f"the release wrapper's {folder}/ holds only {', '.join(sorted(files))}"
+        if path == PYPI / LAUNCHER / "__main__.py" and read(rel) != MAIN:
             return f"the wrapper's __main__.py runs camoucore.{LAUNCHER}'s CLI and nothing else"
         return None
-    if rel.endswith(CODE_SUFFIXES) and top not in CODE_ROOTS:
+    if rel.endswith(CODE_SUFFIXES) and not any(path.is_relative_to(root) for root in CODE_ROOTS):
         return "launcher code belongs in the driver"
     return None
 
@@ -100,9 +107,9 @@ def camoucore_ref(root: Path = REPO_ROOT) -> str:
     ref = driver_ref(root)
     if ref:
         return ref
-    found = re.search(r'"camoucore\s*==\s*([^"\s;]+)"', (root / "pyproject.toml").read_text(encoding="utf-8"))
+    found = re.search(r'"camoucore\s*==\s*([^"\s;]+)"', (root / PYPI / "pyproject.toml").read_text(encoding="utf-8"))
     if not found:
-        raise SystemExit("pyproject.toml pins no camoucore release (\"camoucore==X.Y.Z\")")
+        raise SystemExit(f"{PYPI / 'pyproject.toml'} pins no camoucore release (\"camoucore==X.Y.Z\")")
     return f"v{found[1]}"
 
 
@@ -183,6 +190,6 @@ def main(argv: Optional[List[str]] = None) -> int:
               f"go to {CAMOUCORE} (see CONTRIBUTING.md).")
     print(f"\n{len(found)} driver file(s) here. The {LAUNCHER} driver lives in {CAMOUCORE}; "
           "this repository is the browser and the release wrapper. Open the change there, "
-          "and pin the released camoucore in pyproject.toml and npm/package.json "
+          f"and pin the released camoucore in {PYPI / 'pyproject.toml'} and {NPM / 'package.json'} "
           "(or set ci/driver-ref to test an unreleased camoucore ref).", file=sys.stderr)
     return 1
