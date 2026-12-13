@@ -7,7 +7,8 @@ import sys
 
 import pytest
 
-from camou_browser_ci.check_wrapper import RENAMED, dependencies, expected_pin_file, pin_names_build, public_modules, same_pin
+from camou_browser_ci.check_wrapper import (RENAMED, any_later_release, dependencies, expected_pin_file, pin_names_build,
+                                            public_modules, same_pin)
 
 STAMPED = {"tag": "v159.0-beta.44", "repo": "daijro/camoufox", "repo_name": "official",
            "version": "159.0", "build": "beta.44"}
@@ -88,3 +89,19 @@ def test_the_rename_warning_is_counted_in_either_language(stderr, count):
 ])
 def test_an_extras_requirement_is_not_a_dependency(requires):
     assert dependencies(requires) == ["camoucat==0.7.1"]
+
+
+@pytest.mark.parametrize(("requires", "ok"), [
+    (["camoucat>=0.5.10"], True),
+    # npm's {"camoucat": ">=0.5.10"}, as the check writes it.
+    (["camoucat>=0.5.10-beta.1"], True),
+    # Held at one release, an old name's wrapper has to be published with every one.
+    (["camoucat==0.5.10"], False),
+    (["camoucat"], False),
+    (["camoucat>=0.5.10,<0.6"], False),
+    (["camoucore>=0.5.10"], False),
+    (["camoucat>=0.5.10", "camoucore==0.8.1"], False),
+    ([], False),
+])
+def test_an_old_names_wrapper_takes_any_later_release_of_the_new_name(requires, ok):
+    assert any_later_release(requires, "camoucat") is ok
