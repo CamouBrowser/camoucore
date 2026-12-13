@@ -64,11 +64,13 @@ def check_avail_bounds(config: Dict[str, Any], target_os: str) -> Optional[str]:
     if height and avail_h and avail_h > height:
         return f'screen.availHeight {avail_h} exceeds screen.height {height}'
     # The browser places the claimed screen at 0,0, so its available area must
-    # end inside it. A secondary monitor's recording starts it at the
-    # monitor's desktop offset (availLeft 1920), and Firefox then keeps popups
-    # inside an area the screen does not have.
+    # lie inside it. A secondary monitor's recording starts it at the
+    # monitor's desktop offset (availLeft 1920, or -1920 left of the primary),
+    # and Firefox then keeps popups inside an area the screen does not have.
     for edge, size, total in (('Left', 'Width', width), ('Top', 'Height', height)):
         start, extent = config.get(f'screen.avail{edge}'), config.get(f'screen.avail{size}')
+        if start and start < 0:
+            return f'screen.avail{edge} {start} starts before the screen'
         if total and start and extent and start + extent > total:
             return (f'screen.avail{edge} {start} + avail{size} {extent} '
                     f'runs past screen.{size.lower()} {total}')
@@ -81,10 +83,12 @@ def repair_avail_bounds(config: Dict[str, Any], target_os: str) -> None:
         config['screen.availWidth'] = width
     if height and config.get('screen.availHeight', 0) > height:
         config['screen.availHeight'] = height
-    # The area keeps its size and moves to end at the screen's edge, so its
-    # inset is the one a primary monitor with that panel reports.
+    # The area keeps its size and moves onto the screen: to its far edge, so
+    # its inset is the one a primary monitor with that panel reports, or to 0.
     for edge, size, total in (('Left', 'Width', width), ('Top', 'Height', height)):
         start, extent = config.get(f'screen.avail{edge}'), config.get(f'screen.avail{size}')
+        if start and start < 0:
+            config[f'screen.avail{edge}'] = start = 0
         if total and start and extent and start + extent > total:
             config[f'screen.avail{edge}'] = total - extent
 
