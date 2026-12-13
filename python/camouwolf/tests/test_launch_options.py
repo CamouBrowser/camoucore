@@ -484,6 +484,13 @@ def test_geoip_places_the_browser_at_the_ip(options, places):
     assert utils.launch_geolocation(launch) == {'latitude': 52.5, 'longitude': 13.4}
 
 
+def test_the_callers_coordinates_win_over_the_ips(options, places):
+    launch = options(os='linux', geoip='203.0.113.5', i_know_what_im_doing=True,
+                     config={'geolocation:latitude': 52.51, 'geolocation:longitude': 13.39})
+    assert utils.launch_geolocation(launch) == {'latitude': 52.51, 'longitude': 13.39}
+    assert config_of(launch)['timezone'] == 'Europe/Berlin'
+
+
 def test_a_host_without_ipv6_is_an_ipv4_only_network(options, places):
     assert config_of(options(os='linux', geoip='203.0.113.5'))['network:ipv4Only'] is True
 

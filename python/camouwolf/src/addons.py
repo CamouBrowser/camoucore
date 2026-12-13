@@ -7,6 +7,7 @@ data/ubo.json (version, url, sha256) and unpacks it under the cache directory.
 """
 
 import io
+import json
 import os
 import shutil
 from enum import Enum
@@ -14,8 +15,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from zipfile import ZipFile
 
-import orjson
 
+from camoucore.compact_json import dumps
 from ._warnings import WARNINGS_DATA, _warn_from_caller
 from .exceptions import InvalidAddonPath
 from .pkgman import INSTALL_DIR, LOCAL_DATA, verify_sha256, webdl
@@ -38,7 +39,7 @@ ADDON_PINS: Dict[str, str] = {'UBO': 'ubo.json'}
 
 def addon_pin(addon: DefaultAddons) -> Dict[str, Any]:
     """The pinned release of a default addon: name, version, url, sha256."""
-    return orjson.loads((LOCAL_DATA / 'data' / ADDON_PINS[addon.name]).read_bytes())
+    return json.loads((LOCAL_DATA / 'data' / ADDON_PINS[addon.name]).read_bytes())
 
 
 def confirm_paths(paths: List[str]) -> None:
@@ -73,8 +74,8 @@ def is_installed(addon: DefaultAddons) -> bool:
     """Whether the pinned version of a default addon is installed."""
     path = Path(get_addon_path(addon.name))
     try:
-        installed = orjson.loads((path / '.camouwolf-addon.json').read_bytes())
-    except (OSError, orjson.JSONDecodeError):
+        installed = json.loads((path / '.camouwolf-addon.json').read_bytes())
+    except (OSError, ValueError):
         return False
     return (path / 'manifest.json').exists() and installed.get('sha256') == addon_pin(addon)['sha256']
 
@@ -96,7 +97,7 @@ def fetch_default_addons(replace: bool = False) -> List[str]:
             with ZipFile(buffer) as archive:
                 archive.extractall(staging)  # nosec: verified against the pinned sha256
             (staging / '.camouwolf-addon.json').write_bytes(
-                orjson.dumps({'version': pin['version'], 'sha256': pin['sha256']})
+                dumps({'version': pin['version'], 'sha256': pin['sha256']}).encode('utf-8')
             )
             shutil.rmtree(path, ignore_errors=True)
             os.replace(staging, path)

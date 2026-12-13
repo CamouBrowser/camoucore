@@ -2,10 +2,10 @@
 
 import asyncio
 import copy
+import json
 import math
 import warnings
 
-import orjson
 import pytest
 
 from camoucore.camouwolf import async_api, coherence, sync_api, utils
@@ -199,7 +199,7 @@ def test_new_context_draws_a_machine_of_its_own_on_the_browsers_screen(browser, 
     first_kwargs, _ = browser.contexts
     first, second = browser.identities
     assert (first['browserContextId'], second['browserContextId']) == ('ctx0', 'ctx1')
-    identities = [orjson.loads(params['identity']) for params in (first, second)]
+    identities = [json.loads(params['identity']) for params in (first, second)]
     assert [identity['navigator.deviceMemory'] for identity in identities] == memory
     for identity in identities:
         assert coherence.validate(identity, 'lin') == []
@@ -218,7 +218,7 @@ def test_new_context_takes_a_locale_and_timezone_into_its_identity(browser):
     sync_api.NewContext(browser, locale='fr-FR', timezone_id='Europe/Paris')
 
     (params,) = browser.identities
-    assert orjson.loads(params['identity'])['timezone'] == 'Europe/Paris'
+    assert json.loads(params['identity'])['timezone'] == 'Europe/Paris'
     assert params['languages'][0] == 'fr-FR'
     # Playwright's own emulation would answer in the page only, not its workers.
     assert 'locale' not in browser.contexts[-1] and 'timezone_id' not in browser.contexts[-1]
@@ -294,7 +294,7 @@ def test_a_proxied_context_is_placed_where_the_proxy_exits(browser, exit_lookup)
     assert exit_lookup == ['http://u:p@203.0.113.5:1'] * 2
     (tokyo,), (osaka,) = browser.identities, async_browser.identities
     for params, timezone in ((tokyo, 'Asia/Tokyo'), (osaka, 'Asia/Osaka')):
-        identity = orjson.loads(params['identity'])
+        identity = json.loads(params['identity'])
         assert identity['timezone'] == timezone
         assert identity['webrtc:ipv4'] == '198.51.100.7'
         assert params['languages'][0] == 'ja-JP'

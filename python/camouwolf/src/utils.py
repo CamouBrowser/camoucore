@@ -16,8 +16,8 @@ from pathlib import Path
 from pprint import pprint
 from typing import AbstractSet, Any, Callable, Dict, List, Literal, NamedTuple, Optional, Tuple, Union
 
-import orjson
 
+from camoucore.compact_json import dumps
 from . import clienthints, coherence, driver_defaults
 from ._warnings import WARNINGS_DATA, LeakWarning, _warn_from_caller
 from .addons import DefaultAddons, add_default_addons, confirm_paths
@@ -100,8 +100,8 @@ from .webgl import chrome_gpus, readout_names, usable_gpu
 
 # The schema of the config the browser reads: every key, with its type.
 PROPERTIES_FILE: Path = LOCAL_DATA / 'data' / 'properties.json'
-SYSTEM_COLORS: Dict[str, Dict[str, int]] = orjson.loads((LOCAL_DATA / 'data' / 'system-colors.json').read_bytes())
-CHROME_LANGUAGES: Dict[str, Any] = orjson.loads((LOCAL_DATA / 'data' / 'chrome-languages.json').read_bytes())
+SYSTEM_COLORS: Dict[str, Dict[str, int]] = json.loads((LOCAL_DATA / 'data' / 'system-colors.json').read_bytes())
+CHROME_LANGUAGES: Dict[str, Any] = json.loads((LOCAL_DATA / 'data' / 'chrome-languages.json').read_bytes())
 # The documented launch defaults; the repository root holds the same file.
 DEFAULTS_FILE: Path = LOCAL_DATA / 'camouwolf.defaults.json'
 
@@ -200,8 +200,8 @@ def config_env_vars(config_map: Dict[str, Any], chunk_size: Optional[int] = None
     paths, to 2047, so the JSON is split there; elsewhere at 32767.
     """
     try:
-        config_str = orjson.dumps(config_map).decode('utf-8')
-    except (orjson.JSONEncodeError, TypeError) as e:
+        config_str = dumps(config_map)
+    except (TypeError, ValueError) as e:
         raise InvalidPropertyType(f"The config cannot be serialized to JSON: {e}") from e
     if chunk_size is None:
         chunk_size = 2047 if OS_NAME == 'win' else 32767
@@ -265,7 +265,7 @@ def _load_properties(path: Optional[Union[str, Path]] = None) -> Dict[str, Dict[
         if shipped.exists():
             prop_file = shipped
     with open(prop_file, 'rb') as f:
-        prop_list = orjson.loads(f.read())
+        prop_list = json.loads(f.read())
     return {prop['property']: prop for prop in prop_list}
 
 
@@ -463,7 +463,7 @@ def resolve_version(executable_path: Optional[Union[str, Path]] = None) -> str:
         return installed_verstr().split('-', 1)[0]
     version_file = build_file(executable_path, 'version.json')
     if version_file.exists():
-        version = orjson.loads(version_file.read_bytes()).get('version')
+        version = json.loads(version_file.read_bytes()).get('version')
         if isinstance(version, str) and re.fullmatch(r'\d+(\.\d+){1,3}', version):
             return version
     try:
@@ -487,7 +487,7 @@ def build_product(executable_path: Union[str, Path]) -> str:
     version_file = build_file(executable_path, 'version.json')
     if not version_file.exists():
         return 'chromium'
-    return orjson.loads(version_file.read_bytes()).get('product', 'chromium')
+    return json.loads(version_file.read_bytes()).get('product', 'chromium')
 
 
 def keyboard_layout_map(target_os: str) -> Optional[List[str]]:
@@ -533,8 +533,8 @@ def write_chromium_prefs(user_data_dir: Union[str, Path], prefs: Dict[str, Any])
     """
     path = Path(user_data_dir) / 'Default' / 'Preferences'
     try:
-        current = orjson.loads(path.read_bytes())
-    except (OSError, orjson.JSONDecodeError):
+        current = json.loads(path.read_bytes())
+    except (OSError, ValueError):
         current = {}
 
     def merge(target: Dict[str, Any], source: Dict[str, Any]) -> None:
@@ -551,7 +551,7 @@ def write_chromium_prefs(user_data_dir: Union[str, Path], prefs: Dict[str, Any])
         merge(current, nested)
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(orjson.dumps(current))
+    path.write_bytes(dumps(current).encode('utf-8'))
     return path
 
 
@@ -570,8 +570,8 @@ def launch_config(from_options: Dict[str, Any]) -> Dict[str, Any]:
     """The config a set of launch options carries in its environment."""
     blob = _camou_config_blob(from_options)
     try:
-        config = orjson.loads(blob) if blob else {}
-    except orjson.JSONDecodeError:
+        config = json.loads(blob) if blob else {}
+    except ValueError:
         return {}
     return config if isinstance(config, dict) else {}
 
@@ -851,7 +851,7 @@ def new_context_options(
     `identity`: the caller's, placed where the identity is."""
     storage_state = context_kwargs.get('storage_state')
     if isinstance(storage_state, (str, Path)):
-        storage_state = orjson.loads(Path(storage_state).read_bytes())
+        storage_state = json.loads(Path(storage_state).read_bytes())
     if storage_state and storage_state.get('origins'):
         # Playwright writes them from a page, and a context takes its identity
         # before its first renderer.
@@ -876,7 +876,7 @@ def set_context_identity_params(context_id: str, identity: Dict[str, Any], langu
     """Target.setBrowserContextIdentity's parameters (patch 0034)."""
     return {
         'browserContextId': context_id,
-        'identity': orjson.dumps(identity).decode('utf-8'),
+        'identity': dumps(identity),
         'languages': languages,
     }
 
@@ -1355,10 +1355,8 @@ def draw_identity(
         for key, value in geo_config.items():
             if key.startswith('locale:'):
                 locale_config[key] = value
-            elif key == 'timezone':
-                config.setdefault(key, value)
             else:
-                config[key] = value
+                config.setdefault(key, value)
         # Without a proxy, a site that has an IPv6 address sees this host's,
         # not the IPv4 address the identity was drawn from. Keep IPv6 only when
         # it places the host where the identity does.

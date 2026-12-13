@@ -5,11 +5,11 @@ Run with:
     cd python && python -m pytest tests/test_launch_geometry.py -v
 """
 
+import json
 import os
 from contextlib import contextmanager
 from unittest import mock
 
-import orjson
 import pytest
 from camoucore.camoucat.fingerprints import Screen
 
@@ -51,7 +51,7 @@ def config_of(options):
     chunks = sorted(
         (int(k.rsplit("_", 1)[1]), v) for k, v in env.items() if k.startswith("CAMOU_CONFIG_")
     )
-    return orjson.loads("".join(chunk for _, chunk in chunks))
+    return json.loads("".join(chunk for _, chunk in chunks))
 
 
 def launch(**kwargs):

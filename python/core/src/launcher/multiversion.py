@@ -8,6 +8,7 @@ launcher's Pkgman (camoucore.launcher.pkgman) owns its Multiversion; the
 launcher's multiversion module re-exports its members.
 """
 
+import json
 import os
 import shlex
 import shutil
@@ -16,9 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional
 
-import orjson
 import rich_click as click
 
+from camoucore.compact_json import dumps
 from ..download import flatten_single_root, rprint, unzip, verify_sha256
 
 if TYPE_CHECKING:
@@ -189,8 +190,8 @@ class Multiversion:
         """
         if self.config_file.exists():
             try:
-                return orjson.loads(self.config_file.read_bytes())
-            except orjson.JSONDecodeError:
+                return json.loads(self.config_file.read_bytes())
+            except ValueError:
                 pass
         return {}
 
@@ -205,7 +206,7 @@ class Multiversion:
         Save user config to disk
         """
         self.install_dir.mkdir(parents=True, exist_ok=True)
-        self.config_file.write_bytes(orjson.dumps(config, option=orjson.OPT_INDENT_2))
+        self.config_file.write_bytes(json.dumps(config, indent=2, ensure_ascii=False).encode('utf-8'))
 
     def load_repo_cache(self) -> Dict:
         """
@@ -213,8 +214,8 @@ class Multiversion:
         """
         if self.repo_cache_file.exists():
             try:
-                return orjson.loads(self.repo_cache_file.read_bytes())
-            except orjson.JSONDecodeError:
+                return json.loads(self.repo_cache_file.read_bytes())
+            except ValueError:
                 pass
         return {}
 
@@ -223,7 +224,7 @@ class Multiversion:
         Save repo cache to disk
         """
         self.install_dir.mkdir(parents=True, exist_ok=True)
-        self.repo_cache_file.write_bytes(orjson.dumps(cache, option=orjson.OPT_INDENT_2))
+        self.repo_cache_file.write_bytes(json.dumps(cache, indent=2, ensure_ascii=False).encode('utf-8'))
 
     def get_repo_name(self, github_repo: str) -> str:
         """
@@ -271,7 +272,7 @@ class Multiversion:
                 try:
                     ver = self.pkgman.version_from_path(version_dir)
                     with open(version_json, 'rb') as f:
-                        version_data = orjson.loads(f.read())
+                        version_data = json.loads(f.read())
                     rel_path = f"browsers/{repo_dir.name}/{version_dir.name}"
                     installed.append(
                         InstalledVersion(
@@ -287,7 +288,7 @@ class Multiversion:
                             created_at=version_data.get('created_at'),
                         )
                     )
-                except (FileNotFoundError, orjson.JSONDecodeError):
+                except (FileNotFoundError, ValueError):
                     continue
 
         installed.sort(key=lambda x: (x.repo_name, x.version), reverse=True)
@@ -426,7 +427,7 @@ class Multiversion:
                         'interface': getattr(fetcher, "installed_interface", 1),
                     }
                 with open(install_path / 'version.json', 'wb') as f:
-                    f.write(orjson.dumps(metadata))
+                    f.write(dumps(metadata).encode('utf-8'))
 
             if self.pkgman.os_name != 'win':
                 os.system(f'chmod -R 755 {shlex.quote(str(install_path))}')  # nosec

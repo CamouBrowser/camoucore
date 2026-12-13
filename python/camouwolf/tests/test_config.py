@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 
-import orjson
 import pytest
 
 from camoucore.camouwolf import utils
@@ -90,7 +89,7 @@ def _join(env):
 
 def test_a_small_config_is_one_variable():
     env = utils.config_env_vars({'navigator.userAgent': 'x'})
-    assert list(env) == ['CAMOU_CONFIG_1'] and orjson.loads(env['CAMOU_CONFIG_1']) == {'navigator.userAgent': 'x'}
+    assert list(env) == ['CAMOU_CONFIG_1'] and json.loads(env['CAMOU_CONFIG_1']) == {'navigator.userAgent': 'x'}
 
 
 @pytest.mark.parametrize('chunk_size', [2047, 32767])
@@ -101,7 +100,7 @@ def test_a_large_config_is_split_and_joins_back(chunk_size):
 
     assert keys == [f'CAMOU_CONFIG_{i}' for i in range(1, len(keys) + 1)] and len(keys) > 1
     assert all(len(env[k]) <= chunk_size for k in keys)
-    assert orjson.loads(blob) == config
+    assert json.loads(blob) == config
 
 
 def test_windows_splits_at_2047(monkeypatch):

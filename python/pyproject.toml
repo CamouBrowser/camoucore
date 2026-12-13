@@ -54,7 +54,6 @@ dependencies = [
     "screeninfo",
     "language-tags",
     "numpy",
-    "orjson",
     "inquirer",
     "fpgen>=1.3.0,<2.0.0",
     # Keep a ceiling. Every Playwright minor is free to change Juggler (1.61

@@ -14,7 +14,7 @@ from pprint import pprint
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Union
 
 import numpy as np
-import orjson
+from camoucore.compact_json import dumps
 from camoucore.display import has_display, largest_display
 from camoucore.geolocation import ALLOW_GEOIP, geoip_allowed, get_geolocation
 from camoucore.ip import ExitGeo, Proxy, public_ip, valid_ipv4, valid_ipv6
@@ -338,8 +338,8 @@ def get_env_vars(
     """
     env_vars: Dict[str, Union[str, float, bool]] = {}
     try:
-        config_str = orjson.dumps(config_map).decode('utf-8')
-    except orjson.JSONEncodeError as e:
+        config_str = dumps(config_map)
+    except (TypeError, ValueError) as e:
         raise InvalidPropertyType(f"The config cannot be serialized to JSON: {e}") from e
 
     # Split the config into chunks
@@ -381,7 +381,7 @@ def _load_properties(path: Optional[Path] = None) -> Dict[str, Dict[str, str]]:
     """
     prop_file = build_file(path, "properties.json") if path else get_path("properties.json")
     with open(prop_file, "rb") as f:
-        prop_dict = orjson.loads(f.read())
+        prop_dict = json.loads(f.read())
 
     return {prop['property']: prop for prop in prop_dict}
 
@@ -555,7 +555,7 @@ def update_fonts(config: Dict[str, Any], target_os: str) -> None:
     Updates the fonts for the target OS.
     """
     with open(os.path.join(os.path.dirname(__file__), "fonts.json"), "rb") as f:
-        fonts = orjson.loads(f.read())[target_os]
+        fonts = json.loads(f.read())[target_os]
 
     # Merge with existing fonts
     if 'fonts' in config:
@@ -821,7 +821,7 @@ def launch_os(from_options: Dict[str, Any]) -> str:
     """The OS ('macos', 'windows' or 'linux') of the identity these launch
     options claim, the host's when they claim no user agent."""
     blob = _camou_config_blob(from_options)
-    return OS_NAMES[get_target_os(orjson.loads(blob) if blob else {})]
+    return OS_NAMES[get_target_os(json.loads(blob) if blob else {})]
 
 
 def pinned_core_count(from_options: Dict[str, Any]) -> Optional[int]:
@@ -835,8 +835,8 @@ def pinned_core_count(from_options: Dict[str, Any]) -> Optional[int]:
     if not blob or not supported():
         return None
     try:
-        value = orjson.loads(blob).get('navigator.hardwareConcurrency')
-    except (orjson.JSONDecodeError, AttributeError):
+        value = json.loads(blob).get('navigator.hardwareConcurrency')
+    except (ValueError, AttributeError):
         return None
     cores = host_cores()
     if isinstance(value, int) and cores and 1 <= value < len(cores):
@@ -1901,10 +1901,7 @@ def launch_options(
         geolocation = get_geolocation(geoip, geoip_db=geoip_db)
         geo_config = geolocation.as_config()
         for key, value in geo_config.items():
-            if key in ('timezone', 'locale:language', 'locale:region', 'locale:script'):
-                config.setdefault(key, value)
-            else:
-                config[key] = value
+            config.setdefault(key, value)
 
         # Without a proxy, a site that has an IPv6 address sees this host's,
         # not the IPv4 address the identity was drawn from. Keep IPv6 only when

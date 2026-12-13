@@ -2221,8 +2221,7 @@ export async function drawIdentity(
 		const geoConfig = (await utilsDeps.getGeolocation(ip, geoip_db)).asConfig();
 		for (const [key, value] of Object.entries(geoConfig)) {
 			if (key.startsWith("locale:")) localeConfig[key] = value;
-			else if (key === "timezone") setDefault(config, key, value);
-			else config[key] = value;
+			else setDefault(config, key, value);
 		}
 		// Without a proxy, a site that has an IPv6 address sees this host's,
 		// not the IPv4 address the identity was drawn from. Keep IPv6 only when

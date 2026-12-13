@@ -5,6 +5,7 @@ Run with:
     cd python && python -m pytest tests/test_host_rendering.py -v
 """
 
+import json
 import os
 import re
 import sys
@@ -13,7 +14,6 @@ import warnings
 from contextlib import contextmanager
 from unittest import mock
 
-import orjson
 import pytest
 
 from camoucore.camoucat import host_rendering, sync_api, utils
@@ -63,7 +63,7 @@ def launch(**kwargs):
     chunks = sorted(
         (int(k.rsplit("_", 1)[1]), v) for k, v in env.items() if k.startswith("CAMOU_CONFIG_")
     )
-    config = orjson.loads("".join(chunk for _, chunk in chunks))
+    config = json.loads("".join(chunk for _, chunk in chunks))
     return options, config
 
 

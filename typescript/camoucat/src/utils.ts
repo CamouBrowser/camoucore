@@ -2204,18 +2204,7 @@ async function buildLaunchOptions({
 		const geolocation = await utilsDeps.getGeolocation(geoipIp, geoip_db);
 		const geoConfig = geolocation.asConfig();
 		for (const [key, value] of Object.entries(geoConfig)) {
-			if (
-				[
-					"timezone",
-					"locale:language",
-					"locale:region",
-					"locale:script",
-				].includes(key)
-			) {
-				setInto(config, key, value);
-			} else {
-				config[key] = value;
-			}
+			setInto(config, key, value);
 		}
 
 		// Without a proxy, a site that has an IPv6 address sees this host's,
