@@ -20,13 +20,14 @@ the installed one):
   * `<launcher> --help` and `python -m <launcher> --help` run camoucore's CLI;
   * --exact-camoucore: the installed camoucore is the release the wrapper pins
     (a ci/driver-ref install is a camoucore ref, whatever its version);
-  * a launcher's old name (camoufox, now camoucat): its wrapper depends on the
-    new name's at exactly its own version instead of on camoucore, ships no
-    pin (the new name's wrapper does), and importing or running it warns
-    once that the launcher has a new name;
+  * a launcher's old name (camoufox, now camoucat): its wrapper depends on any
+    release of the new name's from a first one on, instead of on camoucore,
+    ships no pin (the new name's wrapper does), and importing or running it
+    warns once that the launcher has a new name;
   * --npm-dir DIR: in a project with the npm wrapper and camoucore installed,
     `<launcher>` exports exactly camoucore/<launcher>, the wrapper's pin wins,
-    `<launcher> --help` runs and `<launcher> mcp` reaches the MCP server;
+    `<launcher> --help` runs and `<launcher> mcp` reaches the MCP server (an
+    old name's may be the new name's command);
   * with both: the two packages are one release (npm's X.Y.Z-beta.N is PyPI's
     X.Y.Z bN, its X.Y.Z-dev.N PyPI's X.Y.Z.devN).
 
@@ -133,9 +134,8 @@ def check_python(pin_tag: Optional[str], exact: bool, scratch: Path) -> List[str
 
     requires = metadata.requires(LAUNCHER) or []
     if renamed:
-        want = f"{current}=={metadata.version(LAUNCHER)}"
-        if dependencies(requires) != [want]:
-            problems.append(f"{LAUNCHER} depends on {requires}; an old name's wrapper depends on {want} alone")
+        if not any_later_release(dependencies(requires), current):
+            problems.append(f"{LAUNCHER} depends on {requires}; an old name's wrapper depends on {current}>=X.Y.Z alone")
         requires = metadata.requires(current) or []
     pinned = [r for r in requires if re.match(r"camoucore\s*\(?==", r)]
     if len(pinned) != 1:
@@ -182,6 +182,11 @@ def dependencies(requires: List[str]) -> List[str]:
     return [re.sub(r"[\s()]", "", r) for r in requires if not re.search(r";\s*extra\s*==", r)]
 
 
+def any_later_release(requires: List[str], name: str) -> bool:
+    """Whether `requires` is `name` from one release on, and nothing else."""
+    return len(requires) == 1 and re.fullmatch(rf"{re.escape(name)}>=\d[\w.-]*", requires[0]) is not None
+
+
 def same_pin(read: Path, expected: Path) -> bool:
     """Whether the pin file at `read` holds the pin at `expected` (both exist)."""
     try:
@@ -218,13 +223,12 @@ if (pin.tag && read?.tag !== pin.tag) problems.push(`the launcher reads pin ${re
 if (pinTag && pin.tag !== pinTag) problems.push(`the wrapper pins ${pin.tag}, expected ${pinTag}`);
 const own = require(`${launcher}/package.json`), core = require("camoucore/package.json");
 const ours = renamed ? require(`${name}/package.json`) : own;
-if (renamed && JSON.stringify(own.dependencies) !== JSON.stringify({ [name]: own.version }))
-  problems.push(`${launcher} depends on ${JSON.stringify(own.dependencies)}; an old name's wrapper depends on ${name}@${own.version} alone`);
 if (renamed && own.exports?.[`./${launcher}_pin/browser-pin.json`]) problems.push(`${launcher} ships a pin; an old name's wrapper does not`);
 if (ours.dependencies?.camoucore !== core.version) problems.push(`camoucore ${core.version} is installed; the wrapper pins ${ours.dependencies?.camoucore}`);
 if (ours.peerDependencies?.["playwright-core"] !== core.peerDependencies?.["playwright-core"])
   problems.push(`playwright-core peer ${ours.peerDependencies?.["playwright-core"]} != camoucore's ${core.peerDependencies?.["playwright-core"]}`);
-console.log(JSON.stringify({ problems, wrapper: own.version, camoucore: core.version, exports: a.length, pin: pin.tag ?? null, renamed }));
+console.log(JSON.stringify({ problems, wrapper: own.version, camoucore: core.version, exports: a.length, pin: pin.tag ?? null, renamed, name,
+  requires: Object.entries(own.dependencies ?? {}).map(([k, v]) => k + v) }));
 """
 
 
@@ -240,6 +244,9 @@ def check_npm(npm_dir: Path, pin_tag: Optional[str], exact: bool) -> List[str]:
         if not exact and p.startswith("camoucore ") and "the wrapper pins" in p:
             continue
         problems.append(f"npm: {p}")
+    if report["renamed"] and not any_later_release(report["requires"], report["name"]):
+        problems.append(f"npm: {LAUNCHER} depends on {report['requires']}; "
+                        f"an old name's wrapper depends on {report['name']}>=X.Y.Z alone")
     bin_ = npm_dir / "node_modules" / ".bin" / LAUNCHER
     helped = subprocess.run([str(bin_), "--help"], cwd=npm_dir, capture_output=True, text=True)
     if helped.returncode != 0 or "fetch" not in helped.stdout:
@@ -250,7 +257,7 @@ def check_npm(npm_dir: Path, pin_tag: Optional[str], exact: bool) -> List[str]:
     # A stray positional: the MCP server refuses with its usage before loading
     # anything, so this needs no browser.
     mcp = subprocess.run([str(bin_), "mcp", "extra"], cwd=npm_dir, capture_output=True, text=True)
-    if mcp.returncode != 2 or f"usage: {LAUNCHER} mcp" not in mcp.stderr:
+    if mcp.returncode != 2 or not re.search(rf"usage: ({LAUNCHER}|{report['name']}) mcp", mcp.stderr):
         problems.append(f"npm: `{LAUNCHER} mcp` did not reach the MCP server ({mcp.returncode}): "
                         f"{mcp.stderr.strip()[-400:]}")
     print(f"npm: {LAUNCHER} {report['wrapper']} -> camoucore {report['camoucore']}, "

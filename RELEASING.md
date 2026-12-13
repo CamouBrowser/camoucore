@@ -173,9 +173,9 @@ install of it.
 ### A launcher's old name
 
 A launcher that was renamed lists its old names in `Product.aliases`
-(Camoucat's is `camoufox`), and its browser repository keeps publishing a
-wrapper under each, at the same version as the new name's, so that what
-users installed and wrote keeps working. `camoucore.camoufox` is the
+(Camoucat's is `camoufox`), and its browser repository publishes one wrapper
+under each, which installs whatever the new name's latest release is, so that
+what users installed and wrote keeps working. `camoucore.camoufox` is the
 launcher under that name (`camoucore.launcher.alias`): every
 `camoucore.camoufox.<module>` is `camoucore.camoucat.<module>`, the same
 object, and on npm package.json exports `camoucore/camoufox/*.js` from
@@ -189,9 +189,13 @@ The `camoufox` wrapper is built as above, with `camoufox` in place of
 `<launcher>` (`import camoufox`, `python -m camoufox`, the `camoufox`
 console script and bin), except:
 
-- It depends on `camoucat` at exactly its own version, and on nothing else:
-  `camoucat==X.Y.Z` on PyPI, with the extra `geoip = ["camoucat[geoip]"]`,
-  and `"camoucat": "X.Y.Z"` on npm. `camoucat` pins camoucore.
+- It depends on `camoucat` from one release on, and on nothing else:
+  `camoucat>=X.Y.Z` on PyPI, with the extra
+  `geoip = ["camoucat[geoip]>=X.Y.Z"]`, and `"camoucat": ">=X.Y.Z"` on npm.
+  `camoucat` pins camoucore. So it is published once, not with every release,
+  and has a version of its own.
+- On npm it re-exports `camoucat` and runs `camoucat`'s `cli.js`, the package
+  it declares, and gives the rename warning itself.
 - It ships no pin: `camoucat_pin`, from the wrapper it depends on, is the
   one the launcher reads. With wrappers for several of a launcher's names
   installed, the launcher reads the first of its names, the new one first,
