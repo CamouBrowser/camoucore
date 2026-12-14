@@ -51,8 +51,9 @@ the server at a build of your own. Node.js 22.15 or newer.
 |---|---|
 | `session_open { os?, visible?, humanize?, passthrough?, profile? }` | Launches one browser with a fresh identity. `visible` opens a window a person can take over; `humanize` defaults to true. `passthrough` launches with this machine's own fingerprint instead, on a launcher that exports `PASSTHROUGH`. `profile` runs on a copy of [your own profile](#your-own-profile). |
 | `navigate { session_id, url }` | http and https only. |
-| `snapshot { session_id, ref?, depth?, find? }` | The accessibility tree with refs. Refs last until the next snapshot or navigation. On a large page, read only what you need: `ref` is one element's subtree, `depth` stops that many levels down, and `find` keeps the lines containing its text (ignoring case) under their named ancestors. `find` searches the redacted tree, so it cannot test for a secret. |
+| `snapshot { session_id, ref?, depth?, find? }` | The accessibility tree with refs. Refs last until the next snapshot or navigation. On a large page, read only what you need: `ref` is one element's subtree, `depth` stops that many levels down, and `find` keeps the lines containing its text (ignoring case) under their named ancestors. `find` searches the redacted tree, so it cannot test for a secret. Without `ref`, `frames` lists the page's frames with their boxes in viewport CSS pixels, including frames the tree cannot reach into. |
 | `click`, `hover { session_id, ref }` | |
+| `click_at { session_id, x, y }` | Clicks a point of the viewport, in CSS pixels, through the same humanized pointer: for what has no ref, such as a widget inside a frame in a closed shadow root (Cloudflare Turnstile's checkbox is one). `snapshot`'s `frames` gives the point. |
 | `type { session_id, ref, text, submit? }` | Key by key; `submit` presses Enter. |
 | `type_secret { session_id, ref, name, submit? }` | Types a [secret](#secrets) by name. Only when secrets are configured. |
 | `fill_saved_login { session_id, ref, username? }` | Has the browser fill a login form from [your saved logins](#saved-logins). Only with `--profile`, in a `profile: true` session. |

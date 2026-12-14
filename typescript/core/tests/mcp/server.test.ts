@@ -89,6 +89,7 @@ describe("camoucore-mcp tools", () => {
 		fake.page.slowNavigation = false;
 		fake.page.title = "A page";
 		fake.page.login = undefined;
+		fake.page.childFrames = [];
 	});
 	afterEach(async () => {
 		await client?.close();
@@ -97,6 +98,7 @@ describe("camoucore-mcp tools", () => {
 	it("offers type_secret only with secrets", async () => {
 		const base = [
 			"click",
+			"click_at",
 			"go_back",
 			"hand_off",
 			"hover",
@@ -203,6 +205,58 @@ describe("camoucore-mcp tools", () => {
 			["key", "Escape"],
 			["goBack", undefined],
 		]);
+	});
+
+	it("lists the page's frames with their boxes, for what no ref reaches", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { password: "hunter22" } }) },
+		);
+		const session_id = await open(mcp);
+		fake.page.childFrames = [
+			{
+				url: "https://challenges.example/widget?k=hunter22",
+				box: { x: 28.8, y: 238.35, width: 299.99, height: 65 },
+			},
+			// Not laid out, or detached: nothing to aim at.
+			{ url: "https://ads.example/", box: null },
+			{
+				url: "https://hidden.example/",
+				box: { x: 0, y: 0, width: 0, height: 0 },
+			},
+		];
+		const whole = await mcp.tool("snapshot", { session_id });
+		expect(whole.json.frames).toEqual([
+			{
+				url: "https://challenges.example/widget?k=<secret:password>",
+				box: { x: 29, y: 238, width: 300, height: 65 },
+			},
+		]);
+		// One element's subtree is not the page: its frames are not listed.
+		const part = await mcp.tool("snapshot", { session_id, ref: "e2" });
+		expect(part.json).not.toHaveProperty("frames");
+		fake.page.childFrames = [];
+		expect(
+			(await mcp.tool("snapshot", { session_id })).json,
+		).not.toHaveProperty("frames");
+	});
+
+	it("clicks a point of the viewport, for what has no ref", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		expect(
+			(await mcp.tool("click_at", { session_id, x: 58, y: 270 })).json,
+		).toEqual({
+			clicked: { x: 58, y: 270 },
+			url: "https://example.com/",
+		});
+		expect(pageCalls("mouseClick")).toEqual([
+			{ action: "mouseClick", x: 58, y: 270 },
+		]);
+		expect(
+			(await mcp.tool("click_at", { session_id, x: -1, y: 10 })).isError,
+		).toBe(true);
 	});
 
 	it("reads only the part of the page asked for", async () => {

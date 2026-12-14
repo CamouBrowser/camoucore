@@ -191,6 +191,37 @@ function savedLoginCount(
 	return logins.filter((login) => login[savedLogins.origin] === origin).length;
 }
 
+/**
+ * Each of `page`'s frames that is laid out, with its box in the viewport's CSS
+ * pixels. The box comes from the frame's element, which Playwright reaches
+ * even where the tree does not, as in a closed shadow root: what is inside
+ * such a frame has no ref, but click_at can aim at it.
+ */
+async function framesOf(
+	page: Page,
+): Promise<{ url: string; box: Record<string, number> }[]> {
+	const frames = [];
+	for (const frame of page.frames()) {
+		if (frame === page.mainFrame()) continue;
+		// A frame that detached while it was read has nothing to aim at.
+		const owner = await frame.frameElement().catch(() => null);
+		if (!owner) continue;
+		const box = await owner.boundingBox().catch(() => null);
+		await owner.dispose();
+		if (!box?.width || !box.height) continue;
+		frames.push({
+			url: frame.url(),
+			box: {
+				x: Math.round(box.x),
+				y: Math.round(box.y),
+				width: Math.round(box.width),
+				height: Math.round(box.height),
+			},
+		});
+	}
+	return frames;
+}
+
 /** The values of the password fields in `frame`, empty ones left out. */
 async function passwordsIn(frame: Frame): Promise<string[]> {
 	const values: string[] = [];
@@ -486,7 +517,8 @@ export function createServer(
 		{
 			instructions:
 				`A ${PRODUCT.title} browser. session_open, then navigate, snapshot to read the page and ` +
-				"get refs, and click, type, select, scroll and hover by ref. On a large page, snapshot " +
+				"get refs, and click, type, select, scroll and hover by ref; click_at clicks a point, for " +
+				"what has no ref, such as inside a frame the snapshot lists by its box. On a large page, snapshot " +
 				"with `find` or `ref` to read only the part you need. Type a password or " +
 				"one-time code only with type_secret, by name: you never see the values, and the " +
 				"person must never be asked to paste one into the chat. For a secret that is not " +
@@ -677,7 +709,9 @@ export function createServer(
 				"than a screenshot. Refs last until the next snapshot or navigation. Read only what " +
 				"you need: `ref` gives one element's subtree, `depth` stops that many levels down, " +
 				"and `find` keeps only the lines containing its text (ignoring case), under their " +
-				"named ancestors.",
+				"named ancestors. Without `ref`, `frames` lists the page's frames with their boxes " +
+				"in viewport CSS pixels: inside one the tree does not reach, such as a widget in a " +
+				"closed shadow root, click_at can still aim.",
 			inputSchema: {
 				session_id: sessionId,
 				ref: z
@@ -713,13 +747,18 @@ export function createServer(
 						findInTree(snapshot, args.find) ||
 						`Nothing here contains ${JSON.stringify(args.find)}.`;
 				}
-				return answer({
+				const result: Record<string, unknown> = {
 					url,
 					title: await session.page.title(),
 					...(session.pages.length > 1 ? { tabs: session.pages.length } : {}),
 					...(secrets.empty ? {} : { secrets_here: secrets.namesFor(url) }),
 					snapshot,
-				});
+				};
+				if (args.ref === undefined) {
+					const frames = await framesOf(session.page);
+					if (frames.length) result.frames = frames;
+				}
+				return answer(result);
 			},
 		),
 	);
@@ -736,6 +775,32 @@ export function createServer(
 			await locate(session, args.ref).click();
 			return answer({ clicked: args.ref, url: session.page.url() });
 		}),
+	);
+
+	server.registerTool(
+		"click_at",
+		{
+			title: "Click at a point",
+			description:
+				"Click a point of the viewport, in CSS pixels from its top left, as a person would: for " +
+				"what has no ref, such as a widget inside a frame `snapshot` lists only by its box. Aim " +
+				"by ref where there is one.",
+			inputSchema: {
+				session_id: sessionId,
+				x: z.number().min(0),
+				y: z.number().min(0),
+			},
+			annotations: { title: "Click at a point", openWorldHint: true },
+		},
+		onSession(
+			async (session, args: { session_id: string; x: number; y: number }) => {
+				await session.page.mouse.click(args.x, args.y);
+				return answer({
+					clicked: { x: args.x, y: args.y },
+					url: session.page.url(),
+				});
+			},
+		),
 	);
 
 	server.registerTool(
