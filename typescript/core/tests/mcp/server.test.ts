@@ -1225,6 +1225,24 @@ describe("camoucore-mcp tools", () => {
 		stream.close();
 	});
 
+	it("reads the page before naming a new URL its pixels did not change with", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		// Typed into a field nothing shows, and put in the URL by the page's
+		// script: the pixels are as they were, and no call has read the field.
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		fake.page.unannounced = "https://example.com/?p=typed-by-hand";
+		expect(await stream.until((event) => event.event === "url")).toEqual({
+			event: "url",
+			data: "https://example.com/?p=<hidden password>",
+		});
+		expect((await stream.next()).event).toBe("hidden");
+		stream.close();
+	});
+
 	it("names the page it went to only with a frame of it", async () => {
 		const mcp = await connect({}, { liveView: true });
 		const { session_id, live_view } = (await mcp.tool("session_open")).json;

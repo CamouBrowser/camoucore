@@ -664,8 +664,18 @@ export function createServer(
 				timeout: 5000,
 			});
 			if (shown?.equals(image)) {
-				// Nothing new to check: its URL, unless it navigated while captured.
-				return navigations.get(page) === navigated ? sight(page.url()) : {};
+				// No new pixels to check, but a new URL is named only once the
+				// page is read: a password its script put there, from a field no
+				// call has read yet, is then one the session knows to hide.
+				if (navigations.get(page) !== navigated || page.url() === before.url) {
+					return {};
+				}
+				last = await check(session, page);
+				if (last.hidden) {
+					shown = undefined;
+					return sight(last.url, { hidden: last.hidden });
+				}
+				return sight(last.url);
 			}
 			last = await check(session, page);
 			if (last.hidden) {
