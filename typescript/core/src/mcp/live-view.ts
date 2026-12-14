@@ -34,9 +34,27 @@ interface Watched {
 	viewers: Set<Viewer>;
 	running: boolean;
 	ended: boolean;
-	/** The last frame shown, and why the page is hidden while it is: for a viewer that arrives. */
+	/**
+	 * For a viewer that arrives: the last frame shown, while the page is not
+	 * hidden, or why it is hidden. Not the frame from before: it may show a
+	 * value the session has since learned is a password.
+	 */
 	frame?: string | undefined;
 	hidden?: string | undefined;
+}
+
+/** Whether a request's Accept-Encoding takes gzip, by name or `*`, with q above 0. */
+function takesGzip(request: http.IncomingMessage): boolean {
+	const weights = new Map(
+		(request.headers["accept-encoding"] ?? "").split(",").map((entry) => {
+			const [name = "", ...params] = entry.toLowerCase().split(";");
+			const q = params
+				.map((param) => param.trim())
+				.find((param) => param.startsWith("q="));
+			return [name.trim(), q === undefined ? 1 : Number(q.slice(2))];
+		}),
+	);
+	return (weights.get("gzip") ?? weights.get("*") ?? 0) > 0;
 }
 
 /** One viewer's event stream, gzipped when its browser takes that. */
@@ -45,7 +63,7 @@ class Viewer {
 	private readonly gzip?: zlib.Gzip;
 
 	constructor(request: http.IncomingMessage, response: http.ServerResponse) {
-		const gzip = /\bgzip\b/.test(request.headers["accept-encoding"] ?? "");
+		const gzip = takesGzip(request);
 		response.writeHead(200, {
 			"Content-Type": "text/event-stream",
 			"Cache-Control": "no-store",
@@ -164,7 +182,7 @@ export class LiveView {
 			return;
 		}
 		if (events === undefined) {
-			const gzip = /\bgzip\b/.test(request.headers["accept-encoding"] ?? "");
+			const gzip = takesGzip(request);
 			response
 				.writeHead(200, {
 					"Content-Type": "text/html; charset=utf-8",
@@ -212,6 +230,7 @@ export class LiveView {
 			} else if (frame && frame.hidden !== watched.hidden) {
 				// Told once, so never skipped: a viewer that missed it would keep the last frame.
 				watched.hidden = frame.hidden;
+				watched.frame = undefined;
 				for (const viewer of watched.viewers) {
 					viewer.send(hiddenEvent(frame.hidden));
 				}

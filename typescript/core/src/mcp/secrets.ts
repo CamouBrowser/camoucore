@@ -102,14 +102,15 @@ export const MIN_LENGTH = 4;
 
 /**
  * A pattern matching any of `values`, ignoring case, for a search the browser
- * runs over a page's text: one pass instead of one per value.
+ * runs over a page's text: one pass instead of one per value. Unicode-aware,
+ * so that it ignores case as `contains` does: the Kelvin sign is a k.
  */
 export function anyOf(values: string[]): RegExp {
 	return new RegExp(
 		values
 			.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
 			.join("|"),
-		"i",
+		"iu",
 	);
 }
 

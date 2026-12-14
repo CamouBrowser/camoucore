@@ -225,9 +225,11 @@ the person, or open it in a panel they can see when they ask.
   the page, and the agent's refs are untouched.
 - **Nothing new while the page holds a secret or a password** (the rule
   `screenshot` follows, under [Secrets](#secrets)), or while it is off the
-  [allowed domains](#allowed-domains). The viewer fades the last frame it
-  showed, which was taken before, and says why. An agent that can read the
-  panel would otherwise see what `type_secret` hides.
+  [allowed domains](#allowed-domains). A viewer that was watching fades the
+  last frame it showed, which was taken before, and says why; one that arrives
+  meanwhile is told only why, since that frame may show a value the session
+  has since learned is a password. An agent that can read the panel would
+  otherwise see what `type_secret` hides.
 - **The checks run in the page's process**, so they take at most a quarter of
   the time: on a page that is slow to read, such as a long article with
   secrets configured, frames come less often instead.

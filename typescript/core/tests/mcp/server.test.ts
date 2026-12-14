@@ -950,10 +950,14 @@ describe("camoucore-mcp tools", () => {
 		// Flushed with each event, not held until gzip's buffer fills.
 		expect((await stream.next()).event).toBe("frame");
 		stream.close();
-		// And as it is to one that does not.
-		const { response, close } = await pausedEvents(`${live_view}/events`);
-		expect(response.headers["content-encoding"]).toBeUndefined();
-		close();
+		// Plain to one that does not take it, q=0 being a refusal.
+		for (const url of [live_view, `${live_view}/events`]) {
+			expect(await encodingFor(url, undefined)).toBeUndefined();
+			expect(await encodingFor(url, "gzip;q=0")).toBeUndefined();
+			expect(await encodingFor(url, "br, *;q=0")).toBeUndefined();
+			expect(await encodingFor(url, "deflate, gzip;q=0.5")).toBe("gzip");
+			expect(await encodingFor(url, "br, *")).toBe("gzip");
+		}
 	});
 
 	it("takes frames only while watched, without an aria snapshot", async () => {
@@ -1165,16 +1169,15 @@ describe("camoucore-mcp tools", () => {
 			data: data("second"),
 		});
 
-		// One that arrives while the page is hidden gets the last frame shown, then why.
+		// One that arrives while the page is hidden gets only why: the last frame
+		// may show a value the session has since learned is a password.
 		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
 		fake.page.image = Buffer.from("typed");
 		await first.until((event) => event.event === "hidden");
 		const third = await events(`${live_view}/events`);
-		expect(await third.next()).toEqual({
-			event: "frame",
-			data: data("second"),
-		});
 		expect((await third.next()).event).toBe("hidden");
+		fake.page.login = undefined;
+		expect(await third.next()).toEqual({ event: "frame", data: data("typed") });
 		first.close();
 		second.close();
 		third.close();
@@ -1275,6 +1278,19 @@ describe("camoucore-mcp tools", () => {
 		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(false);
 	});
 
+	it("finds a secret in the page's text in any case the redaction finds it", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { password: "kabc" } }) },
+		);
+		const session_id = await open(mcp);
+		// U+212A KELVIN SIGN, which lowercases to "k".
+		fake.page.text = "Kabc";
+		expect(
+			(await mcp.tool("screenshot", { session_id })).json.message,
+		).toContain("holds a secret");
+	});
+
 	it("keeps a typed one-time code out of results and pixels", async () => {
 		const mcp = await connect(
 			{},
@@ -1320,6 +1336,24 @@ async function until(done: () => boolean): Promise<void> {
 		if (Date.now() > deadline) throw new Error(`still not ${done}`);
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
+}
+
+/** The encoding a live view answers with to `accept`, an Accept-Encoding header. */
+function encodingFor(
+	url: string,
+	accept: string | undefined,
+): Promise<string | undefined> {
+	return new Promise((resolve, reject) => {
+		const request = http.get(
+			url,
+			{ headers: accept === undefined ? {} : { "accept-encoding": accept } },
+			(response) => {
+				resolve(response.headers["content-encoding"]);
+				request.destroy();
+			},
+		);
+		request.on("error", reject);
+	});
 }
 
 /** The status a live view answers with when the request names `host`. */
