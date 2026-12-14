@@ -77,3 +77,9 @@ no_h264_encoder: >-
 voices_unread: >-
     This browser build cannot read voices:speechd, so a Linux identity reports no voices.
     Run `camoucat set --release` for the paired build, or pass `voices` in config.
+
+virtual_display_deprecated: >-
+    Running Camoucat on a virtual display (`headless="virtual"` or `"virtual-gpu"`) is deprecated
+    and will be removed in a future release. Pass `headless=True` instead: this browser build draws
+    on the GPU there and looks to a page like a normal window, with no Xvfb or Xorg to install.
+    `gpu=` still names the card.

@@ -1371,24 +1371,28 @@ export type HostIdentity = [TargetOS | null, Gpu | null];
  * Whether the canvas is covered, and the host GPU the identity claims.
  *
  * The canvas renders on the host, so the identity claims the host's GPU when it
- * can: on the host's OS, with no GPU named, a GPU or software renderer fpgen has
- * recorded there. With WebGL off no GPU is claimed. Any other identity
- * contradicts the pixels, so the canvas is covered unless the caller chose
- * canvas_noise: false.
+ * can: on the host's OS, a GPU or software renderer fpgen has recorded there,
+ * with no GPU named or that same one named. With WebGL off no GPU is claimed.
+ * Any other identity contradicts the pixels, so the canvas is covered unless
+ * the caller chose canvas_noise: false.
  */
 export async function planRendering(
 	targetOs: string | null,
 	canvasNoise: boolean | null | undefined,
-	namedGpu: boolean,
+	namedGpu: Gpu | null,
 	webglDisabled: boolean,
 	probe: () => Promise<Gpu | null>,
 ): Promise<[boolean, Gpu | null]> {
 	if (canvasNoise) return [true, null];
-	if (targetOs && targetOs === utilsDeps.hostOsKey() && !namedGpu) {
+	if (targetOs && targetOs === utilsDeps.hostOsKey()) {
 		const host = webglDisabled ? null : await probe();
-		if (host === null) return [false, null];
+		if (host === null && namedGpu === null) return [false, null];
 		const recorded = await utilsDeps.firefoxGpus(targetOs);
+		const own =
+			!namedGpu || (namedGpu[0] === host?.[0] && namedGpu[1] === host[1]);
 		if (
+			host &&
+			own &&
 			recorded.some(
 				([vendor, renderer]) => vendor === host[0] && renderer === host[1],
 			)
@@ -1417,7 +1421,7 @@ export async function hostIdentity(
 	const [covered, gpu] = await planRendering(
 		hostOs,
 		undefined,
-		false,
+		null,
 		Boolean(prefs["webgl.disabled"]),
 		() =>
 			utilsDeps.hostGpu(
@@ -1518,6 +1522,32 @@ export function attachNoViewportDefault<T>(target: T): T {
  * the browser's glxtest and GfxInfo read it. Unset: Mesa's software rasterizer.
  */
 export const HEADLESS_RENDER_NODE_ENV = "CAMOU_HEADLESS_RENDER_NODE";
+
+/** The camoucat.cfg pref a build with native headless rendering sets. */
+const NATIVE_HEADLESS_PREF = "layers.gpu-process.allow-headless";
+
+/**
+ * Point a headless="virtual" or "virtual-gpu" launch to headless=true.
+ *
+ * `display` is the one startVirtualDisplay() started, so a caller's own X
+ * display (virtual_display) never warns. Nor does a build whose headless mode
+ * can still be told from a window: there the display is the better choice.
+ */
+export function warnIfVirtualDisplayDeprecated(
+	display: VirtualDisplay | null,
+	executablePath: string | undefined,
+): void {
+	if (!display || !executablePath) return;
+	let cfg: string;
+	try {
+		cfg = fs.readFileSync(buildFile(executablePath, "camoucat.cfg"), "utf-8");
+	} catch {
+		return;
+	}
+	if (cfg.includes(`defaultPref("${NATIVE_HEADLESS_PREF}", true)`)) {
+		warn(loadWarnings().virtual_display_deprecated, "FutureWarning");
+	}
+}
 
 export async function startVirtualDisplay(
 	headless: Headless | undefined,
@@ -2444,11 +2474,13 @@ async function buildLaunchOptions({
 		coherence.dropIncoherentSourceValues(config, targetOs, callerKeys),
 	);
 
+	const named = pyTruthy(webgl_config)
+		? (webgl_config as Gpu)
+		: [config["webGl:vendor"], config["webGl:renderer"]];
 	const [coverCanvas, host] = await planRendering(
 		targetOs,
 		canvas_noise,
-		pyTruthy(webgl_config) ||
-			(pyTruthy(config["webGl:vendor"]) && pyTruthy(config["webGl:renderer"])),
+		named.every(pyTruthy) ? [named[0], named[1]] : null,
 		Boolean(block_webgl),
 		() =>
 			utilsDeps.hostGpu(resolvedExecutable, headless, env, firefox_user_prefs),

@@ -13,6 +13,7 @@ import {
 	type LaunchOptions,
 	launchOptions,
 	startVirtualDisplay,
+	warnIfVirtualDisplayDeprecated,
 } from "./utils.js";
 
 export {
@@ -29,7 +30,8 @@ export interface LaunchServerOptions
 	/** Path of the websocket endpoint. Defaults to a random path. */
 	ws_path?: string;
 	/** Whether to run the browser headless. `"virtual"` spawns an Xvfb display,
-	 * `"virtual-gpu"` a headless Xorg server bound to one GPU. */
+	 * `"virtual-gpu"` a headless Xorg server bound to one GPU. Both are
+	 * deprecated in favor of `true`. */
 	headless?: Headless;
 }
 
@@ -39,6 +41,8 @@ export const SERVER = new Server<LaunchServerOptions>(PRODUCT, {
 	drivenChannels,
 	GpuDisplay,
 	proveGpu,
+	checkDisplay: (display, config) =>
+		warnIfVirtualDisplayDeprecated(display, config.executablePath),
 });
 
 /** Launch a Playwright server. Takes the same options as `Camoucat()`. */

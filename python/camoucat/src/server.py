@@ -14,7 +14,7 @@ from .defaults import with_defaults
 from .gpudisplay import GpuDisplay, prove_gpu
 from .humanize import driven_channels
 from .product import PRODUCT
-from .utils import launch_options, start_virtual_display
+from .utils import launch_options, start_virtual_display, warn_if_virtual_display_deprecated
 
 
 def _server_options(kwargs: Dict[str, Any]) -> Dict[str, Any]:
@@ -32,6 +32,7 @@ SERVER = Server(
     gpu_display=GpuDisplay,
     prove_gpu=prove_gpu,
     prepare=_server_options,
+    check_display=warn_if_virtual_display_deprecated,
 )
 
 launch_server = SERVER.launch_server

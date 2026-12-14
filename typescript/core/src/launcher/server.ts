@@ -80,6 +80,12 @@ export interface ServerHooks<Options extends ServerOptions> {
 		...args: any[]
 	) => VirtualDisplay;
 	proveGpu: (browser: Browser, display: any) => Promise<void>;
+	/** What the launcher says about the display it started, once the launch
+	 * options name the build (a deprecation warning). */
+	checkDisplay?: (
+		display: VirtualDisplay | null,
+		config: Record<string, any>,
+	) => void;
 }
 
 /** A launcher's launchServer(), bound to its Product and its own modules. */
@@ -136,6 +142,7 @@ export class Server<Options extends ServerOptions> {
 				...rest,
 				headless: headlessBool,
 			});
+			this.hooks.checkDisplay?.(virtualDisplay, config);
 			// The server's browser is spawned from this process too, so it must not
 			// start inside another launch's CPU pin.
 			const server = await withUnpinnedLaunch(() =>
