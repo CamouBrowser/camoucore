@@ -69,12 +69,14 @@ the server at a build of your own. Node.js 22.15 or newer.
 One session is one browser and one identity: sessions never share cookies or a
 fingerprint. Closing the client closes every browser it opened.
 
-`click`, `type`, `type_secret`, `select_option` and `press_key` answer once a
-navigation they started (a link, a form sent with Enter) has committed and
-loaded, so their `url`, and the page the next call reads, are where the action
-led. A humanized click is moves and presses, which do not wait as Playwright's
-own click does, so the server watches for half a second after each for a
-navigation to start, as Playwright's MCP server does.
+`click`, `type`, `type_secret`, `select_option` and `press_key` wait for a
+navigation they start (a link, a form sent with Enter). A humanized click is
+moves and presses, which do not wait as Playwright's own click does, so the
+server watches for half a second after each for one to start, as Playwright's
+MCP server does. One that starts gets up to 10 seconds to commit and 10 more to
+load; one that ends without a page (no response, a 204 or 205, a download) is
+not waited for. The page the next call reads, and the `url` that `click`,
+`type` and `press_key` answer with, are then where the action led.
 
 ## Secrets
 
