@@ -1227,6 +1227,28 @@ def _app_version_from_user_agent(user_agent: str) -> Optional[str]:
     return f"5.0 ({'; '.join(kept)})" if kept else None
 
 
+_LINUX_UA_WITHOUT_DISTRO = re.compile(r'^(Mozilla/5\.0 \(X11; )(Linux [^;)]+; rv:)')
+
+
+def _ubuntu_user_agent(config: Dict[str, Any]) -> None:
+    """Present a drawn Linux identity as Ubuntu's Firefox: "X11; Ubuntu; Linux x86_64".
+
+    Ubuntu's own Firefox (the snap, 158.0.1) sends the distro token; Mozilla's
+    tarball sends none, and neither does nearly every automated Linux Firefox.
+    Akamai (marriott.com) answered the token-less UA with a sensor challenge and
+    then 403 from a residential IP where Ubuntu's Firefox, same version and a
+    fresh profile, got the page; the request headers differed in nothing else.
+    PerimeterX (wayfair.com, 159) did the same on 2026-12-13: stock Firefox
+    without the token blocked 4 of 4, a drawn identity with it passed 6 of 6.
+    Ubuntu's appVersion is "5.0 (X11; Ubuntu)", which _set_app_version derives
+    from this UA. Only generated identities pass through here: a userAgent the
+    caller sets is never rewritten.
+    """
+    ua = config.get('navigator.userAgent')
+    if ua:
+        config['navigator.userAgent'] = _LINUX_UA_WITHOUT_DISTRO.sub(r'\1Ubuntu; \2', ua)
+
+
 def _set_app_version(config: Dict[str, Any]) -> None:
     """Set navigator.appVersion the way Firefox computes it: from the userAgent.
 
@@ -1269,6 +1291,7 @@ def from_preset(preset: Dict, ff_version: Optional[str] = None, salt: Optional[i
     oscpu = nav.get('oscpu') or (oscpu_for_platform(nav['platform']) if nav.get('platform') else None)
     if oscpu:
         config['navigator.oscpu'] = oscpu
+    _ubuntu_user_agent(config)
     _set_app_version(config)
     if 'maxTouchPoints' in nav:
         config['navigator.maxTouchPoints'] = nav['maxTouchPoints']
@@ -1667,6 +1690,7 @@ def from_fpgen(fingerprint: Dict[str, Any], ff_version: Optional[str] = None) ->
         ff_version=ff_version,
     )
     handle_screenXY(camoucat_data, fingerprint)
+    _ubuntu_user_agent(camoucat_data)
     _set_app_version(camoucat_data)
 
     return camoucat_data
