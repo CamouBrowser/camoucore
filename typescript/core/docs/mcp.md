@@ -223,6 +223,8 @@ the person, or open it in a panel they can see when they ask.
   pixels, sent only when the page changed: a frame like the last one shown
   reveals nothing new, so it is neither checked nor sent. Nothing is added to
   the page, and the agent's refs are untouched.
+- **The page's URL above them**, as the tools show it, secrets and passwords
+  hidden. It changes with the first frame of the new page, not before it.
 - **Nothing new while the page holds a secret or a password** (the rule
   `screenshot` follows, under [Secrets](#secrets)), or while it is off the
   [allowed domains](#allowed-domains). A viewer that was watching fades the
@@ -230,6 +232,10 @@ the person, or open it in a panel they can see when they ask.
   meanwhile is told only why, since that frame may show a value the session
   has since learned is a password. An agent that can read the panel would
   otherwise see what `type_secret` hides.
+- **The agent's pointer and its clicks**, where a humanized session's pointer
+  is, read about thirty times a second, with a ring where each click lands. It
+  shows while the page is hidden too: it is the agent's own input, not the
+  page. A session with `humanize: false` has no pointer to show.
 - **The checks run in the page's process**, so they take at most a quarter of
   the time: on a page that is slow to read, such as a long article with
   secrets configured, frames come less often instead.

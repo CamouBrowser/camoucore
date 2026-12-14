@@ -35,7 +35,8 @@ export const page = {
 	image: Buffer.from("not really a png"),
 	/**
 	 * What happens to the page while a screenshot is taken, given a function
-	 * that navigates its main frame as the browser would.
+	 * that navigates its main frame as the browser would. The screenshot waits
+	 * for what it returns.
 	 */
 	duringScreenshot: undefined,
 	/** How long a search of the page's text takes, in ms. */
@@ -51,6 +52,8 @@ export const page = {
 	 * n ArrowDowns, as Firefox's does with its rows in order.
 	 */
 	login: undefined,
+	/** Where humanize last put the pointer, in CSS px of the viewport. */
+	cursor: undefined,
 };
 
 /** A login form with these saved logins and nothing typed. */
@@ -222,7 +225,7 @@ function fakePage() {
 		bringToFront: async () => note({ action: "bringToFront" }),
 		screenshot: async (options) => {
 			note({ action: "screenshot", options });
-			page.duringScreenshot?.(navigate);
+			await page.duringScreenshot?.(navigate);
 			return page.image;
 		},
 		mouse: { wheel: async (x, y) => note({ action: "wheel", x, y }) },
@@ -251,6 +254,10 @@ function fakePage() {
 		goBack: async () => note({ action: "goBack" }),
 		on: (event, listener) => {
 			listeners[event] = [...(listeners[event] ?? []), listener];
+		},
+		// Where humanize's attach keeps the page's myuri actions.
+		get [Symbol.for("camoucore.humanize-actions")]() {
+			return page.cursor && { cursor: page.cursor };
 		},
 		mainFrame: () => mainFrame,
 		context: () => ({ on: () => {} }),

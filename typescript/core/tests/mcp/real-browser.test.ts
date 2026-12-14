@@ -216,12 +216,24 @@ describe.runIf(
 		const frame = (event: LiveEvent) => event.event === "frame";
 		const secret = (event: LiveEvent) =>
 			event.event === "hidden" && event.data.includes("holds a secret");
+		expect(await stream.next()).toEqual({ event: "url", data: `${url}toggle` });
 		const jpeg = Buffer.from((await stream.until(frame)).data, "base64");
 		expect(jpeg.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
 		// Watching takes no aria snapshot, so a ref the page has renamed since
 		// the agent's snapshot still works once a frame of it has been checked.
 		await tool("click", { session_id, ref: toggle });
-		await stream.until(frame);
+		// The frame the click changed, and the humanized pointer, which moved
+		// and then pressed.
+		const seen: LiveEvent[] = [];
+		await stream.until((event) => {
+			seen.push(event);
+			return seen.some(frame) && seen.some(({ event }) => event === "press");
+		});
+		const moved = seen.findIndex(({ event }) => event === "pointer");
+		expect(seen[moved]?.data).toMatch(/^\d+(\.\d+)? \d+(\.\d+)?$/);
+		expect(seen.findIndex(({ event }) => event === "press")).toBeGreaterThan(
+			moved,
+		);
 		await tool("click", { session_id, ref: toggle });
 
 		await tool("navigate", { session_id, url: `${url}account` });

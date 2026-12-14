@@ -24,7 +24,13 @@ import type {
 } from "playwright-core";
 import { z } from "zod";
 
-import { type Capture, LiveView } from "./live-view.js";
+import { cursorOf } from "../launcher/_humanize_playwright.js";
+import {
+	type Capture,
+	type LiveFrame,
+	LiveView,
+	type Sight,
+} from "./live-view.js";
 import {
 	anyOf,
 	MIN_LENGTH,
@@ -356,15 +362,23 @@ export function createServer(
 	const { PRODUCT } = launcher;
 	const sessions = new Map<string, Session>();
 	let viewing: Promise<LiveView> | undefined;
+	/** The live view once started, which the tools show their presses in. */
+	let view: LiveView | undefined;
 	/**
 	 * The live view, started with the first session so that a server nobody
 	 * uses opens no port. A start that failed is tried again by the next one.
 	 */
 	function startLiveView(): Promise<LiveView> {
-		viewing ??= LiveView.start(PRODUCT.title).catch((error) => {
-			viewing = undefined;
-			throw error;
-		});
+		viewing ??= LiveView.start(PRODUCT.title).then(
+			(started) => {
+				view = started;
+				return started;
+			},
+			(error) => {
+				viewing = undefined;
+				throw error;
+			},
+		);
 		return viewing;
 	}
 	const allowed = allowedDomains.map((pattern) => new UrlPattern(pattern));
@@ -493,24 +507,25 @@ export function createServer(
 		result: ToolResult,
 	): Promise<ToolResult> {
 		await notePasswords(session);
-		const values = [...session.passwords]
-			.filter((value) => value.length >= MIN_LENGTH && !secrets.contains(value))
-			.sort((a, b) => b.length - a.length);
-		if (!values.length) return result;
 		return {
 			...result,
 			content: result.content.map((part) =>
 				part.type === "text"
-					? {
-							...part,
-							text: values.reduce(
-								(text, value) => redactValue(text, value, HIDDEN_PASSWORD),
-								part.text,
-							),
-						}
+					? { ...part, text: withoutPasswords(session, part.text) }
 					: part,
 			),
 		};
+	}
+
+	/** `text` with each password the session has held, in every form, hidden. */
+	function withoutPasswords(session: Session, text: string): string {
+		return [...session.passwords]
+			.filter((value) => value.length >= MIN_LENGTH && !secrets.contains(value))
+			.sort((a, b) => b.length - a.length)
+			.reduce(
+				(hidden, value) => redactValue(hidden, value, HIDDEN_PASSWORD),
+				text,
+			);
 	}
 
 	async function keepInside(session: Session): Promise<void> {
@@ -527,6 +542,8 @@ export function createServer(
 	/** Whether a page could be shown as pixels when it was read. */
 	interface Check {
 		page: Page;
+		/** Its URL when it was read. */
+		url: string;
 		/** How often its main frame had navigated. */
 		navigations: number;
 		/** Why it could not be shown, when it could not. */
@@ -540,12 +557,14 @@ export function createServer(
 	 * have let a navigation's news arrive.
 	 */
 	async function check(session: Session, page: Page): Promise<Check> {
+		const held = await heldValue(session, page);
+		const url = page.url();
 		const hidden =
-			(await heldValue(session, page)) ??
-			(isAllowed(page.url())
+			held ??
+			(isAllowed(url)
 				? undefined
 				: "The page is outside the allowed domains, so it cannot be shown as pixels.");
-		return { page, navigations: navigations.get(page) ?? 0, hidden };
+		return { page, url, navigations: navigations.get(page) ?? 0, hidden };
 	}
 
 	async function heldValue(
@@ -617,35 +636,52 @@ export function createServer(
 	 * The live view's frames, smaller than a screenshot and in CSS pixels, each
 	 * between two checks: the one after a frame is the one before the next. A
 	 * frame like the last one shown reveals nothing new, so it is neither
-	 * checked nor sent.
+	 * checked nor sent. Each look names the URL of what it shows, read with
+	 * the check that clears it, as the tools name it: the URL changes with the
+	 * frame, not before it.
 	 */
 	function liveFrames(session: Session): Capture {
 		let last: Check | undefined;
 		let shown: Buffer | undefined;
+		const sight = (url: string, frame?: LiveFrame): Sight => ({
+			url: withoutPasswords(session, secrets.redact(url)),
+			frame,
+		});
 		return async () => {
 			const page = session.page;
 			const before = last?.page === page ? last : await check(session, page);
 			if (before.hidden) {
 				shown = undefined;
 				last = await check(session, page);
-				return last.hidden ? { hidden: last.hidden } : undefined;
+				// Shown again: the next frame brings its URL.
+				return last.hidden ? sight(last.url, { hidden: last.hidden }) : {};
 			}
+			const navigated = navigations.get(page);
 			const image = await page.screenshot({
 				type: "jpeg",
 				quality: 70,
 				scale: "css",
 				timeout: 5000,
 			});
-			if (shown?.equals(image)) return undefined;
+			if (shown?.equals(image)) {
+				// Nothing new to check: its URL, unless it navigated while captured.
+				return navigations.get(page) === navigated ? sight(page.url()) : {};
+			}
 			last = await check(session, page);
 			if (last.hidden) {
 				shown = undefined;
-				return { hidden: last.hidden };
+				return sight(last.url, { hidden: last.hidden });
 			}
-			if (last.navigations !== before.navigations) return undefined;
+			if (last.navigations !== before.navigations) return {};
 			shown = image;
-			return { jpeg: image };
+			return sight(last.url, { jpeg: image });
 		};
+	}
+
+	/** Clicks `ref`, and shows the press in the live view, where the pointer is. */
+	async function click(session: Session, ref: string): Promise<void> {
+		await locate(session, ref).click();
+		view?.press(session.id);
 	}
 
 	const locate = (session: Session, ref: string) =>
@@ -769,7 +805,7 @@ export function createServer(
 					copy = copyProfile(profile, PRODUCT.engine.name);
 				}
 				// Before the launch, so a port that cannot be opened leaves no browser running.
-				const view = liveView ? await startLiveView() : undefined;
+				if (liveView) await startLiveView();
 				const launched = await launcher.NewBrowser(browserType, {
 					headless: !visible,
 					humanize,
@@ -807,7 +843,10 @@ export function createServer(
 				// A link or script that opens a tab adds it; switch_tab moves to it.
 				page.context().on("page", (opened) => watch(session, opened));
 				sessions.set(session.id, session);
-				view?.watch(session.id, () => liveFrames(session));
+				view?.watch(session.id, {
+					start: () => liveFrames(session),
+					pointer: () => cursorOf(session.page),
+				});
 				const ended = () => {
 					sessions.delete(session.id);
 					view?.end(session.id);
@@ -923,7 +962,7 @@ export function createServer(
 			annotations: { title: "Click", openWorldHint: true },
 		},
 		onSession(async (session, args: { session_id: string; ref: string }) => {
-			await locate(session, args.ref).click();
+			await click(session, args.ref);
 			return answer({ clicked: args.ref, url: session.page.url() });
 		}),
 	);
@@ -958,7 +997,7 @@ export function createServer(
 					);
 				}
 				const target = locate(session, args.ref);
-				await target.click();
+				await click(session, args.ref);
 				await target.pressSequentially(args.text);
 				if (args.submit) await target.press("Enter");
 				return answer({ typed: args.ref, url: session.page.url() });
@@ -1001,7 +1040,7 @@ export function createServer(
 					await handle.dispose();
 					if (!frame) throw new Error(`${args.ref} is no longer in the page.`);
 					const value = secrets.valueFor(args.name, frame.url());
-					await target.click();
+					await click(session, args.ref);
 					await target.pressSequentially(value);
 					if (args.submit) await target.press("Enter");
 					return answer({ typed_secret: args.name, ref: args.ref });
@@ -1368,7 +1407,7 @@ export function createServer(
 						// Listening takes the picker over, so no dialog opens.
 						const [chooser] = await Promise.all([
 							session.page.waitForEvent("filechooser", { timeout: 10_000 }),
-							target.click(),
+							click(session, args.ref),
 						]);
 						await chooser.setFiles(paths);
 					}
