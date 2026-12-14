@@ -45,7 +45,7 @@ FEATURE_BLOCKED_DEVICE = 4
 # What the launcher itself adds to the browser's environment; none of it
 # changes which device Firefox renders on.
 _LAUNCHER_ENV = ('CAMOU_', 'FONTCONFIG_FILE')
-# Except the GPU a headless launch on Linux draws with (utils.start_virtual_display):
+# Except the GPU a headless launch on Linux draws with (utils._headless_gpu_env):
 # without it the probe reads the software rasterizer, and the identity claims
 # llvmpipe over the card's pixels.
 _RENDER_NODE_ENV = 'CAMOU_HEADLESS_RENDER_NODE'

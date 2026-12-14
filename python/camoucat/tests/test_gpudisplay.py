@@ -157,7 +157,7 @@ class TestLaunch:
 
 
 class TestHeadlessGpu:
-    """headless=True on Linux with no display draws with a GPU, as a desktop does."""
+    """headless=True on Linux draws with a GPU, as a desktop does."""
 
     @pytest.fixture(autouse=True)
     def linux(self, monkeypatch):
@@ -179,11 +179,13 @@ class TestHeadlessGpu:
         assert kwargs == {'env': {}}
 
     @pytest.mark.parametrize('display', [{'DISPLAY': ':0'}, {'WAYLAND_DISPLAY': 'wayland-0'}])
-    def test_a_headless_launch_with_a_display_uses_its_gl(self, monkeypatch, display):
-        monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: pytest.fail('picked a GPU'))
-        kwargs = {'env': dict(display)}
+    def test_the_desktops_display_is_not_drawn_through(self, monkeypatch, display):
+        monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: '/dev/dri/renderD129')
+        env = dict(display)
+        kwargs = {'env': env}
         utils.start_virtual_display(True, False, kwargs)
-        assert kwargs == {'env': display}
+        assert kwargs == {'env': {utils.HEADLESS_RENDER_NODE_ENV: '/dev/dri/renderD129'}}
+        assert env == display  # the caller's mapping is theirs
 
     def test_other_hosts_are_left_alone(self, monkeypatch):
         monkeypatch.setattr(utils, '_host_os_key', lambda: 'win')

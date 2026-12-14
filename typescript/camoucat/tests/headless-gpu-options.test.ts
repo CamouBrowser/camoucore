@@ -1,6 +1,6 @@
 /**
  * A caller that launches with launchOptions() itself (Playwright's launch(), a Pro lease, camoufox-parity) got no
- * GPU for a display-less headless launch on Linux: only NewBrowser picked one, and the browser drew in software.
+ * GPU for a headless launch on Linux: only NewBrowser picked one, and the browser drew in software.
  */
 
 import * as fs from "node:fs";
@@ -33,16 +33,16 @@ async function envOf(
 	return options.env;
 }
 
-describe("launchOptions names the GPU a display-less headless launch draws on", () => {
+describe("launchOptions names the GPU a headless launch draws on", () => {
 	it("picks one with no display", async () => {
 		expect((await envOf({}))[utils.HEADLESS_RENDER_NODE_ENV]).toBe(
 			"/dev/dri/renderD129",
 		);
 	});
-	it("leaves a launch with a display on that display's GL", async () => {
-		expect(
-			(await envOf({ DISPLAY: ":0" }))[utils.HEADLESS_RENDER_NODE_ENV],
-		).toBeUndefined();
+	it("does not draw through the desktop's display", async () => {
+		const env = await envOf({ DISPLAY: ":0" });
+		expect(env[utils.HEADLESS_RENDER_NODE_ENV]).toBe("/dev/dri/renderD129");
+		expect(env.DISPLAY).toBeUndefined();
 	});
 	it("keeps the node gpu= already named", async () => {
 		const env = await envOf({

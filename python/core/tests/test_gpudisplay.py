@@ -135,7 +135,7 @@ class TestEnumeration:
 
 
 class TestHeadlessRenderNode:
-    """Which GPU a display-less headless launch draws with."""
+    """Which GPU a headless launch draws with."""
 
     @pytest.fixture(autouse=True)
     def _no_env(self, launcher, monkeypatch):

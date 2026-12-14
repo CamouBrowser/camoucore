@@ -264,12 +264,15 @@ describe("headless=true on Linux with no display draws with a GPU, as a desktop 
 	it.each([
 		{ DISPLAY: ":0" },
 		{ WAYLAND_DISPLAY: "wayland-0" },
-	])("a headless launch with a display uses its GL (%o)", async (display) => {
-		const picked = linux();
-		const options: Record<string, any> = { env: { ...display } };
+	])("does not draw through the desktop's display (%o)", async (display) => {
+		linux();
+		const env = { ...display };
+		const options: Record<string, any> = { env };
 		await utils.startVirtualDisplay(true, false, options);
-		expect(picked).toEqual([]);
-		expect(options).toEqual({ env: display });
+		expect(options).toEqual({
+			env: { [utils.HEADLESS_RENDER_NODE_ENV]: "/dev/dri/renderD129" },
+		});
+		expect(env).toEqual(display); // the caller's object is theirs
 	});
 
 	it("other hosts are left alone", async () => {

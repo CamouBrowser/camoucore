@@ -1525,10 +1525,33 @@ export function attachNoViewportDefault<T>(target: T): T {
  * with.
  */
 /**
- * The render node a display-less headless launch draws with (headlessRenderNode);
- * the browser's glxtest and GfxInfo read it. Unset: Mesa's software rasterizer.
+ * The DRM render node a headless launch draws with on Linux; the browser's
+ * glxtest and GfxInfo read it. Unset: Mesa's software rasterizer.
  */
 export const HEADLESS_RENDER_NODE_ENV = "CAMOU_HEADLESS_RENDER_NODE";
+
+/**
+ * Name in `env` the GPU a headless=true launch on Linux draws with, as a
+ * desktop does: the card gpu names, else CAMOUCAT_GPU's or the host's only or
+ * boot GPU (headlessRenderNode). A node already named is kept.
+ *
+ * The desktop's display is taken out: headless Firefox would draw through it,
+ * in software and not at all where it refuses the connection (an ssh shell's
+ * DISPLAY), so a page would see another browser than on a server.
+ */
+function headlessGpuEnv(
+	headless: unknown,
+	env: Record<string, any>,
+	gpu?: GpuDisplayOptions["gpu"],
+): void {
+	if (headless !== true || utilsDeps.hostOsKey() !== "lin") return;
+	delete env.DISPLAY;
+	delete env.WAYLAND_DISPLAY;
+	if (env[HEADLESS_RENDER_NODE_ENV] == null) {
+		const node = utilsDeps.headlessRenderNode(gpu);
+		if (node) env[HEADLESS_RENDER_NODE_ENV] = node;
+	}
+}
 
 /** The camoucat.cfg pref a build with native headless rendering sets. */
 const NATIVE_HEADLESS_PREF = "layers.gpu-process.allow-headless";
@@ -1565,21 +1588,15 @@ export async function startVirtualDisplay(
 	delete options.gpu;
 	delete options.require_gpu;
 	const env = options.env ?? process.env;
-	if (
-		headless === true &&
-		utilsDeps.hostOsKey() === "lin" &&
-		!(env.DISPLAY || env.WAYLAND_DISPLAY)
-	) {
-		// A desktop draws with its GPU, so a headless browser does too: the card
-		// gpu names, else the host's only or boot GPU (headlessRenderNode). With a
-		// display, headless Firefox uses that display's GL instead.
+	if (headless === true && utilsDeps.hostOsKey() === "lin") {
 		if (require_gpu !== undefined) {
 			throw new ValueError(
 				"require_gpu applies to headless='virtual-gpu' only",
 			);
 		}
-		const node = utilsDeps.headlessRenderNode(gpu);
-		if (node) options.env = { ...env, [HEADLESS_RENDER_NODE_ENV]: node };
+		const picked = { ...env } as EnvVars;
+		headlessGpuEnv(headless, picked, gpu);
+		options.env = picked;
 		return [null, headless];
 	}
 	let display: VirtualDisplay;
@@ -1595,7 +1612,7 @@ export async function startVirtualDisplay(
 		};
 	} else if (gpu !== undefined || require_gpu !== undefined) {
 		throw new ValueError(
-			"gpu applies to headless='virtual-gpu' and a display-less headless=true on Linux; " +
+			"gpu applies to headless='virtual-gpu' and headless=true on Linux; " +
 				"require_gpu to headless='virtual-gpu' only",
 		);
 	} else if (headless === "virtual") {
@@ -1839,20 +1856,9 @@ async function buildLaunchOptions({
 	// mappings supplied by callers. In particular, DISPLAY must not outlive the
 	// virtual display that owns it.
 	env = env == null ? ({ ...process.env } as EnvVars) : { ...env };
-	// A display-less headless launch on Linux draws on a GPU, as a desktop does:
-	// the one gpu named (startVirtualDisplay set it), else CAMOUCAT_GPU's or the
-	// host's only or boot GPU. Here and not only in NewBrowser, so a caller that
-	// launches with these options itself (Playwright's launch(), a Pro lease)
-	// gets the same GPU.
-	if (
-		headless === true &&
-		utilsDeps.hostOsKey() === "lin" &&
-		env[HEADLESS_RENDER_NODE_ENV] == null &&
-		!(env.DISPLAY || env.WAYLAND_DISPLAY)
-	) {
-		const node = utilsDeps.headlessRenderNode(undefined);
-		if (node) env[HEADLESS_RENDER_NODE_ENV] = node;
-	}
+	// Here and not only in NewBrowser, so a caller that launches with these
+	// options itself (Playwright's launch(), a Pro lease) gets the same GPU.
+	headlessGpuEnv(headless, env);
 	// CAMOUCAT_EXECUTABLE_PATH points every launch at a specific build without
 	// threading the path through each call site; the CI runners set it.
 	const envExecutable = (PRODUCT.getenv("EXECUTABLE_PATH") ?? "").trim();

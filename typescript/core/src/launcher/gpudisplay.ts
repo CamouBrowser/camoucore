@@ -337,7 +337,7 @@ export class VirtualGpu {
 	};
 
 	/**
-	 * The render node a display-less headless launch draws with, or null for
+	 * The render node a headless launch draws with, or null for
 	 * Mesa's software rasterizer.
 	 *
 	 * The card `selector` (or <NAME>_GPU) names, as selectGpu reads it, or

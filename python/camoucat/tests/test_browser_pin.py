@@ -146,11 +146,11 @@ def test_a_named_executable_without_application_ini_raises(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("env, node", [({}, "/dev/dri/renderD129"),
-                                       ({"DISPLAY": ":0"}, None),
+                                       ({"DISPLAY": ":0"}, "/dev/dri/renderD129"),
                                        ({"CAMOU_HEADLESS_RENDER_NODE": "/dev/dri/renderD130"}, "/dev/dri/renderD130")])
 def test_launch_options_alone_names_the_headless_gpu(selected_build, monkeypatch, tmp_path, env, node):
     """A caller that launches with launch_options() itself (Playwright's launch(), a Pro lease, camoufox-parity)
-    got no GPU for a display-less headless launch: only NewBrowser picked one, and the browser drew in software."""
+    got no GPU for a headless launch: only NewBrowser picked one, and the browser drew in software."""
     monkeypatch.setattr(utils, "_host_os_key", lambda: "lin")
     monkeypatch.setattr(utils, "headless_render_node", lambda gpu: "/dev/dri/renderD129")
     with warnings.catch_warnings():
@@ -158,3 +158,4 @@ def test_launch_options_alone_names_the_headless_gpu(selected_build, monkeypatch
         options = utils.launch_options(browser="beta.31", os="linux", canvas_noise=False, block_webgl=True,
                                        headless=True, i_know_what_im_doing=True, env={"HOME": str(tmp_path), **env})
     assert options["env"].get(utils.HEADLESS_RENDER_NODE_ENV) == node
+    assert "DISPLAY" not in options["env"]
