@@ -459,12 +459,12 @@ describe.skipIf(!MODEL.ok)("NewContext behind a proxy", () => {
 		// Otherwise the context keeps the launch's place beside the proxy's IP.
 		const browser = await berlin();
 		await NewContext(browser as any, { proxy });
-		await NewContext(browser as any, { proxy, timezoneId: "Asia/Osaka" });
+		await NewContext(browser as any, { proxy, timezoneId: "Asia/Seoul" });
 		expect(lookedUp).toEqual(Array(2).fill("http://u:p@203.0.113.5:1"));
-		const [tokyo, osaka] = browser.identities;
+		const [tokyo, seoul] = browser.identities;
 		for (const [params, timezone] of [
 			[tokyo, "Asia/Tokyo"],
-			[osaka, "Asia/Osaka"],
+			[seoul, "Asia/Seoul"],
 		]) {
 			const identity = identityOf(params);
 			expect(identity.timezone).toBe(timezone);

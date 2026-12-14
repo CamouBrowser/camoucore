@@ -49,6 +49,7 @@ from camoucore.launcher.utils import (  # noqa: F401 -- part of this module's AP
     is_domain_set,
     merge_into,
     sync_attach_vd,
+    validate_timezone,
 )
 from camoucore.launcher.utils import wrap_context_factories as _wrap_context_factories
 
@@ -432,6 +433,8 @@ def validate_config(config_map: Dict[str, Any], path: Optional[Path] = None) -> 
         if 'min' in entry and value < entry['min']:
             config_map[key] = entry['min']
 
+        if key == 'timezone':
+            validate_timezone(value)
         if key == 'voices':
             validate_voices(value)
         if key == 'voices:speechd':

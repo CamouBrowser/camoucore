@@ -18,6 +18,7 @@ The core's modules:
 |---|---|
 | `product` | `Product` and `Engine`: the launcher's name and old names, cache directory, environment prefix and engine defaults. Every engine-specific choice in the core reads them. |
 | `locales`, `territoryInfo.xml` | Locale parsing and region-weighted language choice. |
+| `timezones.json` | The timezone names the browsers' ICU knows, which a launch's `timezone` is checked against. |
 | `geolocation`, `geoip.yml` | GeoIP lookup of a proxy's exit. The database cache is shared by every launcher. |
 | `ip` | Proxy parsing and public IP lookup. |
 | `fpgen_model`, `fpgen-model.json` | Installs the pinned fpgen model before fpgen loads. Every launcher pins the same model. |

@@ -71,6 +71,7 @@ from camoucore.launcher.utils import (  # noqa: F401 -- part of this module's AP
     is_domain_set,
     merge_into,
     sync_attach_vd,
+    validate_timezone,
 )
 from camoucore.launcher.utils import wrap_context_factories as _wrap_context_factories
 
@@ -290,6 +291,8 @@ def validate_config(config_map: Dict[str, Any], path: Optional[Union[str, Path]]
             )
         if expected_type == 'array' and not all(isinstance(item, str) for item in value):
             raise InvalidPropertyType(f'Invalid type for property {key}. Expected an array of strings.')
+        if key == 'timezone':
+            validate_timezone(value)
         if key in ('webGl:parameters', 'webGl2:parameters'):
             validate_webgl_parameters(key, value)
         if key == 'systemColors':
