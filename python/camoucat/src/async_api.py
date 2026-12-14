@@ -149,7 +149,7 @@ async def _new_browser(
         )
 
     # Playwright's default viewport deadlocks Juggler when the window is spoofed
-    # to a different size (daijro/camoufox#666), so default to no_viewport.
+    # to a different size (daijro/camoucat#666), so default to no_viewport.
     no_viewport_default = spoofs_window_dimensions(from_options)
 
     # Pin the driver (and so the browser it is about to spawn) to as many
@@ -225,8 +225,8 @@ async def _launch_browser(
     identity = await asyncio.get_running_loop().run_in_executor(None, host_identity, from_options, canvas_noise)
     browser = await playwright.firefox.launch(**from_options)
     attach_context_defaults(browser, no_viewport_default, launch_proxy=bool(from_options.get('proxy')))
-    browser._camoufox_host_identity = identity
-    browser._camoufox_passthrough = passthrough
+    browser._camoucat_host_identity = identity
+    browser._camoucat_passthrough = passthrough
     telemetry.attach(browser, reporter, is_async=True)
     return await async_attach_vd(browser, virtual_display)
 
@@ -274,7 +274,7 @@ async def AsyncNewContext(
     On a passthrough browser the context is Playwright's own, with no identity:
     preset, os, ff_version and webrtc_ip raise ValueError.
     """
-    if getattr(browser, '_camoufox_passthrough', False) is True:
+    if getattr(browser, '_camoucat_passthrough', False) is True:
         return await browser.new_context(
             **passthrough_context_options(preset, os, ff_version, webrtc_ip, proxy, geolocation, context_kwargs)
         )

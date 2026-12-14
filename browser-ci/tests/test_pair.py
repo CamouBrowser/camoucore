@@ -461,10 +461,10 @@ def contents(repo, path, branch, text=None):
 
 
 @pytest.mark.parametrize("action", [
-    ("write", "daijro/camoufox", "browser-side", "ci/driver-ref", B),
-    ("delete", "daijro/camoufox", "browser-side", "ci/driver-ref"),
-    ("merge", "daijro/camoufox", 12),
-    ("rerun", "daijro/camoufox", "100"),
+    ("write", "daijro/camoucat", "browser-side", "ci/driver-ref", B),
+    ("delete", "daijro/camoucat", "browser-side", "ci/driver-ref"),
+    ("merge", "daijro/camoucat", 12),
+    ("rerun", "daijro/camoucat", "100"),
     ("merge", "friend/camoucore", 12),
     ("merge", "CamouBrowserX/camoucore", 12),
 ])
@@ -535,10 +535,10 @@ def test_apply_merges_and_reruns_in_camoubrowser():
 # -- reading a pair from GitHub ---------------------------------------------
 
 def test_a_pull_request_is_named_by_shorthand_or_url():
-    assert pair.parse_pull("daijro/camoufox#1189") == ("daijro/camoufox", 1189)
+    assert pair.parse_pull("daijro/camoucat#1189") == ("daijro/camoucat", 1189)
     assert pair.parse_pull("https://github.com/CamouBrowser/camoucore/pull/40") == ("CamouBrowser/camoucore", 40)
     assert pair.parse_pull("https://github.com/CamouBrowser/camoucore/pull/40/") == ("CamouBrowser/camoucore", 40)
-    for bad in ("1189", "camoufox#1189", "https://github.com/daijro/camoufox/issues/5", "daijro/camoufox#0"):
+    for bad in ("1189", "camoucat#1189", "https://github.com/daijro/camoucat/issues/5", "daijro/camoucat#0"):
         with pytest.raises(ValueError, match="is not a pull request"):
             pair.parse_pull(bad)
 

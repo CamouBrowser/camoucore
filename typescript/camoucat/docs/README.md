@@ -14,11 +14,11 @@ parts agree with each other, and hands it to the browser, which spoofs it in
 C++. With a proxy and `geoip: true` it also matches timezone, locale,
 geolocation and the WebRTC IP to the proxy's exit IP.
 
-It is a port of the Python package ([`python/`](https://github.com/daijro/camoufox/tree/main/python)) and does not call
+It is a port of the Python package ([`python/`](https://github.com/daijro/camoucat/tree/main/python)) and does not call
 Python. Both launchers read the same `properties.json`, write the same
 `CAMOU_CONFIG`, share one browser install directory, and draw the same
 identities: a pinned identity looks the same from either language. Notes for
-AI coding agents are in [`AGENTS.md`](https://github.com/daijro/camoufox/blob/main/AGENTS.md#using-camoufox).
+AI coding agents are in [`AGENTS.md`](https://github.com/daijro/camoucat/blob/main/AGENTS.md#using-camoucat).
 
 ## Camoucat was Camoufox
 
@@ -35,7 +35,7 @@ nothing has to change at once:
 | Browser builds released as `camoufox-<version>-<build>-<os>.<arch>.zip`, holding `camoufox-bin`, `camoufox.exe` or `Camoufox.app` | `camoucat-<version>-<build>-<os>.<arch>.zip`, holding `camoucat-bin`, `camoucat.exe` or `Camoucat.app` | A build released under either name is found, installed and launched. |
 
 The browser's repository and its release tags stay where they are,
-[daijro/camoufox](https://github.com/daijro/camoufox).
+[daijro/camoucat](https://github.com/daijro/camoucat).
 
 ## Install
 
@@ -44,7 +44,7 @@ npm install camoucat playwright-core
 npx camoucat fetch
 ```
 
-`camoucat` is the [daijro/camoufox](https://github.com/daijro/camoufox)
+`camoucat` is the [daijro/camoucat](https://github.com/daijro/camoucat)
 repository's package: a wrapper that re-exports this launcher,
 `camoucore/camoucat` in the `camoucore` package, at the exact camoucore release
 that browser was tested with, and pins that browser build
@@ -387,7 +387,7 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 | `fingerprint` | fpgen fingerprint object | drawn | Use this fpgen fingerprint instead of drawing one. Warns. |
 | `fingerprint_preset` | `boolean \| object` | `undefined` | Opt into a recorded real-device preset instead of fpgen: `true` picks a random bundled one, an object uses that one. |
 | `ff_version` | `number` | the browser's own | Firefox version to claim. Warns: a mismatch with the engine is detectable. |
-| `config` | `object` | none | Raw Camoucat properties ([`properties.json`](https://github.com/daijro/camoufox/blob/main/browser/settings/properties.json)). Overrides the generated identity; manual identity keys warn. A value you set is always used; one no real machine with the rest of the identity reports prints a `LeakWarning` naming it, which `i_know_what_im_doing` does not silence. |
+| `config` | `object` | none | Raw Camoucat properties ([`properties.json`](https://github.com/daijro/camoucat/blob/main/browser/settings/properties.json)). Overrides the generated identity; manual identity keys warn. A value you set is always used; one no real machine with the rest of the identity reports prints a `LeakWarning` naming it, which `i_know_what_im_doing` does not silence. |
 | `firefox_user_prefs` | `object` | none | Extra Firefox prefs. |
 | `args` | `string[]` | none | Extra browser command-line arguments. |
 | `env` | `object` | a copy of `process.env` | Environment variables for the browser. |

@@ -174,7 +174,7 @@ def test_unknown_os_falls_back_to_macos():
     assert len(_generate_random_voice_subset("plan9", "en-US")) > 0
 
 
-# ── Fail-closed voice configuration (daijro/camoufox#731) ────────────────────
+# ── Fail-closed voice configuration (daijro/camoucat#731) ────────────────────
 #
 # nsSynthVoiceRegistry only withholds the host's speech-dispatcher / SAPI /
 # NSSpeech voices while Camoucat owns the list. An empty or unset `voices`
@@ -230,7 +230,7 @@ def test_voice_generation_failure_fails_closed(monkeypatch):
         raise OSError("voice-manifests.json unreadable")
 
     monkeypatch.setattr(utils, "draw_voice_config", boom)
-    with pytest.warns(FallbackWarning, match="github.com/daijro/camoufox/issues/new"):
+    with pytest.warns(FallbackWarning, match="github.com/daijro/camoucat/issues/new"):
         cfg = _launch_config(os="macos")
     # An empty list plus the block flag means "no voices" -- never "all of the
     # host's".

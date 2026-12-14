@@ -258,7 +258,7 @@ class TestGeoipIPv6:
     """Without a proxy, sites reach this host over IPv6 when it has an address.
 
     network.dns.disableIPv6 used to be set for every IPv4 geoip address, which
-    broke IPv6-only sites (daijro/camoufox#849) while IPv6 literals still
+    broke IPv6-only sites (daijro/camoucat#849) while IPv6 literals still
     connected. IPv6 is now kept when the host's address geolocates where the
     identity does; otherwise network:ipv4Only makes the browser behave as on an
     IPv4-only network.
@@ -368,7 +368,7 @@ class TestGeoipIPv6:
 
 
 class TestPrefsReachStartup:
-    """Launcher prefs must be readable by camoufox.cfg at startup.
+    """Launcher prefs must be readable by camoucat.cfg at startup.
 
     Playwright's non-persistent launch writes no user.js, so firefox_user_prefs
     only arrived via juggler after startup; intl.locale.requested lost the race
@@ -488,7 +488,7 @@ class TestStorageQuotaFollowsHostDisk:
 
     Gecko derives navigator.storage.estimate().quota from the disk: the
     temporary-storage limit is GetDiskCapacity() / 2 and the group limit a page
-    reads is min(that / 5, 10 GiB). camoufox.cfg used to pin the limit to
+    reads is min(that / 5, 10 GiB). camoucat.cfg used to pin the limit to
     52428800 KB -- 50 GiB, which is exactly nsRFPService::GetSpoofedStorageLimit()
     and reports 10 GiB on every host whatever its disk holds.
 

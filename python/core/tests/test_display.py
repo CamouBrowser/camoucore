@@ -1,7 +1,7 @@
 """
 Tests for camoucore.display -- probing the host monitor in CSS pixels.
 
-Guards daijro/camoufox#425: with Windows display scaling enabled, screeninfo
+Guards daijro/camoucat#425: with Windows display scaling enabled, screeninfo
 reports physical pixels while Firefox lays windows out in CSS pixels, so the
 browser window opened larger than the screen.
 

@@ -53,7 +53,7 @@ max_touch_points: >-
 fallback: |-
     {what} failed, so this identity uses {instead} instead.
     A substitute is not drawn to match the rest of the identity, and a page may be able to tell.
-    Please report this at https://github.com/daijro/camoufox/issues/new and include:
+    Please report this at https://github.com/daijro/camoucat/issues/new and include:
 
     {report}
 

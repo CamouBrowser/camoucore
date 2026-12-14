@@ -3,7 +3,7 @@
 The launcher always downloads a source's newest build, so a source that stops
 publishing leaves every user on stale data with no error: GeoLite2's URLs
 served the 2026-06-17 build for months after sapics/ip-location-db moved to
-GitHub Releases (found in daijro/camoufox#815, which this test comes from).
+GitHub Releases (found in daijro/camoucat#815, which this test comes from).
 This suite runs in tests.yml, which gates every release.
 """
 

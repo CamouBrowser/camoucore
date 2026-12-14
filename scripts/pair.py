@@ -8,7 +8,7 @@ is then tested on the other's head. RELEASING.md, "A paired change", gives the
 order they land in; this reads where a pair stands from GitHub and says what
 comes next.
 
-    scripts/pair.py daijro/camoufox#1234 CamouBrowser/camoucore#56
+    scripts/pair.py daijro/camoucat#1234 CamouBrowser/camoucore#56
         The pull requests in either order, as owner/repo#number or URLs.
         Checks that each names the other, that both are green and that each
         was tested on the other's head, then prints the next step and the
@@ -17,7 +17,7 @@ comes next.
     scripts/pair.py --apply CamouBrowser/camouwolf#12 CamouBrowser/camoucore#56
         Also performs the step, when it is a ref edit, a CI re-run or a merge
         in a CamouBrowser repository. A step in any other repository
-        (daijro/camoufox) is only ever printed, for its maintainer. Releases
+        (daijro/camoucat) is only ever printed, for its maintainer. Releases
         are never cut from here.
 
 Needs a GitHub token: GH_TOKEN, or a signed-in `gh`.

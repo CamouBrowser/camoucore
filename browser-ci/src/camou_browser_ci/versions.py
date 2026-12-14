@@ -280,7 +280,7 @@ def fetched_tag_mismatch(fetched: str, pinned_tag: str) -> Optional[str]:
     The engine generation alone let a fetch that ignored its pin pass: CI
     pinned prerelease v159.0-beta.44, fetch installed the stable channel's
     v159.0-beta.43, the generation (159) agreed, and the patch guards then
-    failed on patches beta.43 does not have (camoufox#1186).
+    failed on patches beta.43 does not have (camoucat#1186).
     """
     got = fetched_build(fetched)
     want = pinned_tag.strip().lstrip("v")

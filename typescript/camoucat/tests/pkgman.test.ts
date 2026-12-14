@@ -58,8 +58,8 @@ describe("RepoConfig", () => {
 	it("parses the comma-separated fallback repo list", () => {
 		const official = RepoConfig.findByName("Official");
 		expect(official).toBeDefined();
-		expect(official?.repos).toEqual(["daijro/camoufox", "camoufox/camoufox"]);
-		expect(official?.repo).toBe("daijro/camoufox");
+		expect(official?.repos).toEqual(["daijro/camoucat", "camoufox/camoufox"]);
+		expect(official?.repo).toBe("daijro/camoucat");
 	});
 
 	it("defaults to the repo named in the config", () => {

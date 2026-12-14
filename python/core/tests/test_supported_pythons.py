@@ -3,7 +3,7 @@
 requires-python was open-ended (<4.0) and the classifiers named 3.15, on which
 every generated launch failed: fpgen 1.3.0 decodes its one-character value
 indexes with base64.b85decode, which 3.15 refuses as an incomplete group
-(daijro/camoufox#1105). A Python is admitted when it is named, and named when
+(daijro/camoucat#1105). A Python is admitted when it is named, and named when
 the suites have run on it.
 """
 

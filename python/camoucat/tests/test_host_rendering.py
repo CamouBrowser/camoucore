@@ -303,7 +303,7 @@ def test_the_host_gpu_probe_reports_why_the_browser_did_not_start(monkeypatch):
 def browser_on_host(gpu):
     browser = mock.MagicMock()
     browser.version = "150.0.2"
-    browser._camoufox_host_identity = ("lin", gpu)
+    browser._camoucat_host_identity = ("lin", gpu)
     return browser
 
 

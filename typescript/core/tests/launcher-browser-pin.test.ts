@@ -136,7 +136,7 @@ describe.each(PRODUCTS)("$name", (product) => {
 		expect(pins.pinFile()).toBe(own);
 	});
 
-	it("does not let an empty browser repository pin hide the driver's (camoufox#1186)", () => {
+	it("does not let an empty browser repository pin hide the driver's (camoucat#1186)", () => {
 		// A development copy of the browser repository resolved ahead of the
 		// installed package carries `{}`; the driver it runs was stamped with
 		// the release CI tests, and that is what fetch must install.

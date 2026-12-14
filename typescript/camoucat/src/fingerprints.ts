@@ -1859,7 +1859,7 @@ export function generateContextFingerprint({
 
 /** Casts an fpgen fingerprint node onto Camoucat config properties. */
 function castToProperties(
-	camoufoxData: Config,
+	camoucatData: Config,
 	castEnum: Record<string, any>,
 	fpDict: Record<string, any>,
 	ffVersion?: string | number | null,
@@ -1870,7 +1870,7 @@ function castToProperties(
 		const typeKey = castEnum[key];
 		if (!pyTruthy(typeKey)) continue;
 		if (isPlainObject(raw)) {
-			castToProperties(camoufoxData, typeKey, raw, ffVersion);
+			castToProperties(camoucatData, typeKey, raw, ffVersion);
 			continue;
 		}
 		let data: any = raw;
@@ -1894,7 +1894,7 @@ function castToProperties(
 				(_m, _v, dot) => `${ffVersion}${dot}`,
 			);
 		}
-		camoufoxData[typeKey] = data;
+		camoucatData[typeKey] = data;
 	}
 }
 
@@ -1903,11 +1903,11 @@ export function fromFpgen(
 	fingerprint: Record<string, any>,
 	ffVersion?: string | number | null,
 ): Config {
-	const camoufoxData: Config = {};
-	castToProperties(camoufoxData, FPGEN_DATA, fingerprint, ffVersion);
-	handleScreenXY(camoufoxData, fingerprint);
-	setAppVersion(camoufoxData);
-	return camoufoxData;
+	const camoucatData: Config = {};
+	castToProperties(camoucatData, FPGEN_DATA, fingerprint, ffVersion);
+	handleScreenXY(camoucatData, fingerprint);
+	setAppVersion(camoucatData);
+	return camoucatData;
 }
 
 export interface GenerateFingerprintOptions {

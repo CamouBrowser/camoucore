@@ -104,9 +104,9 @@ class SuiteSetup:
 
 @dataclass(frozen=True)
 class Browser:
-    # Package, binary and environment-variable name: "camoufox".
+    # Package, binary and environment-variable name: "camoucat".
     name: str
-    # How messages name it: "Camoufox".
+    # How messages name it: "Camoucat".
     title: str
     engine: Engine
     # The browser repository's checkout.

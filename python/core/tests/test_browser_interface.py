@@ -2,7 +2,7 @@
 
 Every browser release carries `interface` in its manifest.json, taken from the
 launcher's CONSTRAINTS.INTERFACE in the tree it was built from, and the number
-rises only when a browser change would break released libraries. camoufox#835
+rises only when a browser change would break released libraries. camoucat#835
 is what happens without it: a library that accepts every build name downloads
 a browser it cannot launch. These tests hold the three places that consult it
 -- choosing an asset to download, listing versions for `<launcher> sync`, and

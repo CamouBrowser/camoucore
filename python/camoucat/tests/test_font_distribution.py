@@ -264,7 +264,7 @@ def test_draw_is_deterministic_per_identity(os_name):
     """One identity must present one font list across launches.
 
     A page that keeps cookies and sees the font list change has caught the
-    browser out (daijro/camoufox#442, #765).
+    browser out (daijro/camoucat#442, #765).
     """
     for seed in (1, 7, 99):
         assert draw(os_name, seed=seed) == draw(os_name, seed=seed)
