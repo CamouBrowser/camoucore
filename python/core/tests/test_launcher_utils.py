@@ -7,8 +7,11 @@ Twin of typescript/core/tests/launcher-utils.test.ts.
 
 import asyncio
 
+import pytest
+
+from camoucore.exceptions import InvalidPropertyType
 from camoucore.launcher.async_api import pin_lock
-from camoucore.launcher.utils import is_domain_set, merge_into, wrap_context_factories
+from camoucore.launcher.utils import is_domain_set, merge_into, validate_timezone, wrap_context_factories
 
 
 def test_merge_into_adds_only_missing_keys():
@@ -24,6 +27,24 @@ def test_a_trailing_dot_or_colon_is_a_prefix():
     assert is_domain_set(config, 'timezone')
     assert not is_domain_set(config, 'navigator')
     assert not is_domain_set(config, 'screen.', 'window.')
+
+
+@pytest.mark.parametrize('zone', [
+    'UTC', 'Europe/Paris', 'Asia/Calcutta', 'America/Argentina/Buenos_Aires', 'US/Pacific', 'EST',
+    'GMT+5', 'gmt-11', 'GMT+05:30', 'GMT-0330',
+])
+def test_a_zone_the_browser_knows_passes(zone):
+    validate_timezone(zone)
+
+
+@pytest.mark.parametrize('zone', [
+    '', 'Mars/Base', 'utc', 'europe/paris', ' Europe/Paris', 'UTC\n', 'UTC+3', '+05:00', 'GMT+24', 'GMT+5:60',
+    'Factory', 'Etc/Unknown',
+])
+def test_a_zone_the_browser_does_not_know_is_named(zone):
+    with pytest.raises(InvalidPropertyType) as error:
+        validate_timezone(zone)
+    assert repr(zone) in str(error.value)
 
 
 class Page:

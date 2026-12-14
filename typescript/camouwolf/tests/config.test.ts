@@ -88,6 +88,7 @@ describe("validateConfig", () => {
 		["navigator.deviceMemory", "8"],
 		["screen.width", 1920.5],
 		["userAgentData.mobile", 0],
+		["timezone", "Mars/Base"],
 		["navigator.languages", "en-US"],
 		["navigator.languages", ["en-US", 5]],
 		["fonts", { Arial: true }],

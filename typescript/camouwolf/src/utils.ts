@@ -32,6 +32,7 @@ import {
 	type ListOrString,
 	mergeInto,
 	STOCK_MEDIA_DEFAULTS,
+	validateTimezone,
 } from "../../core/src/launcher/utils.js";
 import { handleLocales } from "../../core/src/locales.js";
 import {
@@ -458,6 +459,9 @@ export function validateConfig(
 			throw new InvalidPropertyType(
 				`Invalid type for property ${key}. Expected an array of strings.`,
 			);
+		}
+		if (key === "timezone") {
+			validateTimezone(value);
 		}
 		if (key === "webGl:parameters" || key === "webGl2:parameters") {
 			validateWebglParameters(key, value);

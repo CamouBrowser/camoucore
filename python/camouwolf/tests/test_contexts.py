@@ -289,11 +289,11 @@ def test_a_proxied_context_is_placed_where_the_proxy_exits(browser, exit_lookup)
     async_browser = AsyncBrowser()
     utils.attach_context_defaults(async_browser, utils.launch_options_of(browser))
     sync_api.NewContext(browser, proxy=PROXY)
-    asyncio.run(async_api.AsyncNewContext(async_browser, proxy=PROXY, timezone_id='Asia/Osaka'))
+    asyncio.run(async_api.AsyncNewContext(async_browser, proxy=PROXY, timezone_id='Asia/Seoul'))
 
     assert exit_lookup == ['http://u:p@203.0.113.5:1'] * 2
-    (tokyo,), (osaka,) = browser.identities, async_browser.identities
-    for params, timezone in ((tokyo, 'Asia/Tokyo'), (osaka, 'Asia/Osaka')):
+    (tokyo,), (seoul,) = browser.identities, async_browser.identities
+    for params, timezone in ((tokyo, 'Asia/Tokyo'), (seoul, 'Asia/Seoul')):
         identity = json.loads(params['identity'])
         assert identity['timezone'] == timezone
         assert identity['webrtc:ipv4'] == '198.51.100.7'

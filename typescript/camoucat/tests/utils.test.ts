@@ -200,6 +200,20 @@ describe("Python-compatible serialisation", () => {
 	});
 });
 
+describe("validateConfig with an unknown timezone", () => {
+	// The browser crashes on it, and Playwright says only "Page crashed".
+	it.each(["Mars/Base", "utc", ""])("refuses %j by name", (zone) => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "camoucat-props-"));
+		fs.writeFileSync(
+			path.join(dir, "properties.json"),
+			JSON.stringify([{ property: "timezone", type: "str" }]),
+		);
+		expect(() =>
+			validateConfig({ timezone: zone }, path.join(dir, "camoucat-bin")),
+		).toThrow(`Invalid timezone '${zone}'`);
+	});
+});
+
 describe("validateConfig with removed keys (#835)", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();

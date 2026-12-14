@@ -5,11 +5,15 @@ the driver a launch pins, and the wrapping of a browser's context factories.
 """
 
 import inspect
-from functools import wraps
-from typing import Any, Dict, List, Optional, Tuple, Union
+import json
+import re
+from functools import lru_cache, wraps
+from pathlib import Path
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple, Union
 
 from typing_extensions import TypeAlias
 
+from camoucore.exceptions import InvalidPropertyType
 from camoucore.virtdisplay import VirtualDisplay
 
 from .gpudisplay import GpuDisplay, async_prove_gpu, prove_gpu
@@ -39,6 +43,25 @@ def is_domain_set(config: Dict[str, Any], *properties: str) -> bool:
         elif prop in config:
             return True
     return False
+
+
+@lru_cache(maxsize=None)
+def _timezones() -> FrozenSet[str]:
+    path = Path(__file__).parent.parent / 'timezones.json'
+    return frozenset(json.loads(path.read_text(encoding='utf-8'))['zones'])
+
+
+def validate_timezone(zone: str) -> None:
+    """
+    Raises unless ICU, which the browsers resolve `timezone` with, knows the
+    zone: a name in its list, spelled exactly, or a GMT offset. A browser given
+    any other answers in the host's zone or crashes without naming the value.
+    """
+    if zone in _timezones() or re.fullmatch(r'GMT[+-]([01]?[0-9]|2[0-3])(:?[0-5][0-9])?', zone, re.I):
+        return
+    raise InvalidPropertyType(
+        f"Invalid timezone {zone!r}: expected an IANA name, spelled exactly, such as 'Europe/Paris' or 'UTC'."
+    )
 
 
 def driver_pid(playwright: Any) -> Optional[int]:

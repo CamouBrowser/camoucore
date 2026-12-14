@@ -8,7 +8,9 @@
  * isDir).
  */
 import * as fs from "node:fs";
-import { orjsonDumps } from "../pycompat.js";
+import { loadDataFile } from "../data.js";
+import { InvalidPropertyType } from "../exceptions.js";
+import { orjsonDumps, pyRepr } from "../pycompat.js";
 import type { VirtualDisplay } from "../virtdisplay.js";
 import { GpuDisplay, proveGpu } from "./gpudisplay.js";
 
@@ -71,6 +73,28 @@ export function isDomainSet(config: Config, ...properties: string[]): boolean {
 		}
 	}
 	return false;
+}
+
+let timezones: ReadonlySet<string> | undefined;
+
+/**
+ * Throws unless ICU, which the browsers resolve `timezone` with, knows the
+ * zone: a name in its list, spelled exactly, or a GMT offset. A browser given
+ * any other answers in the host's zone or crashes without naming the value.
+ */
+export function validateTimezone(zone: string): void {
+	timezones ??= new Set(
+		loadDataFile<{ zones: string[] }>("timezones.json").zones,
+	);
+	if (
+		timezones.has(zone) ||
+		/^GMT[+-]([01]?[0-9]|2[0-3])(:?[0-5][0-9])?$/i.test(zone)
+	) {
+		return;
+	}
+	throw new InvalidPropertyType(
+		`Invalid timezone ${pyRepr(zone)}: expected an IANA name, spelled exactly, such as 'Europe/Paris' or 'UTC'.`,
+	);
 }
 
 /**
