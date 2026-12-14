@@ -61,6 +61,8 @@ describe("validateTimezone", () => {
 		"+05:00",
 		"GMT+24",
 		"GMT+5:60",
+		"Factory",
+		"Etc/Unknown",
 	])("names %j, which the browser does not know", (zone) => {
 		expect(() => validateTimezone(zone)).toThrow(InvalidPropertyType);
 		expect(() => validateTimezone(zone)).toThrow(pyRepr(zone));

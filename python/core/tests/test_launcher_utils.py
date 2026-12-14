@@ -39,6 +39,7 @@ def test_a_zone_the_browser_knows_passes(zone):
 
 @pytest.mark.parametrize('zone', [
     '', 'Mars/Base', 'utc', 'europe/paris', ' Europe/Paris', 'UTC\n', 'UTC+3', '+05:00', 'GMT+24', 'GMT+5:60',
+    'Factory', 'Etc/Unknown',
 ])
 def test_a_zone_the_browser_does_not_know_is_named(zone):
     with pytest.raises(InvalidPropertyType) as error:

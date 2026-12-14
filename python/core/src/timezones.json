@@ -1,5 +1,5 @@
 {
-  "source": "https://github.com/unicode-org/icu/blob/main/icu4c/source/data/misc/zoneinfo64.txt (Names)",
+  "source": "https://github.com/unicode-org/icu/blob/main/icu4c/source/data/misc/zoneinfo64.txt (Names, less the placeholders Factory and Etc/Unknown)",
   "tzdata": "2026a",
   "zones": [
     "ACT",
@@ -442,7 +442,6 @@
     "Etc/UCT",
     "Etc/UTC",
     "Etc/Universal",
-    "Etc/Unknown",
     "Etc/Zulu",
     "Europe/Amsterdam",
     "Europe/Andorra",
@@ -508,7 +507,6 @@
     "Europe/Zagreb",
     "Europe/Zaporozhye",
     "Europe/Zurich",
-    "Factory",
     "GB",
     "GB-Eire",
     "GMT",
