@@ -12,10 +12,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { recordWarnings } from "../src/warnings.js";
 import { HOME, quietly, restoreDeps, stubHost, utils } from "./launch-host.js";
 
 const { GpuSoftwareFallback } = await import("../src/exceptions.js");
+const { recordWarnings } = await import("../src/warnings.js");
 const gpudisplay = await import("../src/gpudisplay.js");
 const { GPU_PREFS, GpuDisplay, PROBE_PAGE } = gpudisplay;
 type GpuDevice = import("../src/gpudisplay.js").GpuDevice;

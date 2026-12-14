@@ -81,5 +81,5 @@ voices_unread: >-
 virtual_display_deprecated: >-
     Running Camoucat on a virtual display (`headless="virtual"` or `"virtual-gpu"`) is deprecated
     and will be removed in a future release. Pass `headless=True` instead: this browser build draws
-    on the GPU there and looks to a page like a normal window, with no Xvfb or Xorg to install.
+    on the host's GPU there, if it has one, and looks to a page like a normal window, with no Xvfb or Xorg to install.
     `gpu=` still names the card.

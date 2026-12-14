@@ -225,7 +225,7 @@ host's only when the identity claims the host's GPU. Otherwise
 | `"virtual-gpu"` (deprecated) | A headed browser on a private, headless Xorg server bound to one GPU | Linux only, needs Xorg and the card's driver. Canvas and WebGL render on the card. Handled like `"virtual"`. See [The GPU display](#the-gpu-display). |
 
 The two virtual displays still work, and warn on a browser build whose own headless
-mode renders natively: there `True` draws on the GPU and needs no Xvfb or Xorg. Older
+mode renders natively: there `True` draws on the host's GPU, if it has one, and needs no Xvfb or Xorg. Older
 builds do not warn, since a page can still tell their headless mode from a window.
 
 #### The GPU display

@@ -171,6 +171,21 @@ describe.skipIf(!MODEL.ok)("the host's OS", () => {
 		expect(placeholder(options)).toBe(false);
 	});
 
+	it("a named GPU is claimed when the probe fails", async () => {
+		onHost(HOST_GPU);
+		deps.hostGpu = async () => {
+			throw new Error("probe");
+		};
+		const { options, config } = await launch({
+			os: "linux",
+			webgl_config: OTHER_GPU,
+		});
+
+		expect(gpuOf(config)).toEqual(OTHER_GPU);
+		expect(placeholder(options)).toBe(true);
+		await expect(launch({ os: "linux" })).rejects.toThrow("probe");
+	});
+
 	it("a pinned GPU stays uncovered on request", async () => {
 		onHost(HOST_GPU);
 		const { options } = await launch({
