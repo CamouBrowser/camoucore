@@ -97,6 +97,8 @@ describe("camoucore-mcp tools", () => {
 		fake.page.text = "Go";
 		fake.page.fields = [];
 		fake.page.image = Buffer.from("not really a png");
+		fake.page.duringScreenshot = undefined;
+		fake.page.textDelay = 0;
 		fake.page.unannounced = undefined;
 	});
 	afterEach(async () => {
@@ -935,6 +937,25 @@ describe("camoucore-mcp tools", () => {
 		expect(await statusAs(live_view, `localhost:${port}`)).toBe(200);
 	});
 
+	it("sends the viewer and its stream gzipped to a browser that takes it", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const viewer = await fetch(live_view, {
+			headers: { "Accept-Encoding": "gzip" },
+		});
+		expect(viewer.headers.get("content-encoding")).toBe("gzip");
+		expect(await viewer.text()).toContain("<title>Camoutest live view</title>");
+		const stream = await events(`${live_view}/events`);
+		expect(stream.headers.get("content-encoding")).toBe("gzip");
+		// Flushed with each event, not held until gzip's buffer fills.
+		expect((await stream.next()).event).toBe("frame");
+		stream.close();
+		// And as it is to one that does not.
+		const { response, close } = await pausedEvents(`${live_view}/events`);
+		expect(response.headers["content-encoding"]).toBeUndefined();
+		close();
+	});
+
 	it("takes frames only while watched, without an aria snapshot", async () => {
 		const mcp = await connect({}, { liveView: true });
 		const { live_view } = (await mcp.tool("session_open")).json;
@@ -982,27 +1003,79 @@ describe("camoucore-mcp tools", () => {
 		const frame = (event: LiveEvent) => event.event === "frame";
 		const hidden = (reason: string) => (event: LiveEvent) =>
 			event.event === "hidden" && event.data.includes(reason);
+		// Each change is one the page shows, as typing or navigating is.
+		let changes = 0;
+		const change = (state: Partial<typeof fake.page>) => {
+			Object.assign(fake.page, state);
+			fake.page.image = Buffer.from(`page ${++changes}`);
+		};
 		await stream.until(frame);
 
-		fake.page.fields = ["me hunter22"];
+		change({ fields: ["me hunter22"] });
 		await stream.until(hidden("holds a secret"));
-		fake.page.fields = [];
+		change({ fields: [] });
 		await stream.until(frame);
 
-		fake.page.text = "You typed HUNTER22";
+		change({ text: "You typed HUNTER22" });
 		await stream.until(hidden("holds a secret"));
-		fake.page.text = "Go";
+		change({ text: "Go" });
 		await stream.until(frame);
 
-		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		change({ login: { ...fake.loginForm(), pass: "typed-by-hand" } });
 		await stream.until(hidden("holds a password"));
-		fake.page.login = undefined;
+		change({ login: undefined });
 		await stream.until(frame);
 
-		fake.page.unannounced = "https://elsewhere.example/";
+		change({ unannounced: "https://elsewhere.example/" });
 		await stream.until(hidden("outside the allowed domains"));
-		fake.page.unannounced = undefined;
+		change({ unannounced: undefined });
 		await stream.until(frame);
+		stream.close();
+	});
+
+	it("checks no frame the page did not change: it shows nothing new", async () => {
+		const mcp = await connect(
+			{},
+			{
+				liveView: true,
+				secrets: new Secrets({ "example.com": { password: "hunter22" } }),
+			},
+		);
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const stream = await events(`${live_view}/events`);
+		await stream.next();
+		const checks = pageCalls("textSearch").length;
+		const taken = pageCalls("screenshot").length;
+		await until(() => pageCalls("screenshot").length >= taken + 3);
+		expect(pageCalls("textSearch").length).toBe(checks);
+		stream.close();
+	});
+
+	it("shows no frame captured while the page navigated, even back onto the allowed domains", async () => {
+		const mcp = await connect(
+			{},
+			{ liveView: true, allowedDomains: ["example.com"] },
+		);
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		const stream = await events(`${live_view}/events`);
+		await stream.next();
+		// One capture of the page that left, which is sent back to about:blank
+		// before the check after it; the next is of about:blank.
+		fake.page.duringScreenshot = (navigate: (url: string) => void) => {
+			fake.page.image = Buffer.from("elsewhere");
+			navigate("https://elsewhere.example/");
+			fake.page.duringScreenshot = () => {
+				fake.page.image = Buffer.from("blank");
+				fake.page.duringScreenshot = undefined;
+			};
+		};
+		const seen: string[] = [];
+		await stream.until((event) => {
+			seen.push(Buffer.from(event.data, "base64").toString());
+			return event.data === Buffer.from("blank").toString("base64");
+		});
+		expect(seen).not.toContain("elsewhere");
 		stream.close();
 	});
 
@@ -1024,14 +1097,22 @@ describe("camoucore-mcp tools", () => {
 	it("drops frames for a viewer that is behind, but never why the page is hidden", async () => {
 		const mcp = await connect({}, { liveView: true });
 		const { live_view } = (await mcp.tool("session_open")).json;
-		// Frames far larger than the socket's buffers, to a viewer that reads none.
-		fake.page.image = Buffer.alloc(4 * 1024 * 1024);
+		// Frames far larger than the socket's buffers, each new, to a viewer that reads none.
+		let changes = 0;
+		fake.page.duringScreenshot = () => {
+			fake.page.image = Buffer.alloc(4 * 1024 * 1024, ++changes);
+		};
 		const { response, close } = await pausedEvents(`${live_view}/events`);
-		const taken = () => pageCalls("screenshot").length;
-		await until(() => taken() >= 6);
+		await until(() => pageCalls("screenshot").length >= 6);
 		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
-		const hiddenFrom = taken();
-		await until(() => taken() >= hiddenFrom + 2);
+		// The second read since finds the password, and the live view says so
+		// before the third: all while the viewer is behind.
+		const reads = () =>
+			pageCalls("frameLocator").filter(
+				(call) => call.css === "input[type=password]",
+			).length;
+		const hiddenFrom = reads();
+		await until(() => reads() >= hiddenFrom + 3);
 
 		let text = "";
 		response.on("data", (chunk) => {
@@ -1049,8 +1130,79 @@ describe("camoucore-mcp tools", () => {
 		await stream.next();
 		await mcp.tool("session_close", { session_id });
 		await stream.until((event) => event.event === "closed");
-		expect(await stream.ended()).toBe(true);
+		await expect(stream.next()).rejects.toThrow("ended");
 		expect((await fetch(live_view)).status).toBe(404);
+	});
+
+	it("tells its viewers the session closed when the server shuts down", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const stream = await events(`${live_view}/events`);
+		await stream.next();
+		await closeAll?.();
+		await stream.until((event) => event.event === "closed");
+		await expect(stream.next()).rejects.toThrow("ended");
+	});
+
+	it("sends a frame only when the page changed, and the last one to a viewer that arrives", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const data = (image: string) => Buffer.from(image).toString("base64");
+		fake.page.image = Buffer.from("first");
+		const first = await events(`${live_view}/events`);
+		expect(await first.next()).toEqual({ event: "frame", data: data("first") });
+		const taken = pageCalls("screenshot").length;
+		await until(() => pageCalls("screenshot").length >= taken + 3);
+		// Unchanged captures are not sent: the next event is the next change.
+		fake.page.image = Buffer.from("second");
+		expect(await first.next()).toEqual({
+			event: "frame",
+			data: data("second"),
+		});
+		const second = await events(`${live_view}/events`);
+		expect(await second.next()).toEqual({
+			event: "frame",
+			data: data("second"),
+		});
+
+		// One that arrives while the page is hidden gets the last frame shown, then why.
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		fake.page.image = Buffer.from("typed");
+		await first.until((event) => event.event === "hidden");
+		const third = await events(`${live_view}/events`);
+		expect(await third.next()).toEqual({
+			event: "frame",
+			data: data("second"),
+		});
+		expect((await third.next()).event).toBe("hidden");
+		first.close();
+		second.close();
+		third.close();
+	});
+
+	it("takes frames less often when reading the page takes long", async () => {
+		const mcp = await connect(
+			{},
+			{
+				liveView: true,
+				secrets: new Secrets({ "example.com": { password: "hunter22" } }),
+			},
+		);
+		const { live_view } = (await mcp.tool("session_open")).json;
+		// Every frame new, so every one is read; each read takes 300 ms.
+		let changes = 0;
+		fake.page.duringScreenshot = () => {
+			fake.page.image = Buffer.from(`frame ${++changes}`);
+		};
+		fake.page.textDelay = 300;
+		const stream = await events(`${live_view}/events`);
+		await stream.next();
+		const from = pageCalls("screenshot").length;
+		await new Promise((resolve) => setTimeout(resolve, 3000));
+		// A quarter of the time at most: no more than one capture per 1.2 s, where
+		// one every 300 ms would be four times as many.
+		expect(pageCalls("screenshot").length - from).toBeLessThanOrEqual(4);
+		stream.close();
 	});
 
 	it("refuses a screenshot of a page that holds a secret, without an aria snapshot", async () => {
@@ -1073,6 +1225,78 @@ describe("camoucore-mcp tools", () => {
 		fake.page.text = "Go";
 		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(false);
 		expect(pageCalls("ariaSnapshot")).toEqual([]);
+	});
+
+	it("shows no capture of a secret the page cleared while it was taken", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { password: "hunter22" } }) },
+		);
+		const session_id = await open(mcp);
+		fake.page.fields = ["hunter22"];
+		fake.page.duringScreenshot = () => {
+			fake.page.fields = [];
+		};
+		const shot = await mcp.tool("screenshot", { session_id });
+		expect(shot.isError).toBe(true);
+		expect(shot.json.message).toContain("holds a secret");
+	});
+
+	it("shows no capture taken while the page navigated, even back onto the allowed domains", async () => {
+		const mcp = await connect({}, { allowedDomains: ["example.com"] });
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		// Off the domains while captured, and sent back to about:blank before the check.
+		fake.page.duringScreenshot = (navigate: (url: string) => void) => {
+			fake.page.duringScreenshot = undefined;
+			navigate("https://elsewhere.example/");
+		};
+		const shot = await mcp.tool("screenshot", { session_id });
+		expect(shot.isError).toBe(true);
+		expect(JSON.stringify(shot.json)).not.toContain("not really a png");
+		expect(shot.raw.content).toHaveLength(1);
+	});
+
+	it("keeps a password the session has seen out of pixels once the page shows it as text", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		expect((await mcp.tool("screenshot", { session_id })).json.message).toBe(
+			"The page holds a password, so it cannot be shown as pixels. snapshot shows the page as text, without it.",
+		);
+		// A "show password" button turned the field to text.
+		fake.page.login = undefined;
+		fake.page.fields = ["typed-by-hand"];
+		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(true);
+		fake.page.fields = [];
+		fake.page.text = "Your password is typed-by-hand";
+		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(true);
+		fake.page.text = "Go";
+		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(false);
+	});
+
+	it("keeps a typed one-time code out of results and pixels", async () => {
+		const mcp = await connect(
+			{},
+			{
+				secrets: new Secrets({
+					"example.com": { otp: { totp: "JBSWY3DPEHPK3PXP" } },
+				}),
+			},
+		);
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		await mcp.tool("type_secret", { session_id, ref: "e2", name: "otp" });
+		const code: string = pageCalls("pressSequentially")[0].argument;
+		expect(code).toMatch(/^\d{6}$/);
+		fake.page.tree = `- textbox "Code" [ref=e2]: ${code}`;
+		const snap = await mcp.tool("snapshot", { session_id });
+		expect(snap.text).not.toContain(code);
+		expect(snap.json.snapshot).toContain("<secret:otp>");
+		fake.page.fields = [code];
+		expect(
+			(await mcp.tool("screenshot", { session_id })).json.message,
+		).toContain("holds a secret");
 	});
 });
 

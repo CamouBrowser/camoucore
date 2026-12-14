@@ -204,22 +204,23 @@ describe.runIf(
 		const { session_id, live_view } = await tool("session_open");
 		const viewer = await fetch(live_view);
 		expect(viewer.status).toBe(200);
-		const stream = await events(`${live_view}/events`);
-		const frame = (event: LiveEvent) => event.event === "frame";
-		const secret = (event: LiveEvent) =>
-			event.event === "hidden" && event.data.includes("holds a secret");
-
 		await tool("navigate", { session_id, url: `${url}toggle` });
-		const jpeg = Buffer.from((await stream.until(frame)).data, "base64");
-		expect(jpeg.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
-		// Watching takes no aria snapshot, so a ref the page has renamed since
-		// the agent's snapshot still works.
 		const toggle = refOf(
 			(await tool("snapshot", { session_id })).snapshot,
 			'button "Show"',
 		);
+
+		// Watched from here: the page is still, so a frame after the first is
+		// one the click changed.
+		const stream = await events(`${live_view}/events`);
+		const frame = (event: LiveEvent) => event.event === "frame";
+		const secret = (event: LiveEvent) =>
+			event.event === "hidden" && event.data.includes("holds a secret");
+		const jpeg = Buffer.from((await stream.until(frame)).data, "base64");
+		expect(jpeg.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+		// Watching takes no aria snapshot, so a ref the page has renamed since
+		// the agent's snapshot still works once a frame of it has been checked.
 		await tool("click", { session_id, ref: toggle });
-		await stream.until(frame);
 		await stream.until(frame);
 		await tool("click", { session_id, ref: toggle });
 

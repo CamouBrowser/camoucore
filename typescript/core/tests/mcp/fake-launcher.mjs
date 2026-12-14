@@ -27,12 +27,19 @@ export const page = {
 	slowNavigation: false,
 	/** The page's title, which a test can have echo a field. */
 	title: "A page",
-	/** The page's text, as Playwright's getByText searches it. */
+	/** The page's text, as Playwright's hasText searches it. */
 	text: "Go",
 	/** What the page's text fields hold, password fields aside. */
 	fields: [],
 	/** What a screenshot of the page returns. */
 	image: Buffer.from("not really a png"),
+	/**
+	 * What happens to the page while a screenshot is taken, given a function
+	 * that navigates its main frame as the browser would.
+	 */
+	duringScreenshot: undefined,
+	/** How long a search of the page's text takes, in ms. */
+	textDelay: 0,
 	/**
 	 * A URL the main frame has committed to before its listeners have heard,
 	 * as a navigation off the allowed domains is until framenavigated.
@@ -89,20 +96,39 @@ function fakePage() {
 			page.login.pass = value;
 		},
 	};
+	const fieldsFor = (selector) => {
+		note({ action: "frameLocator", css: selector });
+		if (selector === "input[type=password]") {
+			return page.login ? [passwordField] : [];
+		}
+		if (selector === "input:not([type=password]), textarea") {
+			return page.fields.map((value) => ({ inputValue: async () => value }));
+		}
+		throw new Error(`the fake page has nothing for ${selector}`);
+	};
 	const mainFrame = {
 		url: () => page.unannounced ?? url,
-		locator: (selector) => ({
-			all: async () => {
-				if (selector === "input[type=password]") {
-					return page.login ? [passwordField] : [];
+		locator: (selector, options) => ({
+			all: async () => fieldsFor(selector),
+			elementHandles: async () =>
+				fieldsFor(selector).map((field) => ({
+					...field,
+					dispose: async () => {},
+				})),
+			// The page's text, searched as Playwright's hasText searches it.
+			count: async () => {
+				if (selector !== ":root" || !options?.hasText) {
+					throw new Error(`the fake page cannot count ${selector}`);
 				}
-				return page.fields.map((value) => ({ inputValue: async () => value }));
+				note({ action: "textSearch", pattern: String(options.hasText) });
+				await new Promise((resolve) => setTimeout(resolve, page.textDelay));
+				return options.hasText.test(page.text) ? 1 : 0;
 			},
 		}),
-		getByText: (text) => ({
-			count: async () =>
-				page.text.toLowerCase().includes(text.toLowerCase()) ? 1 : 0,
-		}),
+	};
+	const navigate = (target) => {
+		url = target;
+		for (const listener of listeners.framenavigated ?? []) listener(mainFrame);
 	};
 	const field = { "aria-ref=user": "user", "aria-ref=pass": "pass" };
 	const locator = (selector) => {
@@ -196,6 +222,7 @@ function fakePage() {
 		bringToFront: async () => note({ action: "bringToFront" }),
 		screenshot: async (options) => {
 			note({ action: "screenshot", options });
+			page.duringScreenshot?.(navigate);
 			return page.image;
 		},
 		mouse: { wheel: async (x, y) => note({ action: "wheel", x, y }) },

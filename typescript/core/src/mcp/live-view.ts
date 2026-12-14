@@ -8,38 +8,92 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
+import zlib from "node:zlib";
 
 /** A JPEG of the page, or why it cannot be shown. */
 export type LiveFrame = { jpeg: Buffer } | { hidden: string };
 
-/**
- * At most this often a frame. Each one is a capture the page's process
- * paints, so the rate stays well below a video's.
- */
+/** Takes a session's frames; undefined when there is nothing new to show. */
+export type Capture = () => Promise<LiveFrame | undefined>;
+
+/** At most this often a frame: each is a capture the page's process paints. */
 const FRAME_MS = 250;
 
+/**
+ * The share of the time the frames may take. The checks around a frame run
+ * in the page's process, so on a page that is slow to read, frames come
+ * less often rather than keeping that process busy.
+ */
+const BUSY_SHARE = 0.25;
+
 interface Watched {
-	capture(): Promise<LiveFrame>;
-	viewers: Set<http.ServerResponse>;
+	/** Starts a run of frames: each run compares only with its own. */
+	start(): Capture;
+	viewers: Set<Viewer>;
 	running: boolean;
 	ended: boolean;
-	/** Why the page is not shown, while it is not; told to each viewer once. */
-	hidden?: string;
+	/** The last frame shown, and why the page is hidden while it is: for a viewer that arrives. */
+	frame?: string | undefined;
+	hidden?: string | undefined;
+}
+
+/** One viewer's event stream, gzipped when its browser takes that. */
+class Viewer {
+	private readonly out: Writable;
+	private readonly gzip?: zlib.Gzip;
+
+	constructor(request: http.IncomingMessage, response: http.ServerResponse) {
+		const gzip = /\bgzip\b/.test(request.headers["accept-encoding"] ?? "");
+		response.writeHead(200, {
+			"Content-Type": "text/event-stream",
+			"Cache-Control": "no-store",
+			// The stream is the connection's last response, so a close lets it finish.
+			Connection: "close",
+			...(gzip ? { "Content-Encoding": "gzip" } : {}),
+		});
+		// Connected now, not at the first frame, which a hidden page may not send.
+		response.flushHeaders();
+		if (gzip) {
+			// The fastest level: a frame is a JPEG in base64, whose only slack is the base64.
+			this.gzip = zlib.createGzip({ level: 1 });
+			this.gzip.pipe(response);
+		}
+		this.out = this.gzip ?? response;
+	}
+
+	/** Still taking an earlier message. */
+	get behind(): boolean {
+		return this.out.writableNeedDrain;
+	}
+
+	send(message: string): void {
+		this.out.write(message);
+		// Each event reaches the viewer as it is sent, not when the buffer fills.
+		this.gzip?.flush();
+	}
+
+	end(message: string): void {
+		this.out.end(message);
+	}
 }
 
 export class LiveView {
 	private readonly sessions = new Map<string, Watched>();
 	private readonly hosts: Set<string>;
+	private readonly page: { plain: string; gzip: Buffer };
 
 	private constructor(
 		private readonly server: http.Server,
 		private readonly token: string,
-		private readonly title: string,
+		title: string,
 	) {
 		const { port } = server.address() as AddressInfo;
 		// A page that rebinds its own host name to 127.0.0.1 still sends that name.
 		this.hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+		const plain = viewer(title);
+		this.page = { plain, gzip: zlib.gzipSync(plain) };
 	}
 
 	/** Listens on 127.0.0.1, on a port the system picks. */
@@ -64,10 +118,10 @@ export class LiveView {
 		return `http://127.0.0.1:${port}/${this.token}/${id}`;
 	}
 
-	/** Serves session `id`, with `capture` taking each frame. */
-	watch(id: string, capture: () => Promise<LiveFrame>): void {
+	/** Serves session `id`; `start` begins each run of frames while it is watched. */
+	watch(id: string, start: () => Capture): void {
 		this.sessions.set(id, {
-			capture,
+			start,
 			viewers: new Set(),
 			running: false,
 			ended: false,
@@ -85,9 +139,9 @@ export class LiveView {
 		}
 	}
 
+	/** Ends every session's viewers, and closes once their streams have finished. */
 	async close(): Promise<void> {
 		for (const id of [...this.sessions.keys()]) this.end(id);
-		this.server.closeAllConnections();
 		await new Promise((resolve) => this.server.close(resolve));
 	}
 
@@ -110,6 +164,7 @@ export class LiveView {
 			return;
 		}
 		if (events === undefined) {
+			const gzip = /\bgzip\b/.test(request.headers["accept-encoding"] ?? "");
 			response
 				.writeHead(200, {
 					"Content-Type": "text/html; charset=utf-8",
@@ -119,19 +174,16 @@ export class LiveView {
 					"Content-Security-Policy":
 						"default-src 'none'; img-src data:; style-src 'unsafe-inline'; " +
 						"script-src 'unsafe-inline'; connect-src 'self'",
+					...(gzip ? { "Content-Encoding": "gzip" } : {}),
 				})
-				.end(viewer(this.title));
+				.end(gzip ? this.page.gzip : this.page.plain);
 			return;
 		}
-		response.writeHead(200, {
-			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-store",
-		});
-		// Connected now, not at the first frame, which a hidden page may not send.
-		response.flushHeaders();
-		watched.viewers.add(response);
-		request.on("close", () => watched.viewers.delete(response));
-		if (watched.hidden) response.write(hiddenEvent(watched.hidden));
+		const viewer = new Viewer(request, response);
+		watched.viewers.add(viewer);
+		request.on("close", () => watched.viewers.delete(viewer));
+		if (watched.frame) viewer.send(watched.frame);
+		if (watched.hidden) viewer.send(hiddenEvent(watched.hidden));
 		if (!watched.running) void this.run(watched);
 	}
 
@@ -144,28 +196,33 @@ export class LiveView {
 	/** Takes frames while anyone watches the session and it is still served. */
 	private async run(watched: Watched): Promise<void> {
 		watched.running = true;
+		const capture = watched.start();
 		while (watched.viewers.size && !watched.ended) {
 			const started = Date.now();
 			// A capture fails while a navigation replaces the page; the next is of the new one.
-			const frame = await watched.capture().catch(() => undefined);
+			const frame = await capture().catch(() => undefined);
 			if (watched.ended) break;
 			if (frame && "jpeg" in frame) {
 				watched.hidden = undefined;
-				const message = `event: frame\ndata: ${frame.jpeg.toString("base64")}\n\n`;
+				watched.frame = `event: frame\ndata: ${frame.jpeg.toString("base64")}\n\n`;
 				// A viewer still taking the last frame skips this one; the next replaces it.
 				for (const viewer of watched.viewers) {
-					if (!viewer.writableNeedDrain) viewer.write(message);
+					if (!viewer.behind) viewer.send(watched.frame);
 				}
 			} else if (frame && frame.hidden !== watched.hidden) {
 				// Told once, so never skipped: a viewer that missed it would keep the last frame.
 				watched.hidden = frame.hidden;
 				for (const viewer of watched.viewers) {
-					viewer.write(hiddenEvent(frame.hidden));
+					viewer.send(hiddenEvent(frame.hidden));
 				}
 			}
-			await sleep(Math.max(0, FRAME_MS - (Date.now() - started)));
+			const busy = Date.now() - started;
+			await sleep(Math.max(FRAME_MS, busy / BUSY_SHARE) - busy);
 		}
 		watched.running = false;
+		// The next run starts afresh: what a viewer then sees comes from it.
+		watched.frame = undefined;
+		watched.hidden = undefined;
 	}
 }
 
@@ -185,12 +242,12 @@ function viewer(title: string): string {
 :root {
 	color-scheme: light dark;
 	--bg: #f4f4f5; --fg: #18181b; --muted: #71717a; --line: #e4e4e7;
-	--live: #16a34a; --hidden: #d97706;
+	--live: #16a34a; --hidden: #d97706; --note: rgb(255 255 255 / 0.9);
 }
 @media (prefers-color-scheme: dark) {
 	:root {
 		--bg: #0e0e10; --fg: #f4f4f5; --muted: #a1a1aa; --line: #27272a;
-		--live: #22c55e; --hidden: #f59e0b;
+		--live: #22c55e; --hidden: #f59e0b; --note: rgb(24 24 27 / 0.9);
 	}
 }
 * { box-sizing: border-box; }
@@ -214,9 +271,17 @@ main {
 	display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
 }
 main > * { grid-area: 1 / 1; }
-img { max-width: 100%; max-height: 100%; border: 1px solid var(--line); border-radius: 4px; }
+img {
+	max-width: 100%; max-height: 100%; border: 1px solid var(--line); border-radius: 4px;
+	transition: opacity 0.3s, filter 0.3s;
+}
 img:not([src]) { display: none; }
-p { max-width: 48em; margin: 0; text-align: center; color: var(--muted); }
+/* Out of date: the last frame shown, faded under the reason. */
+body:not([data-state=live]) img { opacity: 0.3; filter: blur(2px) grayscale(1); }
+p {
+	max-width: 48em; margin: 0; padding: 8px 14px; border-radius: 8px;
+	text-align: center; color: var(--fg); background: var(--note);
+}
 </style>
 </head>
 <body data-state="waiting">
@@ -237,7 +302,6 @@ function show(kind, label, text) {
 	state.textContent = label;
 	note.textContent = text || "";
 	note.hidden = !text;
-	if (kind !== "live") image.removeAttribute("src");
 }
 const events = new EventSource(location.pathname + "/events");
 events.addEventListener("frame", (event) => {

@@ -61,7 +61,7 @@ the server at a build of your own. Node.js 22.15 or newer.
 | `go_back { session_id }` | One page back in the tab's history. |
 | `tabs`, `switch_tab { session_id, index, close? }` | Lists the session's tabs, and moves to one (closing the current one with `close`). |
 | `scroll { session_id, ref, delta_y? }` | Into view, then a wheel of `delta_y` pixels. |
-| `screenshot { session_id }` | A PNG of the viewport, refused while the page holds a secret or a password field holds a password. |
+| `screenshot { session_id }` | A PNG of the viewport, refused while the page holds a secret or a password (see [Secrets](#secrets)), and when it navigated while it was taken. |
 | `upload_file { session_id, ref, files }` | Attaches files [from the uploads directory](#uploads), by name, to a file input or to the button that opens a file picker. Only with `--uploads`. |
 | `hand_off { session_id, reason }` | Brings a visible session's window to the front. The agent stops and waits for the person. |
 | `session_close { session_id }` | Closes the browser. |
@@ -106,13 +106,18 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
   field's value, masked or not, so this is what keeps a typed password out of
   the conversation.
 - **Pixels cannot be redacted,** so `screenshot` is refused, and the
-  [live view](#live-view) shows nothing, while a secret is in the page's text
-  or one of its fields, in any frame or open shadow root. The check reads the page
-  through Playwright's own queries rather than an aria snapshot, since each
-  aria snapshot replaces the refs the agent acts by.
+  [live view](#live-view) shows nothing new, while the page holds a secret or a
+  password: a password field with a value, or a secret, or a password the
+  session has seen in one, in the page's text or another field (where a "show
+  password" button puts it), in any frame or open shadow root. The page is
+  checked before and after each capture, and a capture across a navigation is
+  dropped. The check reads the page through Playwright's own queries rather
+  than an aria snapshot, since each aria snapshot replaces the refs the agent
+  acts by.
 - **One-time codes:** `{ "totp": "<base32 seed>" }` types the current 6-digit
   code (RFC 6238, SHA-1, 30 seconds), the seed an authenticator app is set up
-  with. The seed is never typed or shown.
+  with. The seed is never typed or shown, and each code typed is then kept out
+  of results and pixels like any other value.
 - The file is refused if anyone but its owner can read it, and a value under 4
   characters is refused, since redacting it would mangle ordinary text.
 
@@ -213,17 +218,25 @@ claude mcp add camoucat -- npx -y camoucat mcp --live-view
 `session_open` returns the session's `live_view` URL. The agent can hand it to
 the person, or open it in a panel they can see when they ask.
 
-- **Frames of the tab the tools act on**, about four a second, and only while
+- **Frames of the tab the tools act on**, up to four a second, and only while
   someone is watching. Each is the capture `screenshot` takes, as a JPEG in CSS
-  pixels. Nothing is added to the page, and the agent's refs are untouched.
-- **Nothing while the page holds a secret or a password** (the rule
-  `screenshot` follows, under [Secrets](#secrets)), and nothing while it is
-  off the [allowed domains](#allowed-domains). The page says why instead. An
-  agent that can read the panel would otherwise see what `type_secret` hides.
+  pixels, sent only when the page changed: a frame like the last one shown
+  reveals nothing new, so it is neither checked nor sent. Nothing is added to
+  the page, and the agent's refs are untouched.
+- **Nothing new while the page holds a secret or a password** (the rule
+  `screenshot` follows, under [Secrets](#secrets)), or while it is off the
+  [allowed domains](#allowed-domains). The viewer fades the last frame it
+  showed, which was taken before, and says why. An agent that can read the
+  panel would otherwise see what `type_secret` hides.
+- **The checks run in the page's process**, so they take at most a quarter of
+  the time: on a page that is slow to read, such as a long article with
+  secrets configured, frames come less often instead.
+- **Gzipped** for a browser that takes it: a frame is a JPEG in base64, and
+  gzip takes the base64 back off.
 - **It is served on 127.0.0.1, on a port the system picks, under a random
-  token.** A request with any other path, or a `Host` other than
-  `127.0.0.1` or `localhost` on that port, gets a 404. It is off by default
-  because it opens a port, and a page can find an open port by probing
-  localhost.
+  token.** It answers only the session's page and its `/events` stream; any
+  other path, or a `Host` other than `127.0.0.1` or `localhost` on that port,
+  gets a 404. It is off by default because it opens a port, and a page can
+  find an open port by probing localhost.
 - **It is read-only.** Input stays with the agent's tools and `hand_off`.
 

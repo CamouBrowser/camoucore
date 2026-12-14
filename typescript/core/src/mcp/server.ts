@@ -24,8 +24,14 @@ import type {
 } from "playwright-core";
 import { z } from "zod";
 
-import { type LiveFrame, LiveView } from "./live-view.js";
-import { MIN_LENGTH, redactValue, Secrets, UrlPattern } from "./secrets.js";
+import { type Capture, LiveView } from "./live-view.js";
+import {
+	anyOf,
+	MIN_LENGTH,
+	redactValue,
+	Secrets,
+	UrlPattern,
+} from "./secrets.js";
 import { findInTree } from "./tree.js";
 
 // The package's own package.json, by name: the same from dist/ and from the repo.
@@ -192,31 +198,42 @@ function savedLoginCount(
 	return logins.filter((login) => login[savedLogins.origin] === origin).length;
 }
 
-/** The values of the password fields in `frame`, empty ones left out. */
-async function passwordsIn(frame: Frame): Promise<string[]> {
-	const values: string[] = [];
-	for (const field of await frame.locator("input[type=password]").all()) {
-		const value = await field.inputValue().catch(() => "");
-		if (value) values.push(value);
+/**
+ * The values of the fields `selector` finds in `frame`, empty ones left out.
+ * Found once and read through handles: a locator per field would find it
+ * again, which on a long page is ten times slower. Playwright's own queries,
+ * not an aria snapshot, which would replace the refs the agent acts by; like
+ * the snapshot, they reach into open shadow roots and run outside the page's
+ * world.
+ */
+async function fieldValues(frame: Frame, selector: string): Promise<string[]> {
+	const fields = await frame.locator(selector).elementHandles();
+	try {
+		const values = await Promise.all(
+			fields.map((field) => field.inputValue().catch(() => "")),
+		);
+		return values.filter(Boolean);
+	} finally {
+		await Promise.all(fields.map((field) => field.dispose()));
 	}
-	return values;
 }
 
+/** The values of the password fields in `frame`. */
+const passwordsIn = (frame: Frame) =>
+	fieldValues(frame, "input[type=password]");
+
 /**
- * Whether a secret value is in `frame`'s text or one of its fields: what its
- * pixels could show. Playwright's own queries, not an aria snapshot, which
- * would replace the refs the agent acts by; like the snapshot, they reach
- * into shadow roots and never run in the page's world.
+ * Whether `frame`'s text, shadow roots included, matches `pattern`. The
+ * pattern is made of values, so a failure is named without it.
  */
-async function holdsSecret(frame: Frame, secrets: Secrets): Promise<boolean> {
-	for (const field of await frame
-		.locator("input:not([type=password]), textarea")
-		.all()) {
-		if (secrets.contains(await field.inputValue().catch(() => ""))) return true;
-	}
-	return secrets.someValue(
-		async (value) => (await frame.getByText(value).count()) > 0,
-	);
+async function textMatches(frame: Frame, pattern: RegExp): Promise<boolean> {
+	const count = await frame
+		.locator(":root", { hasText: pattern })
+		.count()
+		.catch(() => {
+			throw new Error("The page changed while it was read.");
+		});
+	return count > 0;
 }
 
 /**
@@ -388,7 +405,9 @@ export function createServer(
 			}
 		});
 		page.on("framenavigated", (frame) => {
-			if (frame !== page.mainFrame() || isAllowed(frame.url())) return;
+			if (frame !== page.mainFrame()) return;
+			navigations.set(page, (navigations.get(page) ?? 0) + 1);
+			if (isAllowed(frame.url())) return;
 			// Already on its way back: keepInside saw the URL first and reported it.
 			if (!leaving.has(page)) session.blocked = frame.url();
 			void sendBack(page);
@@ -397,6 +416,8 @@ export function createServer(
 
 	// One navigation back per page: a second goto would interrupt the first.
 	const leaving = new WeakMap<Page, Promise<void>>();
+	/** How often each tab's main frame has navigated: a capture spanning one shows two pages. */
+	const navigations = new WeakMap<Page, number>();
 	function sendBack(page: Page): Promise<void> {
 		let back = leaving.get(page);
 		if (!back) {
@@ -503,50 +524,128 @@ export function createServer(
 		);
 	}
 
-	/**
-	 * Why `page` cannot be shown as pixels, or undefined when it can: pixels
-	 * cannot be redacted, so not while it holds a secret or a password, nor off
-	 * the allowed domains.
-	 */
-	async function unshowable(page: Page): Promise<string | undefined> {
-		if (!isAllowed(page.url())) {
-			return "The page is outside the allowed domains, so it cannot be shown as pixels.";
-		}
-		for (const frame of secrets.empty ? [] : page.frames()) {
-			if (await holdsSecret(frame, secrets)) {
-				return "The page holds a secret, so it cannot be shown as pixels.";
-			}
-		}
-		for (const frame of page.frames()) {
-			if ((await passwordsIn(frame)).length) {
-				return "A password field on the page holds a password, so it cannot be shown as pixels.";
-			}
-		}
-		return undefined;
+	/** Whether a page could be shown as pixels when it was read. */
+	interface Check {
+		page: Page;
+		/** How often its main frame had navigated. */
+		navigations: number;
+		/** Why it could not be shown, when it could not. */
+		hidden?: string | undefined;
 	}
 
 	/**
-	 * A capture of `page`, or why it cannot be shown. Checked once it is taken,
-	 * so a secret that arrived while it ran is not shown either.
+	 * Pixels cannot be redacted, so a page is not shown while it holds a
+	 * secret or a password the session has seen, nor off the allowed domains.
+	 * The URL and the navigations are read last, once the reads before them
+	 * have let a navigation's news arrive.
+	 */
+	async function check(session: Session, page: Page): Promise<Check> {
+		const hidden =
+			(await heldValue(session, page)) ??
+			(isAllowed(page.url())
+				? undefined
+				: "The page is outside the allowed domains, so it cannot be shown as pixels.");
+		return { page, navigations: navigations.get(page) ?? 0, hidden };
+	}
+
+	async function heldValue(
+		session: Session,
+		page: Page,
+	): Promise<string | undefined> {
+		const secret = "The page holds a secret, so it cannot be shown as pixels.";
+		const password =
+			"The page holds a password, so it cannot be shown as pixels.";
+		let found: string | undefined;
+		for (const frame of page.frames()) {
+			const held = await passwordsIn(frame);
+			for (const value of held) session.passwords.add(value);
+			if (held.length) found = password;
+		}
+		// A password the session has seen may since be in a field the page
+		// turned to text, or in its text.
+		const seen = [...session.passwords].filter(
+			(value) => !secrets.contains(value),
+		);
+		if (secrets.empty && !seen.length) return found;
+		const secretText = secrets.empty ? undefined : secrets.textPattern();
+		const seenLong = seen.filter((value) => value.length >= MIN_LENGTH);
+		const seenText = seenLong.length ? anyOf(seenLong) : undefined;
+		const holdsSeen = (field: string) =>
+			seen.some((value) => field.toLowerCase().includes(value.toLowerCase()));
+		for (const frame of page.frames()) {
+			const fields = await fieldValues(
+				frame,
+				"input:not([type=password]), textarea",
+			);
+			if (
+				secretText &&
+				(fields.some((field) => secrets.contains(field)) ||
+					(await textMatches(frame, secretText)))
+			) {
+				return secret;
+			}
+			if (
+				!found &&
+				(fields.some(holdsSeen) ||
+					(seenText !== undefined && (await textMatches(frame, seenText))))
+			) {
+				found = password;
+			}
+		}
+		return found;
+	}
+
+	/**
+	 * A capture of `page` between two checks, or why it cannot be shown. None
+	 * when the page navigated meanwhile, since neither check read what the
+	 * capture may show.
 	 */
 	async function pixels(
+		session: Session,
 		page: Page,
 		options: Parameters<Page["screenshot"]>[0],
-	): Promise<{ image: Buffer } | { hidden: string }> {
+	): Promise<{ image: Buffer } | { hidden: string } | undefined> {
+		const before = await check(session, page);
+		if (before.hidden) return { hidden: before.hidden };
 		const image = await page.screenshot(options);
-		const hidden = await unshowable(page);
-		return hidden ? { hidden } : { image };
+		const after = await check(session, page);
+		if (after.hidden) return { hidden: after.hidden };
+		return after.navigations === before.navigations ? { image } : undefined;
 	}
 
-	/** A frame for the live view: smaller than a screenshot, and in CSS pixels. */
-	async function liveFrame(session: Session): Promise<LiveFrame> {
-		const shot = await pixels(session.page, {
-			type: "jpeg",
-			quality: 70,
-			scale: "css",
-			timeout: 5000,
-		});
-		return "image" in shot ? { jpeg: shot.image } : shot;
+	/**
+	 * The live view's frames, smaller than a screenshot and in CSS pixels, each
+	 * between two checks: the one after a frame is the one before the next. A
+	 * frame like the last one shown reveals nothing new, so it is neither
+	 * checked nor sent.
+	 */
+	function liveFrames(session: Session): Capture {
+		let last: Check | undefined;
+		let shown: Buffer | undefined;
+		return async () => {
+			const page = session.page;
+			const before = last?.page === page ? last : await check(session, page);
+			if (before.hidden) {
+				shown = undefined;
+				last = await check(session, page);
+				return last.hidden ? { hidden: last.hidden } : undefined;
+			}
+			const image = await page.screenshot({
+				type: "jpeg",
+				quality: 70,
+				scale: "css",
+				timeout: 5000,
+			});
+			if (shown?.equals(image)) return undefined;
+			last = await check(session, page);
+			if (last.hidden) {
+				shown = undefined;
+				return { hidden: last.hidden };
+			}
+			if (last.navigations !== before.navigations) return undefined;
+			shown = image;
+			return { jpeg: image };
+		};
 	}
 
 	const locate = (session: Session, ref: string) =>
@@ -708,7 +807,7 @@ export function createServer(
 				// A link or script that opens a tab adds it; switch_tab moves to it.
 				page.context().on("page", (opened) => watch(session, opened));
 				sessions.set(session.id, session);
-				view?.watch(session.id, () => liveFrame(session));
+				view?.watch(session.id, () => liveFrames(session));
 				const ended = () => {
 					sessions.delete(session.id);
 					view?.end(session.id);
@@ -1213,7 +1312,12 @@ export function createServer(
 			},
 		},
 		onSession(async (session) => {
-			const shot = await pixels(session.page, { type: "png" });
+			const shot = await pixels(session, session.page, { type: "png" });
+			if (!shot) {
+				throw new Error(
+					"The page navigated while it was captured. Take the screenshot again.",
+				);
+			}
 			if ("hidden" in shot) {
 				throw new Error(
 					`${shot.hidden} snapshot shows the page as text, without it.`,

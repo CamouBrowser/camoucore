@@ -100,9 +100,25 @@ interface Entry {
 /** Below this a value would be redacted out of ordinary text too often. */
 export const MIN_LENGTH = 4;
 
+/**
+ * A pattern matching any of `values`, ignoring case, for a search the browser
+ * runs over a page's text: one pass instead of one per value.
+ */
+export function anyOf(values: string[]): RegExp {
+	return new RegExp(
+		values
+			.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+			.join("|"),
+		"i",
+	);
+}
+
 export class Secrets {
 	private readonly entries: Entry[] = [];
-	/** Each literal value with its name, longest first, for redaction. */
+	/**
+	 * Each literal value with its name, longest first, for redaction: the
+	 * configured values, and each one-time code once it has been typed.
+	 */
 	private readonly literals: [string, string][];
 
 	/**
@@ -191,7 +207,15 @@ export class Secrets {
 			);
 		}
 		const { value } = here[0];
-		return typeof value === "string" ? value : totp(value.totp);
+		if (typeof value === "string") return value;
+		// The code is in the page once typed, so it is kept out of results and
+		// pixels like any value. Codes are six digits, long enough to redact.
+		const code = totp(value.totp);
+		if (!this.literals.some(([literal]) => literal === code)) {
+			this.literals.push([code, name]);
+			this.literals.sort(([a], [b]) => b.length - a.length);
+		}
+		return code;
 	}
 
 	/** Whether `text` holds any secret value, in any case. */
@@ -200,17 +224,9 @@ export class Secrets {
 		return this.literals.some(([value]) => lower.includes(value.toLowerCase()));
 	}
 
-	/**
-	 * Whether `found` is true of any secret value, as `contains` is of text:
-	 * for a search the browser runs, which needs each value itself.
-	 */
-	async someValue(
-		found: (value: string) => Promise<boolean>,
-	): Promise<boolean> {
-		for (const [value] of this.literals) {
-			if (await found(value)) return true;
-		}
-		return false;
+	/** Every secret value at once, as `contains` matches them, for the browser's own text search. */
+	textPattern(): RegExp {
+		return anyOf(this.literals.map(([value]) => value));
 	}
 
 	/** `text` with every secret value, in every form, as `<secret:name>`. */
