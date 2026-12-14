@@ -731,8 +731,9 @@ export function createServer(
 					: "") +
 				(liveView
 					? " session_open gives each session a live_view URL, a page the person can watch it on: " +
-						"give it to them, or open it in a browser panel they can see if they ask. It shows " +
-						"nothing while the page holds a password or a secret."
+						"give it to them, or open it in a browser panel they can see if they ask, and close " +
+						"that panel when you session_close: a page cannot close itself. It shows nothing " +
+						"while the page holds a password or a secret."
 					: ""),
 		},
 	);

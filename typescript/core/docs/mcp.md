@@ -216,7 +216,9 @@ claude mcp add camoucat -- npx -y camoucat mcp --live-view
 ```
 
 `session_open` returns the session's `live_view` URL. The agent can hand it to
-the person, or open it in a panel they can see when they ask.
+the person, or open it in a panel they can see when they ask, and close that
+panel when it closes the session: a page cannot close its own tab, so the view
+left open says the session is closed.
 
 - **Frames of the tab the tools act on**, up to four a second, and only while
   someone is watching. Each is the capture `screenshot` takes, as a JPEG in CSS
