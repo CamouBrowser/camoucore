@@ -89,6 +89,7 @@ describe("camoucore-mcp tools", () => {
 		fake.page.slowNavigation = false;
 		fake.page.title = "A page";
 		fake.page.login = undefined;
+		fake.page.clickNavigates = undefined;
 	});
 	afterEach(async () => {
 		await client?.close();
@@ -203,6 +204,33 @@ describe("camoucore-mcp tools", () => {
 			["key", "Escape"],
 			["goBack", undefined],
 		]);
+	});
+
+	it("answers an action with the page its navigation led to", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		// Asked for a moment after the click returns, as a link's navigation is.
+		fake.page.clickNavigates = { to: "https://example.com/next" };
+		expect((await mcp.tool("click", { session_id, ref: "e2" })).json).toEqual({
+			clicked: "e2",
+			url: "https://example.com/next",
+		});
+		expect(pageCalls("waitForLoadState")).toEqual([
+			{ action: "waitForLoadState", state: "load" },
+		]);
+	});
+
+	it("waits for no navigation that gets no response", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		fake.page.clickNavigates = { to: "https://example.com/next", fails: true };
+		expect((await mcp.tool("click", { session_id, ref: "e2" })).json).toEqual({
+			clicked: "e2",
+			url: "https://example.com/",
+		});
+		expect(pageCalls("waitForLoadState")).toEqual([]);
 	});
 
 	it("reads only the part of the page asked for", async () => {

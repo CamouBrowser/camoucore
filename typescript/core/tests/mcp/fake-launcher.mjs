@@ -33,6 +33,12 @@ export const page = {
 	 * n ArrowDowns, as Firefox's does with its rows in order.
 	 */
 	login: undefined,
+	/**
+	 * The navigation a click starts, as a link's: its request a moment after
+	 * the click returns, then its commit to `to`, or, with `fails`, no
+	 * response and no commit.
+	 */
+	clickNavigates: undefined,
 };
 
 /** A login form with these saved logins and nothing typed. */
@@ -84,6 +90,21 @@ function fakePage() {
 			all: async () => (page.login ? [passwordField] : []),
 		}),
 	};
+	const emit = (event, value) => {
+		for (const listener of listeners[event] ?? []) listener(value);
+	};
+	const startNavigation = ({ to, fails }) => {
+		emit("request", {
+			isNavigationRequest: () => true,
+			frame: () => mainFrame,
+			response: async () => (fails ? null : { status: () => 200 }),
+		});
+		if (!fails)
+			setTimeout(() => {
+				url = to;
+				emit("framenavigated", mainFrame);
+			}, 20);
+	};
 	const field = { "aria-ref=user": "user", "aria-ref=pass": "pass" };
 	const locator = (selector) => {
 		const act = (action) => async (argument) => {
@@ -117,7 +138,11 @@ function fakePage() {
 					login.open = true;
 				}
 			},
-			click: act("click"),
+			click: async (argument) => {
+				await act("click")(argument);
+				const navigation = page.clickNavigates;
+				if (navigation) setTimeout(() => startNavigation(navigation), 10);
+			},
 			hover: act("hover"),
 			pressSequentially: act("pressSequentially"),
 			press: act("press"),
@@ -198,9 +223,16 @@ function fakePage() {
 			},
 		},
 		waitForTimeout: async () => {},
+		waitForLoadState: async (state) =>
+			note({ action: "waitForLoadState", state }),
 		goBack: async () => note({ action: "goBack" }),
 		on: (event, listener) => {
 			listeners[event] = [...(listeners[event] ?? []), listener];
+		},
+		off: (event, listener) => {
+			listeners[event] = (listeners[event] ?? []).filter(
+				(added) => added !== listener,
+			);
 		},
 		mainFrame: () => mainFrame,
 		context: () => ({ on: () => {} }),

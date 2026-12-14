@@ -37,6 +37,7 @@ const PAGES: Record<string, string> = {
 <iframe src="{other}/frame"></iframe>
 <a href="{other}/">Elsewhere</a>`,
 	"/frame": `<!doctype html><label>Card password <input type="password"></label>`,
+	"/links": `<!doctype html><title>Links</title><h1>Links</h1><p>Done here? <a href="/">Back to the form</a></p>`,
 	// One file input as itself, and one behind a button, as most sites style it.
 	"/upload": `<!doctype html><title>Upload</title>
 <nav><a href="#">Home</a><a href="#">Help</a></nav>
@@ -173,6 +174,20 @@ describe.runIf(
 		expect(await tool("session_close", { session_id })).toEqual({
 			closed: true,
 		});
+	});
+
+	it("answers a click with the page its link led to", async () => {
+		const { session_id } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}links` });
+		const { snapshot } = await tool("snapshot", { session_id });
+		expect(
+			await tool("click", {
+				session_id,
+				ref: refOf(snapshot, 'link "Back to the form"'),
+			}),
+		).toMatchObject({ url });
+		expect((await tool("snapshot", { session_id })).title).toBe("Form");
+		await tool("session_close", { session_id });
 	});
 
 	it("reads one part of the page, and acts on the refs it gives", async () => {

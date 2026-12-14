@@ -13,6 +13,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type {
@@ -21,6 +22,7 @@ import type {
 	BrowserType,
 	Frame,
 	Page,
+	Request,
 } from "playwright-core";
 import { z } from "zod";
 
@@ -257,6 +259,91 @@ const HIDDEN_PASSWORD = "<hidden password>";
 /** How long the browser's login dropdown takes to open, and to follow a key. */
 const DROPDOWN_OPENS_MS = 1000;
 const DROPDOWN_KEY_MS = 300;
+
+/**
+ * How long after an action a navigation it asked for may take to start, as
+ * Playwright's MCP waits: a link's starts a moment after the press.
+ */
+const SETTLE_MS = 500;
+/** How long a navigation that started may take to commit, and then to load. */
+const NAVIGATION_MS = 10_000;
+
+/**
+ * Whether `request` loads a new page into `page`'s main frame. The frame of a
+ * navigation issued before its frame was made, the one case where frame()
+ * throws, is a new iframe's.
+ */
+function navigatesMain(page: Page, request: Request): boolean {
+	if (!request.isNavigationRequest()) return false;
+	try {
+		return request.frame() === page.mainFrame();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Runs `act`, then waits for a navigation of `page` it started to commit and
+ * load. Playwright's own click waits so, but a humanized click is moves and
+ * presses, which wait for nothing: without this, the URL a tool answers with,
+ * and the page the next call reads, can be the page the action left.
+ */
+async function settled<R>(page: Page, act: () => Promise<R>): Promise<R> {
+	/** The navigation the action asked for, until it commits or comes to nothing. */
+	let asked: Request | undefined;
+	let committed = false;
+	let wake = () => {};
+	const over = (request: Request | undefined) => {
+		if (!request || request !== asked) return;
+		asked = undefined;
+		wake();
+	};
+	const onRequest = (request: Request) => {
+		if (!navigatesMain(page, request)) return;
+		asked = request;
+		// No response, or one with no page (204, 205), commits nothing.
+		void request.response().then(
+			(response) => {
+				if (!response || [204, 205].includes(response.status())) over(request);
+			},
+			() => over(request),
+		);
+	};
+	const onNavigated = (frame: Frame) => {
+		if (frame !== page.mainFrame() || !asked) return;
+		committed = true;
+		over(asked);
+	};
+	// A download is a navigation that leaves the page as it was.
+	const onDownload = () => over(asked);
+	page.on("request", onRequest);
+	page.on("framenavigated", onNavigated);
+	page.on("download", onDownload);
+	try {
+		const result = await act();
+		await sleep(SETTLE_MS);
+		if (asked) {
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, NAVIGATION_MS);
+				wake = () => {
+					clearTimeout(timer);
+					resolve();
+				};
+			});
+		}
+		// A page that is slow to load is still where the action led.
+		if (committed) {
+			await page
+				.waitForLoadState("load", { timeout: NAVIGATION_MS })
+				.catch(() => {});
+		}
+		return result;
+	} finally {
+		page.off("request", onRequest);
+		page.off("framenavigated", onNavigated);
+		page.off("download", onDownload);
+	}
+}
 
 /**
  * The page's accessibility tree, with what any password field holds hidden: a
@@ -733,7 +820,7 @@ export function createServer(
 			annotations: { title: "Click", openWorldHint: true },
 		},
 		onSession(async (session, args: { session_id: string; ref: string }) => {
-			await locate(session, args.ref).click();
+			await settled(session.page, () => locate(session, args.ref).click());
 			return answer({ clicked: args.ref, url: session.page.url() });
 		}),
 	);
@@ -768,9 +855,11 @@ export function createServer(
 					);
 				}
 				const target = locate(session, args.ref);
-				await target.click();
-				await target.pressSequentially(args.text);
-				if (args.submit) await target.press("Enter");
+				await settled(session.page, async () => {
+					await target.click();
+					await target.pressSequentially(args.text);
+					if (args.submit) await target.press("Enter");
+				});
 				return answer({ typed: args.ref, url: session.page.url() });
 			},
 		),
@@ -811,9 +900,11 @@ export function createServer(
 					await handle.dispose();
 					if (!frame) throw new Error(`${args.ref} is no longer in the page.`);
 					const value = secrets.valueFor(args.name, frame.url());
-					await target.click();
-					await target.pressSequentially(value);
-					if (args.submit) await target.press("Enter");
+					await settled(session.page, async () => {
+						await target.click();
+						await target.pressSequentially(value);
+						if (args.submit) await target.press("Enter");
+					});
 					return answer({ typed_secret: args.name, ref: args.ref });
 				},
 			),
@@ -965,8 +1056,8 @@ export function createServer(
 				session,
 				args: { session_id: string; ref: string; options: string[] },
 			) => {
-				const selected = await locate(session, args.ref).selectOption(
-					args.options,
+				const selected = await settled(session.page, () =>
+					locate(session, args.ref).selectOption(args.options),
 				);
 				return answer({ selected });
 			},
@@ -983,7 +1074,7 @@ export function createServer(
 			annotations: { title: "Press a key", openWorldHint: true },
 		},
 		onSession(async (session, args: { session_id: string; key: string }) => {
-			await session.page.keyboard.press(args.key);
+			await settled(session.page, () => session.page.keyboard.press(args.key));
 			return answer({ pressed: args.key, url: session.page.url() });
 		}),
 	);
