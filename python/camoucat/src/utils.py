@@ -1007,7 +1007,13 @@ def plan_rendering(
     if canvas_noise:
         return True, None
     if target_os == _host_os_key():
-        host = None if webgl_disabled else probe()
+        try:
+            host = None if webgl_disabled else probe()
+        except (TimeoutError, RuntimeError):
+            # A named GPU needs no probe to be claimed, only to be left uncovered.
+            if named_gpu is None:
+                raise
+            host = None
         if host is None and named_gpu is None:
             return False, None
         if host in firefox_gpus(target_os) and named_gpu in (None, host):

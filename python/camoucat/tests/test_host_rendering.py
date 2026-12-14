@@ -138,6 +138,15 @@ class TestHostOs:
         assert (config["webGl:vendor"], config["webGl:renderer"]) == HOST_GPU
         assert not placeholder(options)
 
+    def test_a_named_gpu_is_claimed_when_the_probe_fails(self):
+        with on_host(HOST_GPU), mock.patch.object(utils, "host_gpu", mock.Mock(side_effect=TimeoutError("probe"))):
+            options, config = launch(os="linux", webgl_config=OTHER_GPU)
+            with pytest.raises(TimeoutError):
+                launch(os="linux")
+
+        assert (config["webGl:vendor"], config["webGl:renderer"]) == OTHER_GPU
+        assert placeholder(options)
+
     def test_a_pinned_gpu_stays_uncovered_on_request(self):
         with on_host(HOST_GPU):
             options, _ = launch(os="linux", webgl_config=OTHER_GPU, canvas_noise=False)

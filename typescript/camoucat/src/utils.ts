@@ -1385,7 +1385,14 @@ export async function planRendering(
 ): Promise<[boolean, Gpu | null]> {
 	if (canvasNoise) return [true, null];
 	if (targetOs && targetOs === utilsDeps.hostOsKey()) {
-		const host = webglDisabled ? null : await probe();
+		let host: Gpu | null = null;
+		try {
+			if (!webglDisabled) host = await probe();
+		} catch (error) {
+			// A named GPU needs no probe to be claimed, only to be left uncovered.
+			// A bad CAMOUCAT_GPU_PROBE_TIMEOUT_S is the caller's mistake either way.
+			if (namedGpu === null || error instanceof ValueError) throw error;
+		}
 		if (host === null && namedGpu === null) return [false, null];
 		const recorded = await utilsDeps.firefoxGpus(targetOs);
 		const own =

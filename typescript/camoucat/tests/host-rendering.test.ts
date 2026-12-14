@@ -19,6 +19,7 @@ import {
 } from "./launch-host.js";
 
 const { NewContext } = await import("../src/sync_api.js");
+const { ValueError } = await import("../src/pycompat.js");
 const {
 	BASELINE_OVERRIDES_PREF,
 	CANVAS_PLACEHOLDER_TARGETS,
@@ -169,6 +170,28 @@ describe.skipIf(!MODEL.ok)("the host's OS", () => {
 
 		expect(gpuOf(config)).toEqual(HOST_GPU);
 		expect(placeholder(options)).toBe(false);
+	});
+
+	it("a named GPU is claimed when the probe fails", async () => {
+		onHost(HOST_GPU);
+		deps.hostGpu = async () => {
+			throw new Error("probe");
+		};
+		const { options, config } = await launch({
+			os: "linux",
+			webgl_config: OTHER_GPU,
+		});
+
+		expect(gpuOf(config)).toEqual(OTHER_GPU);
+		expect(placeholder(options)).toBe(true);
+		await expect(launch({ os: "linux" })).rejects.toThrow("probe");
+
+		deps.hostGpu = async () => {
+			throw new ValueError("timeout setting");
+		};
+		await expect(
+			launch({ os: "linux", webgl_config: OTHER_GPU }),
+		).rejects.toThrow("timeout setting");
 	});
 
 	it("a pinned GPU stays uncovered on request", async () => {
