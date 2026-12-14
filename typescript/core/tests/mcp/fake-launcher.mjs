@@ -27,6 +27,17 @@ export const page = {
 	slowNavigation: false,
 	/** The page's title, which a test can have echo a field. */
 	title: "A page",
+	/** The page's text, as Playwright's getByText searches it. */
+	text: "Go",
+	/** What the page's text fields hold, password fields aside. */
+	fields: [],
+	/** What a screenshot of the page returns. */
+	image: Buffer.from("not really a png"),
+	/**
+	 * A URL the main frame has committed to before its listeners have heard,
+	 * as a navigation off the allowed domains is until framenavigated.
+	 */
+	unannounced: undefined,
 	/**
 	 * A login form: the username field is ref `user`, the password field ref
 	 * `pass`, and the browser's dropdown fills `saved[n - 1]` on Enter after
@@ -79,9 +90,18 @@ function fakePage() {
 		},
 	};
 	const mainFrame = {
-		url: () => url,
-		locator: () => ({
-			all: async () => (page.login ? [passwordField] : []),
+		url: () => page.unannounced ?? url,
+		locator: (selector) => ({
+			all: async () => {
+				if (selector === "input[type=password]") {
+					return page.login ? [passwordField] : [];
+				}
+				return page.fields.map((value) => ({ inputValue: async () => value }));
+			},
+		}),
+		getByText: (text) => ({
+			count: async () =>
+				page.text.toLowerCase().includes(text.toLowerCase()) ? 1 : 0,
 		}),
 	};
 	const field = { "aria-ref=user": "user", "aria-ref=pass": "pass" };
@@ -150,7 +170,7 @@ function fakePage() {
 			url = target;
 			return { status: () => 200 };
 		},
-		url: () => url,
+		url: () => page.unannounced ?? url,
 		title: async () => page.title,
 		ariaSnapshot: async (options) => {
 			note({ action: "ariaSnapshot", options });
@@ -174,7 +194,10 @@ function fakePage() {
 		}),
 		locator,
 		bringToFront: async () => note({ action: "bringToFront" }),
-		screenshot: async () => Buffer.from("not really a png"),
+		screenshot: async (options) => {
+			note({ action: "screenshot", options });
+			return page.image;
+		},
 		mouse: { wheel: async (x, y) => note({ action: "wheel", x, y }) },
 		keyboard: {
 			press: async (key) => {

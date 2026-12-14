@@ -49,7 +49,7 @@ the server at a build of your own. Node.js 22.15 or newer.
 
 | Tool | What it does |
 |---|---|
-| `session_open { os?, visible?, humanize?, passthrough?, profile? }` | Launches one browser with a fresh identity. `visible` opens a window a person can take over; `humanize` defaults to true. `passthrough` launches with this machine's own fingerprint instead, on a launcher that exports `PASSTHROUGH`. `profile` runs on a copy of [your own profile](#your-own-profile). |
+| `session_open { os?, visible?, humanize?, passthrough?, profile? }` | Launches one browser with a fresh identity. `visible` opens a window a person can take over; `humanize` defaults to true. `passthrough` launches with this machine's own fingerprint instead, on a launcher that exports `PASSTHROUGH`. `profile` runs on a copy of [your own profile](#your-own-profile). With `--live-view`, the result has the session's [`live_view`](#live-view) URL. |
 | `navigate { session_id, url }` | http and https only. |
 | `snapshot { session_id, ref?, depth?, find? }` | The accessibility tree with refs. Refs last until the next snapshot or navigation. On a large page, read only what you need: `ref` is one element's subtree, `depth` stops that many levels down, and `find` keeps the lines containing its text (ignoring case) under their named ancestors. `find` searches the redacted tree, so it cannot test for a secret. |
 | `click`, `hover { session_id, ref }` | |
@@ -105,8 +105,11 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
   base64 and hex encodings and any change of case. A snapshot holds every
   field's value, masked or not, so this is what keeps a typed password out of
   the conversation.
-- **Pixels cannot be redacted,** so `screenshot` is refused while the page
-  holds a secret anywhere in its tree.
+- **Pixels cannot be redacted,** so `screenshot` is refused, and the
+  [live view](#live-view) shows nothing, while a secret is in the page's text
+  or one of its fields, in any frame or open shadow root. The check reads the page
+  through Playwright's own queries rather than an aria snapshot, since each
+  aria snapshot replaces the refs the agent acts by.
 - **One-time codes:** `{ "totp": "<base32 seed>" }` types the current 6-digit
   code (RFC 6238, SHA-1, 30 seconds), the seed an authenticator app is set up
   with. The seed is never typed or shown.
@@ -196,4 +199,31 @@ saw it refused. No tool result ever shows such a page. It is a guard for an
 agent that a page may try to steer, not a network filter: the request that left
 the allowed sites has already been sent, and a page's own images, scripts and
 iframes may come from anywhere.
+
+## Live view
+
+`--live-view` serves each session as a page on this machine where a person can
+watch it, a headless one included. Any browser can show it, such as the
+browser panel of the client the agent runs in:
+
+```bash
+claude mcp add camoucat -- npx -y camoucat mcp --live-view
+```
+
+`session_open` returns the session's `live_view` URL. The agent can hand it to
+the person, or open it in a panel they can see when they ask.
+
+- **Frames of the tab the tools act on**, about four a second, and only while
+  someone is watching. Each is the capture `screenshot` takes, as a JPEG in CSS
+  pixels. Nothing is added to the page, and the agent's refs are untouched.
+- **Nothing while the page holds a secret or a password** (the rule
+  `screenshot` follows, under [Secrets](#secrets)), and nothing while it is
+  off the [allowed domains](#allowed-domains). The page says why instead. An
+  agent that can read the panel would otherwise see what `type_secret` hides.
+- **It is served on 127.0.0.1, on a port the system picks, under a random
+  token.** A request with any other path, or a `Host` other than
+  `127.0.0.1` or `localhost` on that port, gets a 404. It is off by default
+  because it opens a port, and a page can find an open port by probing
+  localhost.
+- **It is read-only.** Input stays with the agent's tools and `hand_off`.
 

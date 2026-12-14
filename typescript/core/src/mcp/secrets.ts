@@ -200,6 +200,19 @@ export class Secrets {
 		return this.literals.some(([value]) => lower.includes(value.toLowerCase()));
 	}
 
+	/**
+	 * Whether `found` is true of any secret value, as `contains` is of text:
+	 * for a search the browser runs, which needs each value itself.
+	 */
+	async someValue(
+		found: (value: string) => Promise<boolean>,
+	): Promise<boolean> {
+		for (const [value] of this.literals) {
+			if (await found(value)) return true;
+		}
+		return false;
+	}
+
 	/** `text` with every secret value, in every form, as `<secret:name>`. */
 	redact(text: string): string {
 		return this.literals.reduce(

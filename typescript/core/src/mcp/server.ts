@@ -24,6 +24,7 @@ import type {
 } from "playwright-core";
 import { z } from "zod";
 
+import { type LiveFrame, LiveView } from "./live-view.js";
 import { MIN_LENGTH, redactValue, Secrets, UrlPattern } from "./secrets.js";
 import { findInTree } from "./tree.js";
 
@@ -202,6 +203,23 @@ async function passwordsIn(frame: Frame): Promise<string[]> {
 }
 
 /**
+ * Whether a secret value is in `frame`'s text or one of its fields: what its
+ * pixels could show. Playwright's own queries, not an aria snapshot, which
+ * would replace the refs the agent acts by; like the snapshot, they reach
+ * into shadow roots and never run in the page's world.
+ */
+async function holdsSecret(frame: Frame, secrets: Secrets): Promise<boolean> {
+	for (const field of await frame
+		.locator("input:not([type=password]), textarea")
+		.all()) {
+		if (secrets.contains(await field.inputValue().catch(() => ""))) return true;
+	}
+	return secrets.someValue(
+		async (value) => (await frame.getByText(value).count()) > 0,
+	);
+}
+
+/**
  * The file `name` names inside `dir`, refused if it is anything else: a path
  * out of it, a link out of it, or not a file. A path out of it is refused
  * before it is looked at, so the refusal never says what exists elsewhere.
@@ -298,6 +316,8 @@ export interface ServerOptions {
 	 * is no upload_file, since a page could otherwise be sent any file here.
 	 */
 	uploads?: string;
+	/** Serves each session as a page a person can watch it on (live-view.ts). */
+	liveView?: boolean;
 }
 
 type Content =
@@ -313,10 +333,23 @@ export function createServer(
 		allowedDomains = [],
 		profile,
 		uploads,
+		liveView = false,
 	}: ServerOptions = {},
 ): { server: McpServer; closeAll(): Promise<void> } {
 	const { PRODUCT } = launcher;
 	const sessions = new Map<string, Session>();
+	let viewing: Promise<LiveView> | undefined;
+	/**
+	 * The live view, started with the first session so that a server nobody
+	 * uses opens no port. A start that failed is tried again by the next one.
+	 */
+	function startLiveView(): Promise<LiveView> {
+		viewing ??= LiveView.start(PRODUCT.title).catch((error) => {
+			viewing = undefined;
+			throw error;
+		});
+		return viewing;
+	}
 	const allowed = allowedDomains.map((pattern) => new UrlPattern(pattern));
 	const isAllowed = (url: string) =>
 		!allowed.length ||
@@ -470,6 +503,52 @@ export function createServer(
 		);
 	}
 
+	/**
+	 * Why `page` cannot be shown as pixels, or undefined when it can: pixels
+	 * cannot be redacted, so not while it holds a secret or a password, nor off
+	 * the allowed domains.
+	 */
+	async function unshowable(page: Page): Promise<string | undefined> {
+		if (!isAllowed(page.url())) {
+			return "The page is outside the allowed domains, so it cannot be shown as pixels.";
+		}
+		for (const frame of secrets.empty ? [] : page.frames()) {
+			if (await holdsSecret(frame, secrets)) {
+				return "The page holds a secret, so it cannot be shown as pixels.";
+			}
+		}
+		for (const frame of page.frames()) {
+			if ((await passwordsIn(frame)).length) {
+				return "A password field on the page holds a password, so it cannot be shown as pixels.";
+			}
+		}
+		return undefined;
+	}
+
+	/**
+	 * A capture of `page`, or why it cannot be shown. Checked once it is taken,
+	 * so a secret that arrived while it ran is not shown either.
+	 */
+	async function pixels(
+		page: Page,
+		options: Parameters<Page["screenshot"]>[0],
+	): Promise<{ image: Buffer } | { hidden: string }> {
+		const image = await page.screenshot(options);
+		const hidden = await unshowable(page);
+		return hidden ? { hidden } : { image };
+	}
+
+	/** A frame for the live view: smaller than a screenshot, and in CSS pixels. */
+	async function liveFrame(session: Session): Promise<LiveFrame> {
+		const shot = await pixels(session.page, {
+			type: "jpeg",
+			quality: 70,
+			scale: "css",
+			timeout: 5000,
+		});
+		return "image" in shot ? { jpeg: shot.image } : shot;
+	}
+
 	const locate = (session: Session, ref: string) =>
 		session.page.locator(`aria-ref=${ref}`);
 	const sessionId = z.string().describe("From session_open.");
@@ -504,6 +583,11 @@ export function createServer(
 				(savedLogins
 					? " In a session opened with profile: true, sign in with fill_saved_login: the browser " +
 						"fills the person's saved login, and you never see its password."
+					: "") +
+				(liveView
+					? " session_open gives each session a live_view URL, a page the person can watch it on: " +
+						"give it to them, or open it in a browser panel they can see if they ask. It shows " +
+						"nothing while the page holds a password or a secret."
 					: ""),
 		},
 	);
@@ -585,6 +669,8 @@ export function createServer(
 					if (!profile) throw new Error("No profile is configured.");
 					copy = copyProfile(profile, PRODUCT.engine.name);
 				}
+				// Before the launch, so a port that cannot be opened leaves no browser running.
+				const view = liveView ? await startLiveView() : undefined;
 				const launched = await launcher.NewBrowser(browserType, {
 					headless: !visible,
 					humanize,
@@ -622,13 +708,18 @@ export function createServer(
 				// A link or script that opens a tab adds it; switch_tab moves to it.
 				page.context().on("page", (opened) => watch(session, opened));
 				sessions.set(session.id, session);
+				view?.watch(session.id, () => liveFrame(session));
 				const ended = () => {
 					sessions.delete(session.id);
+					view?.end(session.id);
 					if (!closing) void removeCopy();
 				};
 				if (context) context.on("close", ended);
 				else (browser as Browser).on("disconnected", ended);
-				return answer({ session_id: session.id });
+				return answer({
+					session_id: session.id,
+					...(view ? { live_view: view.url(session.id) } : {}),
+				});
 			} catch (error) {
 				await removeCopy();
 				return refuse(error);
@@ -1122,28 +1213,16 @@ export function createServer(
 			},
 		},
 		onSession(async (session) => {
-			// Pixels cannot be redacted, so no screenshot while the page holds a
-			// secret: the tree has every field's value, masked ones included.
-			if (
-				!secrets.empty &&
-				secrets.contains(await session.page.ariaSnapshot({ mode: "ai" }))
-			) {
+			const shot = await pixels(session.page, { type: "png" });
+			if ("hidden" in shot) {
 				throw new Error(
-					"The page holds a secret, so it cannot be shown as pixels. snapshot shows it redacted.",
+					`${shot.hidden} snapshot shows the page as text, without it.`,
 				);
 			}
-			for (const frame of session.page.frames()) {
-				if ((await passwordsIn(frame)).length) {
-					throw new Error(
-						"A password field on the page holds a password, so it cannot be shown as pixels. snapshot shows it hidden.",
-					);
-				}
-			}
-			const image = await session.page.screenshot({ type: "png" });
 			return answer({ url: session.page.url() }, [
 				{
 					type: "image",
-					data: image.toString("base64"),
+					data: shot.image.toString("base64"),
 					mimeType: "image/png",
 				},
 			]);
@@ -1244,6 +1323,11 @@ export function createServer(
 		closeAll: async () => {
 			await Promise.allSettled(
 				[...sessions.values()].map((session) => session.close()),
+			);
+			// A live view that failed to start has nothing to close.
+			await viewing?.then(
+				(view) => view.close(),
+				() => {},
 			);
 		},
 	};
