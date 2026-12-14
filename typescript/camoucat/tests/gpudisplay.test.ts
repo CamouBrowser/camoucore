@@ -8,7 +8,11 @@
  * Twin of python/camoucat/tests/test_gpudisplay.py. The real display is
  * gpu-display.test.ts.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { recordWarnings } from "../src/warnings.js";
 import { HOME, quietly, restoreDeps, stubHost, utils } from "./launch-host.js";
 
 const { GpuSoftwareFallback } = await import("../src/exceptions.js");
@@ -285,5 +289,28 @@ describe("headless=true on Linux with no display draws with a GPU, as a desktop 
 				env: {},
 			} as any),
 		).rejects.toThrow(/require_gpu/);
+	});
+});
+
+describe("the virtual displays' deprecation", () => {
+	const PREF = 'defaultPref("layers.gpu-process.allow-headless", true);';
+
+	it.each([
+		["a build with native headless", PREF, true, 1],
+		["an older build", "", true, 0],
+		["a caller's own display", PREF, false, 0],
+	])("%s", async (_name, cfg, started, count) => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "camoucat-cfg-"));
+		onTestFinished(() => fs.rmSync(dir, { recursive: true }));
+		fs.writeFileSync(path.join(dir, "camoucat.cfg"), cfg);
+		const { warnings: caught } = await recordWarnings(() =>
+			utils.warnIfVirtualDisplayDeprecated(
+				started ? ({} as any) : null,
+				path.join(dir, "camoucat-bin"),
+			),
+		);
+		expect(caught.map((w: any) => w.category)).toEqual(
+			Array(count).fill("FutureWarning"),
+		);
 	});
 });

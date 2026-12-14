@@ -9,12 +9,14 @@ The real display is browser/tests/native/test_gpu_display.py.
 Mirrors typescript/camoucat/tests/gpudisplay.test.ts.
 """
 
+import asyncio
 import sys
+import warnings
 from unittest import mock
 
 import pytest
 
-from camoucore.camoucat import gpudisplay, host_rendering, sync_api, utils
+from camoucore.camoucat import async_api, gpudisplay, host_rendering, server, sync_api, utils
 from camoucore.camoucat.gpudisplay import (
     GPU_PREFS,
     GpuDevice,
@@ -114,7 +116,44 @@ class TestLaunch:
             sync_api.NewBrowser(mock.Mock(), headless='virtual-gpu')
         display.kill.assert_called_once()
 
+    @pytest.mark.parametrize('native, display, warned', [
+        (True, True, True),
+        (False, True, False),  # headless=True can still be told from a window there
+        (True, False, False),  # a caller's own virtual_display=, or no display
+    ])
+    @pytest.mark.parametrize('via', ['sync', 'async', 'server'])
+    def test_a_virtual_display_is_deprecated_once_headless_is_native(
+        self, tmp_path, monkeypatch, via, native, display, warned
+    ):
+        pref = 'defaultPref("layers.gpu-process.allow-headless", true);'
+        (tmp_path / 'camoucat.cfg').write_text(pref if native else '')
+        options = {'executable_path': str(tmp_path / 'camoucat-bin')}
+        started = mock.Mock() if display else None
 
+        class Reached(Exception):
+            pass
+
+        reached = mock.Mock(side_effect=Reached)
+        start = lambda *a: (started, False)  # noqa: E731
+        with warnings.catch_warnings(record=True) as caught, pytest.raises(Reached):
+            warnings.simplefilter('always')
+            if via == 'server':
+                monkeypatch.setattr(server.SERVER, 'start_virtual_display', start)
+                monkeypatch.setattr(server.SERVER, 'launch_options', lambda **kw: options)
+                monkeypatch.setattr(server.SERVER, '_serve', reached)
+                server.launch_server(headless='virtual')
+            else:
+                module = {'sync': sync_api, 'async': async_api}[via]
+                monkeypatch.setattr(module, 'start_virtual_display', start)
+                monkeypatch.setattr(module, 'launch_options', lambda **kw: options)
+                monkeypatch.setattr(utils, 'pinned_core_count', reached)
+                if via == 'sync':
+                    sync_api.NewBrowser(mock.Mock(), headless='virtual')
+                else:
+                    asyncio.run(async_api.AsyncNewBrowser(mock.Mock(), headless='virtual'))
+
+        found = [w for w in caught if 'headless=True' in str(w.message)]
+        assert [w.category for w in found] == ([FutureWarning] if warned else [])
 
 
 class TestHeadlessGpu:
