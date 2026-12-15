@@ -195,8 +195,8 @@ function savedLoginCount(
 /**
  * Each of `page`'s frames that is laid out, with its box in the viewport's CSS
  * pixels. The box comes from the frame's element, which Playwright reaches
- * even where the tree does not, as in a closed shadow root: what is inside
- * such a frame has no ref, but click_at can aim at it.
+ * even where the tree does not, as in a closed shadow root in Firefox: what is
+ * inside such a frame has no ref, but click_at can aim at it.
  */
 async function framesOf(
 	page: Page,
@@ -793,7 +793,7 @@ export function createServer(
 				"and `find` keeps only the lines containing its text (ignoring case), under their " +
 				"named ancestors. Without `ref`, `frames` lists the page's frames with their boxes " +
 				"in viewport CSS pixels: inside one the tree does not reach, such as a widget in a " +
-				"closed shadow root, click_at can still aim.",
+				"closed shadow root in Firefox, click_at can still aim.",
 			inputSchema: {
 				session_id: sessionId,
 				ref: z

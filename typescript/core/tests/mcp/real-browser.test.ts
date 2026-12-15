@@ -38,7 +38,8 @@ const PAGES: Record<string, string> = {
 <a href="{other}/">Elsewhere</a>`,
 	"/frame": `<!doctype html><label>Card password <input type="password"></label>`,
 	// A widget as Turnstile's: a frame in a closed shadow root, whose button is
-	// in another, so no snapshot reaches it. A press tells the page.
+	// in another. Firefox's snapshot reaches neither (Chromium's reaches both).
+	// A press tells the page.
 	"/widget": `<!doctype html><title>Widget</title><h1>Widget</h1><div id="host"></div>
 <script>
 const frame = document.createElement("iframe");
@@ -223,11 +224,10 @@ describe.runIf(
 		});
 	});
 
-	it("clicks what no ref reaches, at a point inside the frame the snapshot lists", async () => {
+	it("clicks a point inside a frame in a closed shadow root, as the snapshot lists it", async () => {
 		const { session_id } = await tool("session_open");
 		await tool("navigate", { session_id, url: `${url}widget` });
-		const { snapshot, frames } = await tool("snapshot", { session_id });
-		expect(snapshot).not.toContain("Verify");
+		const { frames } = await tool("snapshot", { session_id });
 		const widget = frames.find(
 			(frame: { url: string }) => frame.url === `${url}widget-frame`,
 		);
