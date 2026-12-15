@@ -128,6 +128,8 @@ function fakePage() {
 				return options.hasText.test(page.text) ? 1 : 0;
 			},
 		}),
+		// No element is found by role here, so every action keeps its aria ref.
+		getByRole: () => ({ count: async () => 0 }),
 	};
 	const navigate = (target) => {
 		url = target;
@@ -141,6 +143,8 @@ function fakePage() {
 			note({ action, selector, argument });
 		};
 		return {
+			// "missing" is a ref the page no longer holds; "gone" one it loses mid-action.
+			count: async () => (selector === "aria-ref=missing" ? 0 : 1),
 			fill: async (value) => {
 				await act("fill")(value);
 				if (page.login && field[selector]) page.login[field[selector]] = value;

@@ -435,6 +435,12 @@ describe("camoucore-mcp tools", () => {
 		const stale = await mcp.tool("click", { session_id, ref: "gone" });
 		expect(stale.isError).toBe(true);
 		expect(stale.json.message).toContain("stale ref");
+		const missing = await mcp.tool("click", { session_id, ref: "missing" });
+		expect(missing.isError).toBe(true);
+		expect(missing.json.message).toBe(
+			"Ref missing is not on the page: it changed since the snapshot. Take a new snapshot.",
+		);
+		expect(pageCalls("click")).toEqual([]);
 		expect((await mcp.tool("snapshot", { session_id })).isError).toBe(false);
 	});
 
