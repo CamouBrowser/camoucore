@@ -29,6 +29,9 @@ export const page = {
 	title: "A page",
 	/** The page's text, as Playwright's hasText searches it. */
 	text: "Go",
+	/** A placeholder and an image's alt text the page shows. */
+	placeholder: "Your name",
+	alt: "A cat",
 	/** What the page's text fields hold, password fields aside. */
 	fields: [],
 	/** What a screenshot of the page returns. */
@@ -54,6 +57,11 @@ export const page = {
 	login: undefined,
 	/** Where humanize last put the pointer, in CSS px of the viewport. */
 	cursor: undefined,
+	/**
+	 * How long each key of a key-by-key entry takes, in ms, the field and the
+	 * pixels showing each as it goes in; at 0 the text goes in at once.
+	 */
+	keyMs: 0,
 };
 
 /** A login form with these saved logins and nothing typed. */
@@ -109,6 +117,12 @@ function fakePage() {
 		}
 		throw new Error(`the fake page has nothing for ${selector}`);
 	};
+	/** A query that finds what `finds` finds, and with or() what another does too. */
+	const query = (finds) => ({
+		count: async () => ((await finds()) ? 1 : 0),
+		or: (other) =>
+			query(async () => (await finds()) || (await other.count()) > 0),
+	});
 	const mainFrame = {
 		url: () => page.unannounced ?? url,
 		locator: (selector, options) => ({
@@ -119,15 +133,18 @@ function fakePage() {
 					dispose: async () => {},
 				})),
 			// The page's text, searched as Playwright's hasText searches it.
-			count: async () => {
+			...query(async () => {
 				if (selector !== ":root" || !options?.hasText) {
 					throw new Error(`the fake page cannot count ${selector}`);
 				}
 				note({ action: "textSearch", pattern: String(options.hasText) });
 				await new Promise((resolve) => setTimeout(resolve, page.textDelay));
-				return options.hasText.test(page.text) ? 1 : 0;
-			},
+				return options.hasText.test(page.text);
+			}),
 		}),
+		getByPlaceholder: (pattern) =>
+			query(async () => pattern.test(page.placeholder)),
+		getByAltText: (pattern) => query(async () => pattern.test(page.alt)),
 		// No element is found by role here, so every action keeps its aria ref.
 		getByRole: () => ({ count: async () => 0 }),
 	};
@@ -172,7 +189,14 @@ function fakePage() {
 			},
 			click: act("click"),
 			hover: act("hover"),
-			pressSequentially: act("pressSequentially"),
+			pressSequentially: async (text) => {
+				await act("pressSequentially")(text);
+				for (let typed = 1; page.keyMs && typed <= text.length; typed++) {
+					page.fields = [text.slice(0, typed)];
+					page.image = Buffer.from(`${typed} keys in`);
+					await new Promise((resolve) => setTimeout(resolve, page.keyMs));
+				}
+			},
 			press: act("press"),
 			scrollIntoViewIfNeeded: act("scrollIntoViewIfNeeded"),
 			ariaSnapshot: async (options) => {

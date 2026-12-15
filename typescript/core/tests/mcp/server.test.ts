@@ -104,6 +104,9 @@ describe("camoucore-mcp tools", () => {
 		fake.page.textDelay = 0;
 		fake.page.unannounced = undefined;
 		fake.page.cursor = undefined;
+		fake.page.keyMs = 0;
+		fake.page.placeholder = "Your name";
+		fake.page.alt = "A cat";
 	});
 	afterEach(async () => {
 		await client?.close();
@@ -1418,6 +1421,68 @@ describe("camoucore-mcp tools", () => {
 		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(true);
 		fake.page.text = "Go";
 		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(false);
+	});
+
+	it("shows nothing while a secret goes into a field, which holds only part of it", async () => {
+		const mcp = await connect(
+			{},
+			{
+				liveView: true,
+				secrets: new Secrets({ "example.com": { password: "hunter22" } }),
+			},
+		);
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		// A key every quarter second, as often as frames are taken, into a field
+		// that does not mask it: "hunt" is no secret to any check.
+		fake.page.keyMs = 250;
+		const typed = mcp.tool("type_secret", {
+			session_id,
+			ref: "e2",
+			name: "password",
+		});
+		const seen: LiveEvent[] = [];
+		const hiddenFor = async (reason: string) => {
+			for (
+				let event = await stream.next();
+				!(event.event === "hidden" && event.data.includes(reason));
+				event = await stream.next()
+			) {
+				seen.push(event);
+			}
+		};
+		await hiddenFor("A secret is being entered");
+		// A screenshot taken meanwhile is refused the same way.
+		expect(
+			(await mcp.tool("screenshot", { session_id })).json.message,
+		).toContain("A secret is being entered");
+		await hiddenFor("holds a secret");
+		expect((await typed).isError).toBe(false);
+		expect(seen.filter((event) => event.event === "frame")).toEqual([]);
+		stream.close();
+	});
+
+	it("finds a secret or a seen password in a placeholder or an image's alt text, which the page draws", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { password: "hunter22" } }) },
+		);
+		const session_id = await open(mcp);
+		const shot = async () =>
+			(await mcp.tool("screenshot", { session_id })).json.message;
+		fake.page.placeholder = "e.g. HUNTER22";
+		expect(await shot()).toContain("holds a secret");
+		fake.page.placeholder = "Your name";
+		fake.page.alt = "Your code is hunter22";
+		expect(await shot()).toContain("holds a secret");
+		fake.page.alt = "A cat";
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		expect(await shot()).toContain("holds a password");
+		fake.page.login = undefined;
+		fake.page.alt = "typed-by-hand";
+		expect(await shot()).toContain("holds a password");
 	});
 
 	it("finds a secret in the page's text in any case the redaction finds it", async () => {

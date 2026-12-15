@@ -270,12 +270,21 @@ describe.runIf(
 
 		await tool("navigate", { session_id, url: `${url}account` });
 		const { snapshot } = await tool("snapshot", { session_id });
-		await tool("type_secret", {
+		await stream.until(frame);
+		// Nothing while it goes in, key by key, to a field that shows it: the
+		// field holds only part of it until the last key.
+		const typed = tool("type_secret", {
 			session_id,
 			ref: refOf(snapshot, 'textbox "Recovery phrase"'),
 			name: "password",
 		});
-		await stream.until(secret);
+		const typing: LiveEvent[] = [];
+		await stream.until((event) => {
+			typing.push(event);
+			return secret(event);
+		});
+		await typed;
+		expect(typing.filter(frame)).toEqual([]);
 		// Saved: out of the field and into the page's text.
 		await tool("click", { session_id, ref: refOf(snapshot, 'button "Save"') });
 		expect(await refusal("screenshot", { session_id })).toContain(

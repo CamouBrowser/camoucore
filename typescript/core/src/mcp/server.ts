@@ -230,12 +230,16 @@ const passwordsIn = (frame: Frame) =>
 	fieldValues(frame, "input[type=password]");
 
 /**
- * Whether `frame`'s text, shadow roots included, matches `pattern`. The
- * pattern is made of values, so a failure is named without it.
+ * Whether text `frame` draws matches `pattern`: its text, shadow roots
+ * included, and the placeholders and image alt text it shows in their place.
+ * One query, so no slower than the text alone. The pattern is made of values,
+ * so a failure is named without it.
  */
-async function textMatches(frame: Frame, pattern: RegExp): Promise<boolean> {
+async function drawnMatches(frame: Frame, pattern: RegExp): Promise<boolean> {
 	const count = await frame
 		.locator(":root", { hasText: pattern })
+		.or(frame.getByPlaceholder(pattern))
+		.or(frame.getByAltText(pattern))
 		.count()
 		.catch(() => {
 			throw new Error("The page changed while it was read.");
@@ -300,6 +304,13 @@ interface Session {
 	refs: Map<string, RefTarget>;
 	/** The URL those refs were read on; another page's refs are not looked up. */
 	refsUrl: string;
+	/**
+	 * Secrets being typed or filled in now. A field holding part of one matches
+	 * no check, so the page is not shown as pixels until the entry is over.
+	 */
+	entering: number;
+	/** How many entries have begun, so that a capture one overlapped is dropped. */
+	entered: number;
 }
 
 const HIDDEN_PASSWORD = "<hidden password>";
@@ -627,25 +638,57 @@ export function createServer(
 		url: string;
 		/** How often its main frame had navigated. */
 		navigations: number;
+		/** How many secret entries the session had begun. */
+		entered: number;
 		/** Why it could not be shown, when it could not. */
 		hidden?: string | undefined;
 	}
 
 	/**
 	 * Pixels cannot be redacted, so a page is not shown while it holds a
-	 * secret or a password the session has seen, nor off the allowed domains.
-	 * The URL and the navigations are read last, once the reads before them
-	 * have let a navigation's news arrive.
+	 * secret or a password the session has seen, nor off the allowed domains,
+	 * nor while a secret is being entered. The URL, the navigations and the
+	 * entries are read last, once the reads before them have let a
+	 * navigation's news arrive.
 	 */
 	async function check(session: Session, page: Page): Promise<Check> {
-		const held = await heldValue(session, page);
+		const held = session.entering ? undefined : await heldValue(session, page);
 		const url = page.url();
-		const hidden =
-			held ??
-			(isAllowed(url)
-				? undefined
-				: "The page is outside the allowed domains, so it cannot be shown as pixels.");
-		return { page, url, navigations: navigations.get(page) ?? 0, hidden };
+		const hidden = session.entering
+			? "A secret is being entered, so the page cannot be shown as pixels."
+			: (held ??
+				(isAllowed(url)
+					? undefined
+					: "The page is outside the allowed domains, so it cannot be shown as pixels."));
+		return {
+			page,
+			url,
+			navigations: navigations.get(page) ?? 0,
+			entered: session.entered,
+			hidden,
+		};
+	}
+
+	/** Whether nothing a capture between `before` and `after` shows went unchecked. */
+	const unbroken = (before: Check, after: Check) =>
+		after.navigations === before.navigations &&
+		after.entered === before.entered;
+
+	/**
+	 * Runs `enter`, which puts a secret or a saved password into the page,
+	 * with the page's pixels withheld throughout.
+	 */
+	async function entering<R>(
+		session: Session,
+		enter: () => Promise<R>,
+	): Promise<R> {
+		session.entering++;
+		session.entered++;
+		try {
+			return await enter();
+		} finally {
+			session.entering--;
+		}
 	}
 
 	async function heldValue(
@@ -662,7 +705,7 @@ export function createServer(
 			if (held.length) found = password;
 		}
 		// A password the session has seen may since be in a field the page
-		// turned to text, or in its text.
+		// turned to text, or in what it draws as text.
 		const seen = [...session.passwords].filter(
 			(value) => !secrets.contains(value),
 		);
@@ -680,14 +723,14 @@ export function createServer(
 			if (
 				secretText &&
 				(fields.some((field) => secrets.contains(field)) ||
-					(await textMatches(frame, secretText)))
+					(await drawnMatches(frame, secretText)))
 			) {
 				return secret;
 			}
 			if (
 				!found &&
 				(fields.some(holdsSeen) ||
-					(seenText !== undefined && (await textMatches(frame, seenText))))
+					(seenText !== undefined && (await drawnMatches(frame, seenText))))
 			) {
 				found = password;
 			}
@@ -710,7 +753,7 @@ export function createServer(
 		const image = await page.screenshot(options);
 		const after = await check(session, page);
 		if (after.hidden) return { hidden: after.hidden };
-		return after.navigations === before.navigations ? { image } : undefined;
+		return unbroken(before, after) ? { image } : undefined;
 	}
 
 	/**
@@ -763,7 +806,7 @@ export function createServer(
 				shown = undefined;
 				return sight(last.url, { hidden: last.hidden });
 			}
-			if (last.navigations !== before.navigations) return {};
+			if (!unbroken(before, last)) return {};
 			shown = image;
 			return sight(last.url, { jpeg: image });
 		};
@@ -931,6 +974,8 @@ export function createServer(
 					passwords: new Set(),
 					refs: new Map(),
 					refsUrl: "",
+					entering: 0,
+					entered: 0,
 				};
 				watch(session, page);
 				// A link or script that opens a tab adds it; switch_tab moves to it.
@@ -1142,9 +1187,11 @@ export function createServer(
 					await handle.dispose();
 					if (!frame) throw new Error(`${args.ref} is no longer in the page.`);
 					const value = secrets.valueFor(args.name, frame.url());
-					await click(session, target);
-					await target.pressSequentially(value);
-					if (args.submit) await target.press("Enter");
+					await entering(session, async () => {
+						await click(session, target);
+						await target.pressSequentially(value);
+						if (args.submit) await target.press("Enter");
+					});
 					return answer({ typed_secret: args.name, ref: args.ref });
 				},
 			),
@@ -1217,50 +1264,56 @@ export function createServer(
 					};
 					const keyboard = session.page.keyboard;
 					const tries = args.username === undefined ? 1 : count;
-					for (let row = 1; row <= tries; row++) {
+					// The page is not shown until the login is in, nor while one the
+					// agent did not ask for is cleared again.
+					return entering(session, async () => {
+						for (let row = 1; row <= tries; row++) {
+							await clear();
+							// The browser opens its login dropdown when the field gains focus,
+							// so a field the page focused itself is left first. Focused as by
+							// Tab, not clicked: a humanized click's pointer events close the
+							// dropdown its focus opened.
+							await target.blur();
+							await target.focus();
+							// The dropdown opens once the browser has looked the logins up. An
+							// ArrowDown before that only opens it, and the Enter after it would
+							// submit the form instead of picking a login.
+							await session.page.waitForTimeout(DROPDOWN_OPENS_MS);
+							for (let down = 0; down < row; down++) {
+								await keyboard.press("ArrowDown");
+								// The dropdown is the browser's, outside the page: nothing in it
+								// says the selection has moved.
+								await session.page.waitForTimeout(DROPDOWN_KEY_MS);
+							}
+							await keyboard.press("Enter");
+							if (!(await filledPassword(session, frame))) {
+								throw new Error(
+									`The browser filled no password from its ${count} saved login(s) for ${origin}. hand_off lets the person sign in.`,
+								);
+							}
+							// Each login tried, the ones cleared again included: the page
+							// may have echoed it while it was there.
+							await notePasswords(session);
+							const username = isPassword
+								? undefined
+								: await target.inputValue();
+							if (
+								args.username === undefined ||
+								username?.toLowerCase() === args.username.toLowerCase()
+							) {
+								return answer({
+									filled: args.ref,
+									...(username === undefined ? {} : { username }),
+									saved_logins: count,
+								});
+							}
+						}
+						// Not left filled in as a login the agent did not ask for.
 						await clear();
-						// The browser opens its login dropdown when the field gains focus,
-						// so a field the page focused itself is left first. Focused as by
-						// Tab, not clicked: a humanized click's pointer events close the
-						// dropdown its focus opened.
-						await target.blur();
-						await target.focus();
-						// The dropdown opens once the browser has looked the logins up. An
-						// ArrowDown before that only opens it, and the Enter after it would
-						// submit the form instead of picking a login.
-						await session.page.waitForTimeout(DROPDOWN_OPENS_MS);
-						for (let down = 0; down < row; down++) {
-							await keyboard.press("ArrowDown");
-							// The dropdown is the browser's, outside the page: nothing in it
-							// says the selection has moved.
-							await session.page.waitForTimeout(DROPDOWN_KEY_MS);
-						}
-						await keyboard.press("Enter");
-						if (!(await filledPassword(session, frame))) {
-							throw new Error(
-								`The browser filled no password from its ${count} saved login(s) for ${origin}. hand_off lets the person sign in.`,
-							);
-						}
-						// Each login tried, the ones cleared again included: the page
-						// may have echoed it while it was there.
-						await notePasswords(session);
-						const username = isPassword ? undefined : await target.inputValue();
-						if (
-							args.username === undefined ||
-							username?.toLowerCase() === args.username.toLowerCase()
-						) {
-							return answer({
-								filled: args.ref,
-								...(username === undefined ? {} : { username }),
-								saved_logins: count,
-							});
-						}
-					}
-					// Not left filled in as a login the agent did not ask for.
-					await clear();
-					throw new Error(
-						`None of the ${count} saved logins for ${origin} is ${args.username}.`,
-					);
+						throw new Error(
+							`None of the ${count} saved logins for ${origin} is ${args.username}.`,
+						);
+					});
 				},
 			),
 		);

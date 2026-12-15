@@ -108,16 +108,23 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
 - **Pixels cannot be redacted,** so `screenshot` is refused, and the
   [live view](#live-view) shows nothing new, while the page holds a secret or a
   password: a password field with a value, or a secret, or a password the
-  session has seen in one, in the page's text or another field (where a "show
-  password" button puts it), in any frame or open shadow root. The page is
-  checked before and after each capture, and a capture across a navigation is
-  dropped. The check reads the page through Playwright's own queries rather
-  than an aria snapshot, since each aria snapshot replaces the refs the agent
-  acts by.
+  session has seen in one, in another field (where a "show password" button
+  puts it) or in what the page draws as text (its text, a placeholder, an
+  image's alt text), in any frame or open shadow root. Nor while `type_secret`
+  or `fill_saved_login` is putting one in: a field holding part of a value
+  matches none of these. The page is checked before and after each capture,
+  and a capture across a navigation or an entry is dropped. The check reads
+  the page through Playwright's own queries rather than an aria snapshot,
+  since each aria snapshot replaces the refs the agent acts by. So a secret in
+  an attribute the page does not draw, such as an `aria-label` or a `title`,
+  does not hide it, and neither does one drawn some other way, as an image or
+  on a canvas.
 - **One-time codes:** `{ "totp": "<base32 seed>" }` types the current 6-digit
   code (RFC 6238, SHA-1, 30 seconds), the seed an authenticator app is set up
   with. The seed is never typed or shown, and each code typed is then kept out
-  of results and pixels like any other value.
+  of results and pixels like any other value until the end of the second
+  30-second step after its own. A verifier takes a code at most one step late,
+  so by then it opens nothing.
 - The file is refused if anyone but its owner can read it, and a value under 4
   characters is refused, since redacting it would mangle ordinary text.
 
