@@ -34,9 +34,9 @@ export const page = {
 	 */
 	login: undefined,
 	/**
-	 * The navigation a click starts, as a link's: its request a moment after
-	 * the click returns, then its commit to `to`, or, with `fails`, no
-	 * response and no commit.
+	 * The navigation a click starts, as a link's: the browser begins it a
+	 * moment after the click returns, and `after` ms later (20 by default) it
+	 * commits to `to`, or, with `fails`, ends without a page.
 	 */
 	clickNavigates: undefined,
 };
@@ -95,17 +95,19 @@ function fakePage() {
 	const emit = (event, value) => {
 		for (const listener of listeners[event] ?? []) listener(value);
 	};
-	const startNavigation = ({ to, fails }) => {
-		emit("request", {
-			isNavigationRequest: () => true,
-			frame: () => mainFrame,
-			response: async () => (fails ? null : { status: () => 200 }),
-		});
-		if (!fails)
+	/** The navigation the browser has begun, until it commits or ends. */
+	let navigating;
+	const startNavigation = ({ to, fails, after = 20 }) => {
+		navigating = new Promise((resolve) =>
 			setTimeout(() => {
-				url = to;
-				emit("framenavigated", mainFrame);
-			}, 20);
+				navigating = undefined;
+				if (!fails) {
+					url = to;
+					emit("framenavigated", mainFrame);
+				}
+				resolve();
+			}, after),
+		);
 	};
 	const field = { "aria-ref=user": "user", "aria-ref=pass": "pass" };
 	const locator = (selector) => {
@@ -115,6 +117,10 @@ function fakePage() {
 			note({ action, selector, argument });
 		};
 		return {
+			// As Playwright's: nothing looks at the page while a navigation is under way.
+			waitFor: async () => {
+				await navigating;
+			},
 			// "missing" is a ref the page no longer holds; "gone" one it loses mid-action.
 			count: async () => (selector === "aria-ref=missing" ? 0 : 1),
 			fill: async (value) => {

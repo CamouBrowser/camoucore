@@ -23,7 +23,6 @@ import type {
 	Frame,
 	Locator,
 	Page,
-	Request,
 } from "playwright-core";
 import { z } from "zod";
 
@@ -270,87 +269,47 @@ const DROPDOWN_OPENS_MS = 1000;
 const DROPDOWN_KEY_MS = 300;
 
 /**
- * How long after an action a navigation it asked for may take to start, as
- * Playwright's MCP waits: a link's starts a moment after the press.
+ * How long after an action the browser may take to begin a navigation it
+ * asked for, as Playwright's MCP waits: a link's begins a moment after the
+ * press. Its request can go out seconds later, after a slow proxy lookup.
  */
 const SETTLE_MS = 500;
-/** How long a navigation that started may take to commit, and then to load. */
+/** How long a navigation that began may take to commit, and then to load. */
 const NAVIGATION_MS = 10_000;
-
-/**
- * Whether `request` loads a new page into `page`'s main frame. The frame of a
- * navigation issued before its frame was made, the one case where frame()
- * throws, is a new iframe's.
- */
-function navigatesMain(page: Page, request: Request): boolean {
-	if (!request.isNavigationRequest()) return false;
-	try {
-		return request.frame() === page.mainFrame();
-	} catch {
-		return false;
-	}
-}
 
 /**
  * Runs `act`, then waits for a navigation of `page` it started to commit and
  * load. Playwright's own click waits so, but a humanized click is moves and
  * presses, which wait for nothing: without this, the URL a tool answers with,
  * and the page the next call reads, can be the page the action left.
+ *
+ * The browser tells Playwright of a main-frame navigation as it begins, before
+ * its request goes out, and Playwright lets nothing look at the page until it
+ * commits or ends without a page (a 204, a download, a failure). `waitFor` is
+ * such a look, and changes nothing.
  */
 async function settled<R>(page: Page, act: () => Promise<R>): Promise<R> {
-	/** The navigation the action asked for, until it commits or comes to nothing. */
-	let asked: Request | undefined;
-	let committed = false;
-	let wake = () => {};
-	const over = (request: Request | undefined) => {
-		if (!request || request !== asked) return;
-		asked = undefined;
-		wake();
-	};
-	const onRequest = (request: Request) => {
-		if (!navigatesMain(page, request)) return;
-		asked = request;
-		// No response, or one with no page (204, 205), commits nothing.
-		void request.response().then(
-			(response) => {
-				if (!response || [204, 205].includes(response.status())) over(request);
-			},
-			() => over(request),
-		);
-	};
+	let navigated = false;
 	const onNavigated = (frame: Frame) => {
-		if (frame !== page.mainFrame() || !asked) return;
-		committed = true;
-		over(asked);
+		if (frame === page.mainFrame()) navigated = true;
 	};
-	// A download is a navigation that leaves the page as it was.
-	const onDownload = () => over(asked);
-	page.on("request", onRequest);
 	page.on("framenavigated", onNavigated);
-	page.on("download", onDownload);
 	try {
 		const result = await act();
 		await sleep(SETTLE_MS);
-		if (asked) {
-			await new Promise<void>((resolve) => {
-				const timer = setTimeout(resolve, NAVIGATION_MS);
-				wake = () => {
-					clearTimeout(timer);
-					resolve();
-				};
-			});
-		}
+		await page
+			.locator(":root")
+			.waitFor({ state: "attached", timeout: NAVIGATION_MS })
+			.catch(() => {});
 		// A page that is slow to load is still where the action led.
-		if (committed) {
+		if (navigated) {
 			await page
 				.waitForLoadState("load", { timeout: NAVIGATION_MS })
 				.catch(() => {});
 		}
 		return result;
 	} finally {
-		page.off("request", onRequest);
 		page.off("framenavigated", onNavigated);
-		page.off("download", onDownload);
 	}
 }
 

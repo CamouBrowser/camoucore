@@ -72,10 +72,12 @@ fingerprint. Closing the client closes every browser it opened.
 `click`, `type`, `type_secret`, `select_option` and `press_key` wait for a
 navigation they start (a link, a form sent with Enter). A humanized click is
 moves and presses, which do not wait as Playwright's own click does, so the
-server watches for half a second after each for one to start, as Playwright's
-MCP server does. One that starts gets up to 10 seconds to commit and 10 more to
-load; one that ends without a page (no response, a 204 or 205, a download) is
-not waited for. The page the next call reads, and the `url` that `click`,
+server gives the browser half a second after each to begin one, as
+Playwright's MCP server does. The browser reports a navigation as it begins,
+before its request goes out, which a slow proxy lookup can hold back for
+seconds. One that began gets up to 10 seconds to commit and 10 more to load;
+one that ends without a page (a 204, a download, a failure) is waited for only
+until it ends. The page the next call reads, and the `url` that `click`,
 `type` and `press_key` answer with, are then where the action led.
 
 ## Secrets

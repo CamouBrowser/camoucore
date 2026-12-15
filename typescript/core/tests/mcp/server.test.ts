@@ -210,8 +210,10 @@ describe("camoucore-mcp tools", () => {
 		const mcp = await connect();
 		const session_id = await open(mcp);
 		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
-		// Asked for a moment after the click returns, as a link's navigation is.
-		fake.page.clickNavigates = { to: "https://example.com/next" };
+		// Begun a moment after the click returns, as a link's navigation is, and
+		// committed well after the half second the server waits for one to
+		// begin, as when its request waits on a slow proxy lookup.
+		fake.page.clickNavigates = { to: "https://example.com/next", after: 1500 };
 		expect((await mcp.tool("click", { session_id, ref: "e2" })).json).toEqual({
 			clicked: "e2",
 			url: "https://example.com/next",
