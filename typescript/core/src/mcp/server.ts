@@ -20,12 +20,13 @@ import type {
 	BrowserContext,
 	BrowserType,
 	Frame,
+	Locator,
 	Page,
 } from "playwright-core";
 import { z } from "zod";
 
 import { MIN_LENGTH, redactValue, Secrets, UrlPattern } from "./secrets.js";
-import { findInTree } from "./tree.js";
+import { findInTree, type RefTarget, refTargets } from "./tree.js";
 
 // The package's own package.json, by name: the same from dist/ and from the repo.
 const VERSION: string = createRequire(import.meta.url)(
@@ -250,6 +251,14 @@ interface Session {
 	passwords: Set<string>;
 	/** A main-frame URL outside the allowed domains, not yet reported. */
 	blocked?: string;
+	/**
+	 * What the snapshots since the page last changed URL said each ref was, so
+	 * a ref whose node the page has since replaced (a re-render, a list that
+	 * redraws as the pointer crosses it) can be found again by role and name.
+	 */
+	refs: Map<string, RefTarget>;
+	/** The URL those refs were read on; another page's refs are not looked up. */
+	refsUrl: string;
 }
 
 const HIDDEN_PASSWORD = "<hidden password>";
@@ -266,10 +275,12 @@ const DROPDOWN_KEY_MS = 300;
 async function treeOf(
 	page: Page,
 	secrets: Secrets,
-	{ ref, depth }: { ref?: string | undefined; depth?: number | undefined } = {},
+	{
+		root,
+		depth,
+	}: { root?: Locator | undefined; depth?: number | undefined } = {},
 ): Promise<string> {
-	const root = ref ? page.locator(`aria-ref=${ref}`) : page;
-	let tree = await root.ariaSnapshot({
+	let tree = await (root ?? page).ariaSnapshot({
 		mode: "ai",
 		...(depth === undefined ? {} : { depth }),
 	});
@@ -282,6 +293,76 @@ async function treeOf(
 		}
 	}
 	return tree;
+}
+
+/** Roles getByRole cannot select by, though a snapshot names them. */
+const UNSELECTABLE_ROLES = new Set(["generic", "text", "none", "presentation"]);
+
+/**
+ * The element a snapshot's ref names. Playwright's aria-ref holds the very
+ * node the snapshot saw, so once the page replaces that node (a re-render, a
+ * listbox that redraws its options as the pointer crosses them on the way to
+ * one) it matches nothing, and an action waits out its whole timeout for it.
+ * A ref whose role and name pick out one element in its frame is therefore
+ * acted on through a role locator, which Playwright finds afresh at each step
+ * and so survives a re-render mid-click; a ref that has lost its node is found
+ * again the same way, or refused at once rather than after the timeout.
+ */
+async function resolveRef(session: Session, ref: string): Promise<Locator> {
+	const { page } = session;
+	const exact = page.locator(`aria-ref=${ref}`);
+	const target =
+		page.url() === session.refsUrl ? session.refs.get(ref) : undefined;
+	const byRole = (frame: Frame) =>
+		frame.getByRole(target?.role as Parameters<Frame["getByRole"]>[0], {
+			name: target?.name,
+			exact: true,
+		});
+	const selectable = target && !UNSELECTABLE_ROLES.has(target.role);
+	const count = (locator: Locator) => locator.count().catch(() => 0);
+	if ((await count(exact)) > 0) {
+		if (!selectable) return exact;
+		const handle = await exact
+			.elementHandle({ timeout: 1000 })
+			.catch(() => null);
+		const frame = await handle?.ownerFrame();
+		if (!handle || !frame) return exact;
+		const found = byRole(frame);
+		const same =
+			(await count(found)) === 1 &&
+			(await found
+				.evaluate((element, node) => element === node, handle)
+				.catch(() => false));
+		await handle.dispose();
+		return same ? found : exact;
+	}
+	const what = target ? ` (${target.role} ${JSON.stringify(target.name)})` : "";
+	if (selectable) {
+		// The node was replaced: the one element with the same role and name, in
+		// the frame the ref came from (an e-ref is the top frame's, an f-ref a
+		// frame's inside it).
+		const main = page.mainFrame();
+		const frames = /^e\d+$/.test(ref)
+			? [main]
+			: page.frames().filter((frame) => frame !== main);
+		const hits: Locator[] = [];
+		let total = 0;
+		for (const frame of frames) {
+			const found = byRole(frame);
+			const n = await count(found);
+			if (n) hits.push(found);
+			total += n;
+		}
+		if (total === 1) return hits[0];
+		if (total > 1) {
+			throw new Error(
+				`Ref ${ref}${what} is gone from the page, and ${total} elements now match it. Take a new snapshot.`,
+			);
+		}
+	}
+	throw new Error(
+		`Ref ${ref}${what} is not on the page: it changed since the snapshot. Take a new snapshot.`,
+	);
 }
 
 export interface ServerOptions {
@@ -470,8 +551,7 @@ export function createServer(
 		);
 	}
 
-	const locate = (session: Session, ref: string) =>
-		session.page.locator(`aria-ref=${ref}`);
+	const locate = (session: Session, ref: string) => resolveRef(session, ref);
 	const sessionId = z.string().describe("From session_open.");
 	const ref = z
 		.string()
@@ -617,6 +697,8 @@ export function createServer(
 					visible,
 					profile: Boolean(copy),
 					passwords: new Set(),
+					refs: new Map(),
+					refsUrl: "",
 				};
 				watch(session, page);
 				// A link or script that opens a tab adds it; switch_tab moves to it.
@@ -674,7 +756,7 @@ export function createServer(
 			title: "Snapshot",
 			description:
 				"The page as an accessibility tree, with a ref on every element: read this rather " +
-				"than a screenshot. Refs last until the next snapshot or navigation. Read only what " +
+				"than a screenshot. Refs last until the page changes URL, even when it redraws them. Read only what " +
 				"you need: `ref` gives one element's subtree, `depth` stops that many levels down, " +
 				"and `find` keeps only the lines containing its text (ignoring case), under their " +
 				"named ancestors.",
@@ -704,10 +786,19 @@ export function createServer(
 				},
 			) => {
 				const url = session.page.url();
+				const root = args.ref ? await resolveRef(session, args.ref) : undefined;
+				const tree = await treeOf(session.page, secrets, {
+					root,
+					depth: args.depth,
+				});
+				// Kept here only, to find an element again once its node is replaced.
+				if (url !== session.refsUrl) session.refs = new Map();
+				session.refsUrl = url;
+				for (const [ref, target] of refTargets(tree)) {
+					session.refs.set(ref, target);
+				}
 				// Searched once redacted, so `find` cannot test for a secret's value.
-				let snapshot = secrets.redact(
-					await treeOf(session.page, secrets, args),
-				);
+				let snapshot = secrets.redact(tree);
 				if (args.find !== undefined) {
 					snapshot =
 						findInTree(snapshot, args.find) ||
@@ -733,7 +824,7 @@ export function createServer(
 			annotations: { title: "Click", openWorldHint: true },
 		},
 		onSession(async (session, args: { session_id: string; ref: string }) => {
-			await locate(session, args.ref).click();
+			await (await locate(session, args.ref)).click();
 			return answer({ clicked: args.ref, url: session.page.url() });
 		}),
 	);
@@ -767,7 +858,7 @@ export function createServer(
 						"type sends its text as written. type_secret types a secret by name.",
 					);
 				}
-				const target = locate(session, args.ref);
+				const target = await locate(session, args.ref);
 				await target.click();
 				await target.pressSequentially(args.text);
 				if (args.submit) await target.press("Enter");
@@ -803,7 +894,7 @@ export function createServer(
 						submit?: boolean | undefined;
 					},
 				) => {
-					const target = locate(session, args.ref);
+					const target = await locate(session, args.ref);
 					// The frame the keys go to, which for a field in an iframe is
 					// not the page's URL.
 					const handle = await target.elementHandle();
@@ -853,7 +944,7 @@ export function createServer(
 							"Only a session opened with profile: true has the person's saved logins.",
 						);
 					}
-					const target = locate(session, args.ref);
+					const target = await locate(session, args.ref);
 					const handle = await target.elementHandle();
 					const frame = await handle.ownerFrame();
 					await handle.dispose();
@@ -965,7 +1056,7 @@ export function createServer(
 				session,
 				args: { session_id: string; ref: string; options: string[] },
 			) => {
-				const selected = await locate(session, args.ref).selectOption(
+				const selected = await (await locate(session, args.ref)).selectOption(
 					args.options,
 				);
 				return answer({ selected });
@@ -1083,7 +1174,7 @@ export function createServer(
 				session,
 				args: { session_id: string; ref: string; delta_y?: number | undefined },
 			) => {
-				const target = locate(session, args.ref);
+				const target = await locate(session, args.ref);
 				await target.scrollIntoViewIfNeeded();
 				if (args.delta_y !== undefined) {
 					await target.hover();
@@ -1103,7 +1194,7 @@ export function createServer(
 			annotations: { title: "Hover", openWorldHint: true },
 		},
 		onSession(async (session, args: { session_id: string; ref: string }) => {
-			await locate(session, args.ref).hover();
+			await (await locate(session, args.ref)).hover();
 			return answer({ hovered: args.ref });
 		}),
 	);
@@ -1174,7 +1265,7 @@ export function createServer(
 					args: { session_id: string; ref: string; files: string[] },
 				) => {
 					const paths = args.files.map((name) => uploadable(uploads, name));
-					const target = locate(session, args.ref);
+					const target = await locate(session, args.ref);
 					const isInput = await target.evaluate(
 						(element) =>
 							element instanceof HTMLInputElement && element.type === "file",

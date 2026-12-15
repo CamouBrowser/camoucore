@@ -83,6 +83,8 @@ function fakePage() {
 		locator: () => ({
 			all: async () => (page.login ? [passwordField] : []),
 		}),
+		// No element is found by role here, so every action keeps its aria ref.
+		getByRole: () => ({ count: async () => 0 }),
 	};
 	const field = { "aria-ref=user": "user", "aria-ref=pass": "pass" };
 	const locator = (selector) => {
@@ -92,6 +94,8 @@ function fakePage() {
 			note({ action, selector, argument });
 		};
 		return {
+			// "missing" is a ref the page no longer holds; "gone" one it loses mid-action.
+			count: async () => (selector === "aria-ref=missing" ? 0 : 1),
 			fill: async (value) => {
 				await act("fill")(value);
 				if (page.login && field[selector]) page.login[field[selector]] = value;
