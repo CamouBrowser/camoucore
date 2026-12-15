@@ -117,9 +117,22 @@ function fakePage() {
 			note({ action, selector, argument });
 		};
 		return {
-			// As Playwright's: nothing looks at the page while a navigation is under way.
-			waitFor: async () => {
-				await navigating;
+			// As Playwright's: nothing looks at the page while a navigation is
+			// under way, and the wait gives up at its timeout.
+			waitFor: async ({ timeout }) => {
+				let timer;
+				const late = new Promise((_, reject) => {
+					timer = setTimeout(
+						() =>
+							reject(
+								new Error(`locator.waitFor: Timeout ${timeout}ms exceeded.`),
+							),
+						timeout,
+					);
+				});
+				await Promise.race([navigating, late]).finally(() =>
+					clearTimeout(timer),
+				);
 			},
 			// "missing" is a ref the page no longer holds; "gone" one it loses mid-action.
 			count: async () => (selector === "aria-ref=missing" ? 0 : 1),
