@@ -37,6 +37,38 @@ const PAGES: Record<string, string> = {
 <iframe src="{other}/frame"></iframe>
 <a href="{other}/">Elsewhere</a>`,
 	"/frame": `<!doctype html><label>Card password <input type="password"></label>`,
+	// A dashboard in a frame, drawn as React draws: a re-render swaps every node
+	// for an identical new one, and the bucket picker's list redraws its options
+	// whenever the pointer moves onto one, as Downshift-style lists do.
+	"/dash": `<!doctype html><title>Dash</title><iframe src="/dash-frame" width="800" height="500"></iframe>`,
+	"/dash-frame": `<!doctype html><title>Buckets</title>
+<div id="app"></div>
+<button onclick="draw()">Redraw</button>
+<button onclick="document.getElementById('app').innerHTML = ''">Clear</button>
+<label>Buckets <input role="combobox" aria-expanded="false" aria-controls="list" id="pick"></label>
+<p id="chosen">None chosen</p>
+<ul role="listbox" id="list" hidden></ul>
+<script>
+const NAMES = ["artifacts", "data", "state"];
+const pick = document.getElementById("pick"), list = document.getElementById("list");
+let highlighted = -1;
+function made() { document.getElementById("chosen").textContent = "Made one"; }
+function draw() {
+  document.getElementById("app").innerHTML = '<a href="#made" onclick="made()">Create bucket</a>';
+}
+function options() {
+  const names = NAMES.filter((name) => name.includes(pick.value));
+  list.innerHTML = names.map((name, i) => '<li role="option" aria-selected="' + (i === highlighted) + '">' + name + '</li>').join("");
+  list.hidden = !names.length;
+  for (const [i, item] of [...list.children].entries()) {
+    item.onpointerover = () => { if (i !== highlighted) { highlighted = i; options(); } };
+    item.onmousedown = (event) => event.preventDefault();
+    item.onclick = () => { document.getElementById("chosen").textContent = "Chose " + item.textContent; list.hidden = true; };
+  }
+}
+pick.oninput = () => { highlighted = -1; options(); };
+draw();
+</script>`,
 	// One file input as itself, and one behind a button, as most sites style it.
 	"/upload": `<!doctype html><title>Upload</title>
 <nav><a href="#">Home</a><a href="#">Help</a></nav>
@@ -217,6 +249,45 @@ describe.runIf(
 				files: ["../secrets.json"],
 			}),
 		).toContain("outside the uploads directory");
+		await tool("session_close", { session_id });
+	});
+
+	it("acts on a ref whose node the page has since replaced, in a frame", async () => {
+		const { session_id } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}dash` });
+
+		let { snapshot } = await tool("snapshot", { session_id });
+		const create = refOf(snapshot, 'link "Create bucket"');
+		await tool("click", {
+			session_id,
+			ref: refOf(snapshot, 'button "Redraw"'),
+		});
+		// The snapshot's node is gone; the link it named is found again.
+		await tool("click", { session_id, ref: create });
+		({ snapshot } = await tool("snapshot", { session_id, find: "made one" }));
+		expect(snapshot).toContain("Made one");
+
+		// An option in a list that redraws as the pointer reaches it.
+		({ snapshot } = await tool("snapshot", { session_id }));
+		await tool("type", {
+			session_id,
+			ref: refOf(snapshot, 'combobox "Buckets"'),
+			text: "dat",
+		});
+		({ snapshot } = await tool("snapshot", { session_id, find: "option" }));
+		await tool("click", { session_id, ref: refOf(snapshot, 'option "data"') });
+		({ snapshot } = await tool("snapshot", { session_id, find: "chose" }));
+		expect(snapshot).toContain("Chose data");
+
+		// What is truly gone is refused at once, not after the action's timeout.
+		({ snapshot } = await tool("snapshot", { session_id }));
+		const gone = refOf(snapshot, 'link "Create bucket"');
+		await tool("click", { session_id, ref: refOf(snapshot, 'button "Clear"') });
+		const started = Date.now();
+		expect(await refusal("click", { session_id, ref: gone })).toContain(
+			"Take a new snapshot",
+		);
+		expect(Date.now() - started).toBeLessThan(10_000);
 		await tool("session_close", { session_id });
 	});
 

@@ -9,6 +9,41 @@ const BARE =
 
 const indentOf = (line: string) => line.length - line.trimStart().length;
 
+/** What a snapshot said an element was: its role and accessible name. */
+export interface RefTarget {
+	role: string;
+	name: string;
+}
+
+/**
+ * Each named element's ref in `tree`, with its role and name: what finds the
+ * element again once the page has replaced its node, which a ref alone cannot.
+ * A line is `- role "name" [attr]... [ref=e12]...`, quoted whole in single
+ * quotes when YAML needs it (a name holding ": ", say).
+ */
+export function refTargets(tree: string): Map<string, RefTarget> {
+	const targets = new Map<string, RefTarget>();
+	for (const raw of tree.split("\n")) {
+		let line = raw.trim();
+		if (!line.startsWith("- ")) continue;
+		line = line.slice(2);
+		const quoted = /^'(.*)'(:?)$/.exec(line);
+		if (quoted) line = quoted[1].replaceAll("''", "'") + quoted[2];
+		const match = /^([a-z]+) ("(?:[^"\\]|\\.)*")((?: \[[^\]]*\])*)/.exec(line);
+		if (!match) continue;
+		const ref = /\[ref=([^\]]+)\]/.exec(match[3])?.[1];
+		if (!ref) continue;
+		let name: string;
+		try {
+			name = JSON.parse(match[2]);
+		} catch {
+			continue;
+		}
+		if (name) targets.set(ref, { role: match[1], name });
+	}
+	return targets;
+}
+
 /**
  * The lines of `tree` that contain `needle`, ignoring case, each under its
  * ancestors so it is clear where it sits. Ancestors that are only containers
