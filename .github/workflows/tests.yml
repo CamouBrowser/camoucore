@@ -85,7 +85,6 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install -q -r python/requirements-dev.txt -e "python[$extras]"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-      - uses: ./.github/actions/fpgen-model
       - name: pytest
         working-directory: python
         env:
@@ -153,9 +152,6 @@ jobs:
           .venv/bin/pip install -q -r python/requirements-dev.txt -e python
           prefix=$([ "$SUITE" = core ] && echo CAMOUCORE || echo "${SUITE^^}")
           echo "${prefix}_PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
-      - uses: ./.github/actions/fpgen-model
-        with:
-          python: .venv/bin/python
       - name: Test prerequisites
         run: command -v xvfb-run >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends xvfb; }
       - uses: ./.github/actions/node

@@ -14,7 +14,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { generate, InvalidConstraints } from "fpgen-js";
+import { generate, InvalidConstraints } from "../../core/src/browserforge-model.js";
 import * as random from "python-random";
 import { supported as cpuAffinitySupported } from "../../core/src/cpu_affinity.js";
 import { validateIP, validIPv4 } from "../../core/src/ip.js";

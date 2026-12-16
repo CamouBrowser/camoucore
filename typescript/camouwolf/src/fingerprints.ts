@@ -16,7 +16,7 @@ import {
 	RestrictiveConstraints,
 	type TraceResult,
 	trace,
-} from "fpgen-js";
+} from "../../core/src/browserforge-model.js";
 import * as random from "python-random";
 import { supported as cpuAffinitySupported } from "../../core/src/cpu_affinity.js";
 import {

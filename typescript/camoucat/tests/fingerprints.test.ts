@@ -6,7 +6,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Generator } from "fpgen-js";
+import { Generator } from "../../core/src/browserforge-model.js";
 import { describe, expect, it, vi } from "vitest";
 import { INTEL_MAC_IGP_CORES } from "../src/coherence.js";
 import { InvalidIP } from "../src/exceptions.js";

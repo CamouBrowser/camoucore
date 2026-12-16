@@ -24,7 +24,7 @@ import rich_click as click
 
 from ..download import console, rprint
 from ..exceptions import GpuDisplayError
-from ..fpgen_model import ensure_fpgen_model
+from ..browserforge_model import ensure_browserforge_data
 from ..geolocation import (
     ALLOW_GEOIP,
     GEOIP_DIR,
@@ -266,14 +266,14 @@ class Cli:
 
     def fetch(self, version: Optional[str]) -> None:
         """
-        What `fetch` does: the browser, then the GeoIP database, the fpgen
+        What `fetch` does: the browser, then the GeoIP database, the BrowserForge
         model and any default addons
         """
         self.multiversion.remove_incompatible_data()
         self.fetch_public(self.multiversion.load_config(), version)
         if ALLOW_GEOIP:
             download_mmdb()
-        ensure_fpgen_model()
+        ensure_browserforge_data()
         if self.fetch_default_addons:
             # The default addons are not part of this browser's bundle: each is
             # downloaded from the release pinned in the launcher's data, and
@@ -1116,7 +1116,7 @@ class VersionInfo:
         """
         self._header("Python Packages")
         self._pkg(self.cli.product.title, "camoucore")
-        self._pkg("fpgen", "fpgen")
+        self._pkg("BrowserForge", "browserforge")
         self._pkg("Playwright", "playwright")
 
     def browser(self):

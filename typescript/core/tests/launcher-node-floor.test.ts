@@ -1,4 +1,4 @@
-/** A launcher states its Node.js floor instead of crashing inside fpgen-js. */
+/** A launcher states its Node.js floor before loading the runtime. */
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,8 +23,8 @@ describe("Node.js floor", () => {
 	});
 
 	it("names the launcher, the floor and the runtime when node:zlib has no zstd", () => {
-		expect(() => assertNodeFloor("camoutestfox", {}, "20.20.2")).toThrow(
-			`camoutestfox needs Node.js >= ${NODE_FLOOR} (node:zlib zstd, which the fpgen model archive needs); this is Node.js 20.20.2.`,
+		expect(() => assertNodeFloor("camoutestfox", {}, "19.20.2")).toThrow(
+			`camoutestfox needs Node.js >= ${NODE_FLOOR}; this is Node.js 19.20.2.`,
 		);
 	});
 

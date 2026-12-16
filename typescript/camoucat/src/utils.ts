@@ -10,7 +10,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { inspect } from "node:util";
-import { ensureModel } from "fpgen-js";
+import { ensureModel } from "../../core/src/browserforge-model.js";
 import { UAParser } from "ua-parser-js";
 import * as cpuAffinity from "../../core/src/cpu_affinity.js";
 import { hasDisplay, largestDisplay } from "../../core/src/display.js";

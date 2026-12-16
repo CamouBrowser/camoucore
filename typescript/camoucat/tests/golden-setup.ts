@@ -38,7 +38,7 @@ export default function setup(): void {
 				"From the repo root:\n" +
 				"  python3.14 -m venv .venv\n" +
 				"  .venv/bin/pip install -r python/requirements-dev.txt -e python\n" +
-				"  .venv/bin/python python/core/scripts/pin-fpgen-model.py\n" +
+				"  set BROWSERFORGE_DATA to a BrowserForge data release\n" +
 				"or point CAMOUCAT_PYTHON at an interpreter that has them.",
 		);
 	}

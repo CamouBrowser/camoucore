@@ -15,7 +15,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as readline from "node:readline";
 import { Argument, Command, Option } from "commander";
-import { ensureModel } from "fpgen-js";
+import { ensureModel } from "../browserforge-model.js";
 import { rprint, style } from "../download.js";
 import { FileNotFoundError } from "../exceptions.js";
 import {
@@ -698,7 +698,7 @@ export class Cli {
 		return [this.pkgman.hooks.RepoConfig.findByName(repo.name), selected];
 	};
 
-	/** What `fetch` does: the browser, then the GeoIP database, the fpgen model and any default addons. */
+	/** What `fetch` does: the browser, then the GeoIP database, the BrowserForge data and any default addons. */
 	fetch = async (version?: string): Promise<void> => {
 		// Clean up an incompatible old data directory
 		this.multiversion.removeIncompatibleData();
@@ -707,7 +707,7 @@ export class Cli {
 		if (allowGeoip()) {
 			await downloadMmdb();
 		}
-		// Fetch the pinned fpgen model now rather than on the first launch.
+		// Validate the BrowserForge data now rather than on the first launch.
 		await ensureModel();
 		if (this.hooks.fetchDefaultAddons) {
 			// The default addons are not part of this browser's bundle: each is
@@ -1488,7 +1488,7 @@ export class VersionInfo {
 	packages(): void {
 		this.header("Packages");
 		this.pkg(this.cli.product.title, this.cli.hooks.libraryVersion);
-		this.pkg("fpgen", installedPackageVersion("fpgen-js"));
+		this.pkg("BrowserForge", installedPackageVersion("browserforge-js"));
 		this.pkg("Playwright", resolvedPlaywrightVersionRaw());
 	}
 

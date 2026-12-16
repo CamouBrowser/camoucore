@@ -1,0 +1,167 @@
+/** BrowserForge behind the launchers' historical nested fingerprint shape. */
+
+import {
+	Generator as BrowserForgeGenerator,
+	InvalidConstraints,
+	InvalidNode,
+	RestrictiveConstraints,
+} from "browserforge-js";
+
+export { InvalidConstraints, RestrictiveConstraints };
+
+export class ValueError extends Error {}
+
+export interface TraceResult {
+	value: any;
+	probability: number;
+	text: string;
+}
+
+function browserName(browser: any): any {
+	if (typeof browser === "string") return browser.toLowerCase();
+	if (Array.isArray(browser)) return browser.map(browserName);
+	if (browser instanceof Set) return new Set([...browser].map(browserName));
+	return browser;
+}
+
+function osName(os: any): any {
+	const names: Record<string, string> = {
+		windows: "windows", win: "windows", macos: "macos", mac: "macos",
+		linux: "linux", lin: "linux", android: "android", ios: "ios",
+	};
+	if (typeof os === "string") return names[os.toLowerCase()] ?? os.toLowerCase();
+	if (Array.isArray(os)) return os.map(osName);
+	if (os instanceof Set) return new Set([...os].map(osName));
+	return os;
+}
+
+function pathName(path: string): string {
+	if (path === "gpu") return "videoCard";
+	if (path.startsWith("gpu.")) return `videoCard.${path.slice(4)}`;
+	if (path.startsWith("navigator.")) return path.slice(10);
+	if (path === "allFonts") return "fonts";
+	return path;
+}
+
+function conditionsOf(conditions: Record<string, any>): Record<string, any> {
+	return Object.fromEntries(
+		Object.entries(conditions)
+			.filter(([name]) => name !== "__evidence__")
+			.map(([name, value]) => [pathName(name), value]),
+	);
+}
+
+function screenAndWindow(nodes: Record<string, any>): [Record<string, any>, Record<string, any>] {
+	const source = nodes.screen && typeof nodes.screen === "object" ? nodes.screen : {};
+	const screenKeys = [
+		"availHeight", "availWidth", "availTop", "availLeft", "colorDepth", "height", "pixelDepth", "width",
+	];
+	const windowKeys = ["outerHeight", "outerWidth", "innerHeight", "innerWidth", "screenX", "devicePixelRatio"];
+	const screen = Object.fromEntries(screenKeys.filter((key) => key in source).map((key) => [key, source[key]]));
+	const window = Object.fromEntries(windowKeys.filter((key) => key in source).map((key) => [key, source[key]]));
+	if ("window.screenY" in nodes) window.screenY = nodes["window.screenY"];
+	return [screen, window];
+}
+
+function devicesOf(nodes: Record<string, any>): any {
+	if (nodes.devices !== undefined) return nodes.devices;
+	const observed = nodes.multimediaDevices;
+	if (!observed || typeof observed !== "object") return undefined;
+	return Object.fromEntries(
+		Object.entries(observed)
+			.filter(([, value]) => Array.isArray(value))
+			.map(([name, value]) => [name, (value as any[]).length]),
+	);
+}
+
+export function toFpgenShape(fingerprint: any): Record<string, any> {
+	const nodes = fingerprint.nodes as Record<string, any>;
+	const [screen, window] = screenAndWindow(nodes);
+	const navigatorNames = [
+		"userAgent", "userAgentData", "appCodeName", "appName", "appVersion", "doNotTrack",
+		"extraProperties", "maxTouchPoints", "oscpu", "webdriver", "deviceMemory", "product",
+		"productSub", "hardwareConcurrency", "vendor", "vendorSub", "platform",
+	];
+	const navigator = Object.fromEntries(
+		navigatorNames.filter((name) => name in nodes).map((name) => [name, nodes[name]]),
+	);
+	if (nodes["navigator.languages"] !== undefined) navigator.languages = nodes["navigator.languages"];
+	if (nodes["navigator.language"] !== undefined) navigator.language = nodes["navigator.language"];
+	const result: Record<string, any> = {
+		navigator,
+		screen,
+		window,
+		gpu: nodes.videoCard,
+		webgl: nodes.webgl,
+		webgl2: nodes.webgl2,
+		gpuInfo: nodes.gpuInfo,
+		allFonts: nodes.fonts ?? [],
+		voices: nodes.voices,
+		devices: devicesOf(nodes),
+	};
+	const extra = [
+		"drm", "permissions", "mediaDecoderSupport", "mediaCapabilities", "mimeTypes", "rtcCapabilities",
+		"windowFeatures", "cssFeatures", "baseFonts", "systemStyles", "document", "audio.context",
+		"webAssemblySimd", "memory.jsHeapSizeLimit", "defaultCS", "webauthnCapabilities", "intl", "intl.locale",
+		"network.headerOrder", "network.navigationHeaderOrder", "network.http2", "network.http3",
+		"network.quic.ja4", "network.tls.ja4", "cpu.arch", "cpu.tier", "gpu.class", "gpu.model", "display.hz",
+	];
+	for (const name of extra) if (name in nodes) result[name] = nodes[name];
+	return result;
+}
+
+let generator: BrowserForgeGenerator | undefined;
+
+function runtime(): BrowserForgeGenerator {
+	return (generator ??= new BrowserForgeGenerator());
+}
+
+export class Generator {
+	generate(options: Record<string, any> = {}): Record<string, any> {
+	const { browser, os, screen, conditions, ...rest } = options;
+	const merged = { ...(conditions ?? {}), ...rest };
+	if (screen !== undefined && typeof screen !== "object") merged.screen = screen;
+	const fingerprint = runtime().generate({
+		browser: browserName(browser),
+		os: osName(os),
+		conditions: conditionsOf(merged),
+	});
+	return toFpgenShape(fingerprint);
+}
+
+	trace(target: string, options: Record<string, any> = {}): TraceResult[] {
+		const { browser, os, conditions, ...rest } = options;
+		try {
+			return runtime().trace(pathName(target), {
+				browser: browserName(browser),
+				os: osName(os),
+				conditions: conditionsOf({ ...(conditions ?? {}), ...rest }),
+			}).map(([value, probability]) => ({
+				value,
+				probability,
+				text: JSON.stringify(value),
+			}));
+		} catch (error) {
+			if (error instanceof InvalidNode) return [];
+			throw error;
+		}
+	}
+}
+
+export function generate(options: Record<string, any> = {}): Record<string, any> {
+	return new Generator().generate(options);
+}
+
+export function trace(target: string, options: Record<string, any> = {}): TraceResult[] {
+	return new Generator().trace(target, options);
+}
+
+export function ensureModel(): void {
+	// Constructing the shared generator loads and validates the model bundled with browserforge-js.
+	runtime();
+}
+
+export function setModelDir(_directory: string): void {
+	// BrowserForge uses BROWSERFORGE_DATA, else its bundled model.
+}
+

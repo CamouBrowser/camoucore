@@ -9,7 +9,7 @@
  * launch lock (async_api), and virtual-display teardown.
  */
 
-import { ensureModel } from "fpgen-js";
+import { ensureModel } from "../../core/src/browserforge-model.js";
 import {
 	type Browser,
 	type BrowserContext,

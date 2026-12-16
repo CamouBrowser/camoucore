@@ -16,16 +16,8 @@ export const FIXTURES = path.join(HERE, "fixtures", "launch");
 export const BUNDLE = path.join(FIXTURES, "bundle");
 export const BUNDLE_EXE = path.join(BUNDLE, "camouwolf");
 
-// Keep reading an fpgen model this machine already has: the scratch
-// XDG_CACHE_HOME below would otherwise hide it and fetch another copy.
-if (!process.env.CAMOUWOLF_FPGEN_DATA) {
-	const xdg = process.env.XDG_CACHE_HOME?.trim();
-	const base = xdg ? xdg : path.join(os.homedir(), ".cache");
-	const own = path.join(base, "camouwolf", "fpgen");
-	const shared = path.join(base, "fpgen");
-	process.env.CAMOUWOLF_FPGEN_DATA =
-		!fs.existsSync(own) && fs.existsSync(shared) ? shared : own;
-}
+// Keep reading the installed BrowserForge data package. A caller can point
+// BROWSERFORGE_DATA at a local release for model-backed tests.
 
 export const SCRATCH = fs.mkdtempSync(
 	path.join(os.tmpdir(), "camouwolf-launch-test-"),

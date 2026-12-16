@@ -141,9 +141,9 @@ def draw_device_memory(target_os: str, cores: int, allowed: Callable[[Any], bool
     memory belongs to another machine. With no record at that core count the
     OS's own spread is used; None when nothing recorded is allowed.
     """
-    from camoucore.fpgen_model import load_fpgen
+    from camoucore.browserforge_model import load_browserforge
 
-    RestrictiveConstraints = load_fpgen().exceptions.RestrictiveConstraints
+    RestrictiveConstraints = load_browserforge().RestrictiveConstraints
     for conditions in ({'navigator.hardwareConcurrency': cores}, {}):
         try:
             traced = _generator().trace(

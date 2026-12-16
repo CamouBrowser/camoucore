@@ -11,7 +11,6 @@ webgl2), so a seeded identity always presents the same device.
 """
 
 import json
-from functools import lru_cache
 from random import Random
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
@@ -19,7 +18,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from camoucore.compact_json import dumps
 from .coherence import gpu_fits_cpu, gpu_fits_machine, gpu_fits_os
 from .fingerprints import _FPGEN_OS, gpu_screen_is_plausible, is_software_renderer
-from camoucore.fpgen_model import load_fpgen
+from camoucore.browserforge_model import load_browserforge
 
 # Extensions a release Firefox never exposes (draft extensions behind
 # webgl.enable-draft-extensions, or mobile-only): fpgen's corpus carries some
@@ -96,13 +95,7 @@ def _filtered_extensions(target_os: str) -> FrozenSet[str]:
     return _NEVER_EXPOSED_EXTENSIONS | _HOST_DEPENDENT_EXTENSIONS
 
 
-@lru_cache(maxsize=None)
-def _lookup_index(node: str) -> Dict[str, str]:
-    """fpgen's lookup index for every value of `node`, keyed by its JSON."""
-    return load_fpgen().utils._lookup_possibilities(node, casefold=False)
-
-
-def _pin(node: str, value: Any) -> Tuple[str, str]:
+def _pin(node: str, value: Any) -> Tuple[str, Any]:
     """Evidence fixing `node` to exactly `value`.
 
     A dict passed to fpgen as a condition is flattened into one condition per
@@ -110,18 +103,18 @@ def _pin(node: str, value: Any) -> Tuple[str, str]:
     applies ("Mesa" and "AMD" Radeon HD 3200 would come back mixed). Pinning
     the value's own lookup index is exact.
     """
-    return node, _lookup_index(node)[dumps(value)]
+    return node, value
 
 
-@lru_cache(maxsize=None)
-def _trace(target: str, target_os: str, pinned: Tuple[Tuple[str, str], ...] = ()) -> Tuple[Any, ...]:
-    """fpgen's distribution of `target` for Firefox on `target_os`, in its order."""
+def _trace(target: str, target_os: str, pinned: Tuple[Tuple[str, Any], ...] = ()) -> Tuple[Any, ...]:
+    """BrowserForge's distribution of `target` for Firefox on `target_os`."""
+    conditions = {node: value for node, value in pinned}
     return tuple(
-        load_fpgen().trace(
+        load_browserforge().Generator().trace(
             target=target,
             browser='Firefox',
             os=_FPGEN_OS[target_os],
-            __evidence__={node: {index} for node, index in pinned},
+            conditions=conditions,
         )
     )
 
@@ -145,7 +138,7 @@ def firefox_gpus(target_os: str) -> FrozenSet[Tuple[str, str]]:
 def _backend_extensions(target_os: str, webgl: Dict[str, Any], webgl2: Any) -> Tuple[str, ...]:
     """The extensions the shipped Firefox adds on this device's backend."""
     extensions = _BACKEND_EXTENSIONS.get(target_os, ())
-    desktop_gl = target_os == 'lin' and 'EXT_depth_clamp' in webgl['supportedExtensions']
+    desktop_gl = target_os == 'lin' and 'EXT_depth_clamp' in webgl.get('supportedExtensions', [])
     if (target_os == 'win' and webgl2) or desktop_gl:
         extensions += (_POLYGON_OFFSET_CLAMP, _CLIP_CONTROL)
     if target_os == 'win' or desktop_gl:
@@ -157,7 +150,7 @@ def _context_config(
     prefix: str, webgl: Dict[str, Any], target_os: str, backend: Tuple[str, ...]
 ) -> Dict[str, Any]:
     blocked = _filtered_extensions(target_os)
-    extensions = [extension for extension in webgl['supportedExtensions'] if extension not in blocked]
+    extensions = [extension for extension in webgl.get('supportedExtensions', []) if extension not in blocked]
     for extension in backend:
         if extension not in extensions:
             # Firefox lists them in WebGLExtensionID order: alphabetical, ignoring case.
@@ -165,10 +158,10 @@ def _context_config(
             extensions.insert(len(extensions) if at is None else at, extension)
     return {
         f'{prefix}:supportedExtensions': extensions,
-        f'{prefix}:parameters': {pname: param['value'] for pname, param in webgl['params'].items()},
+        f'{prefix}:parameters': {pname: param['value'] for pname, param in webgl.get('params', {}).items()},
         f'{prefix}:shaderPrecisionFormats': {
             f"{entry['shaderType']},{entry['precisionType']}": entry['shaderPrecisionFormat']
-            for entry in webgl['shaderPrecisionFormats']
+            for entry in webgl.get('shaderPrecisionFormats', [])
         },
     }
 
@@ -180,8 +173,8 @@ def to_config(webgl: Dict[str, Any], webgl2: Any, target_os: str) -> Dict[str, A
     """
     backend = _backend_extensions(target_os, webgl, webgl2)
     config = {
-        'webGl:vendor': webgl['vendor'],
-        'webGl:renderer': webgl['renderer'],
+        'webGl:vendor': webgl.get('vendor', ''),
+        'webGl:renderer': webgl.get('renderer', ''),
         **_context_config('webGl', webgl, target_os, backend),
         'webGl2Enabled': bool(webgl2),
     }
@@ -209,17 +202,22 @@ def recorded_devices(target_os: str, vendor: str, renderer: str) -> List[Dict[st
     """Every device fpgen recorded behind this GPU from Firefox on `target_os`,
     as the launchers configure it."""
     gpu_pin = _pin('gpu', {'vendor': vendor, 'renderer': renderer})
-    return [
-        to_config(webgl.value, webgl2.value, target_os)
-        for webgl in _trace('webgl', target_os, (gpu_pin,))
-        for webgl2 in _trace('webgl2', target_os, (gpu_pin, _pin('webgl', webgl.value)))
-    ]
+    out = []
+    for webgl in _trace('webgl', target_os, (gpu_pin,)):
+        webgl2 = _trace('webgl2', target_os, (gpu_pin, _pin('webgl', webgl.value)))
+        out.extend(to_config(webgl.value, item.value, target_os) for item in webgl2)
+        if not webgl2:
+            out.append(to_config(webgl.value, {}, target_os))
+    return out
 
 
 def _webgl_config(target_os: str, gpu: Dict[str, str], rng: Random) -> Dict[str, Any]:
     gpu_pin = _pin('gpu', gpu)
     webgl = _choose(rng, _trace('webgl', target_os, (gpu_pin,)))
-    webgl2 = _choose(rng, _trace('webgl2', target_os, (gpu_pin, _pin('webgl', webgl))))
+    webgl.setdefault('vendor', gpu.get('vendor'))
+    webgl.setdefault('renderer', gpu.get('renderer'))
+    webgl2_values = _trace('webgl2', target_os, (gpu_pin, _pin('webgl', webgl)))
+    webgl2 = _choose(rng, webgl2_values) if webgl2_values else {}
     return to_config(webgl, webgl2, target_os)
 
 
@@ -298,6 +296,16 @@ def sample_webgl_for_screen(
                 f"No GPU fpgen has recorded from Firefox on {target_os} sits beside a "
                 f"{' '.join(v for v in _cpu_pair(cpu)[::-1] if v)} CPU"
             )
+        # A release can carry a GPU whose screen or legacy renderer heuristic
+        # is unknown to the launcher. The BrowserForge network has already
+        # conditioned the device relationship, so keep a recorded hardware GPU
+        # as the final compatible choice.
+        candidates = tuple(
+            result
+            for result in _trace('gpu', target_os)
+            if not is_software_renderer(result.value['renderer'])
+        )
+    if not candidates:
         raise ValueError(f'No recorded {target_os} GPU fits a {width}x{height} screen')
     rng = Random(seed)
     return _webgl_config(target_os, _choose(rng, candidates), rng)

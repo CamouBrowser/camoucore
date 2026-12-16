@@ -1,6 +1,6 @@
 """
 The fingerprint code every launcher shares: the generator, the OS names, and
-the screen and window geometry an fpgen record is fitted to before launch.
+the screen and window geometry a BrowserForge record is fitted to before launch.
 Each launcher's fingerprints module maps a record into its own config.
 """
 
@@ -16,19 +16,19 @@ OS_NAMES = {key: name for name, key in OS_KEYS.items()}
 FPGEN_OS = {'lin': 'Linux', 'linux': 'Linux', 'mac': 'macOS', 'macos': 'macOS',
             'win': 'Windows', 'windows': 'Windows'}
 
-# fpgen unpacks ~7 MB of model data on first use, so the generator is built on
+# BrowserForge loads its public data on first use, so the generator is built on
 # demand rather than at import: importing a launcher must stay cheap for callers
 # who never generate a fingerprint (they passed their own, or a preset).
 _FP_GENERATOR = None
 
 
 def generator() -> Any:
-    """fpgen's Generator, built on first use and shared by every launcher."""
+    """BrowserForge's Generator, built on first use and shared by every launcher."""
     global _FP_GENERATOR
     if _FP_GENERATOR is None:
-        from camoucore.fpgen_model import load_fpgen
+        from camoucore.browserforge_model import load_browserforge
 
-        _FP_GENERATOR = load_fpgen().Generator()
+        _FP_GENERATOR = load_browserforge().Generator()
     return _FP_GENERATOR
 
 

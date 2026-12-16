@@ -5,10 +5,9 @@
  */
 
 import {
-	lookupPossibilities,
 	type TraceResult,
-	traceWithEvidence,
-} from "fpgen-js";
+	trace as browserforgeTrace,
+} from "../../core/src/browserforge-model.js";
 import { Random, type Seed } from "python-random";
 import { gpuFitsCpu, gpuFitsMachine, gpuFitsOs } from "./coherence.js";
 import {
@@ -109,7 +108,7 @@ function fpgenOs(targetOs: string): string {
 	return name;
 }
 
-type Pin = readonly [node: string, index: string];
+type Pin = readonly [node: string, value: any];
 
 /**
  * Evidence fixing `node` to exactly the value stored as `text`.
@@ -119,9 +118,7 @@ type Pin = readonly [node: string, index: string];
  * applies. Pinning the value's own lookup index is exact.
  */
 function pin(node: string, text: string): Pin {
-	const index = lookupPossibilities(node, false)?.get(text);
-	if (index === undefined) throw new KeyError(pyStrRepr(text));
-	return [node, index];
+	return [node, JSON.parse(text)];
 }
 
 const traceCache = new Map<string, readonly TraceResult[]>();
@@ -135,12 +132,11 @@ function trace(
 	const key = JSON.stringify([target, targetOs, pinned]);
 	let results = traceCache.get(key);
 	if (!results) {
-		results = traceWithEvidence(
-			target,
-			{ browser: "Firefox", os: fpgenOs(targetOs) },
-			{},
-			new Map(pinned.map(([node, index]) => [node, new Set([index])])),
-		) as TraceResult[];
+		results = browserforgeTrace(target, {
+			browser: "Firefox",
+			os: fpgenOs(targetOs),
+			conditions: Object.fromEntries(pinned),
+		});
 		traceCache.set(key, results);
 	}
 	return results;
@@ -191,7 +187,7 @@ function contextConfig(
 	backend: readonly string[],
 ): Record<string, any> {
 	const blocked = filteredExtensions(targetOs);
-	const extensions = (webgl.supportedExtensions as string[]).filter(
+	const extensions = ((webgl.supportedExtensions ?? []) as string[]).filter(
 		(extension) => !blocked.has(extension),
 	);
 	for (const extension of backend) {
@@ -205,12 +201,12 @@ function contextConfig(
 	return {
 		[`${prefix}:supportedExtensions`]: extensions,
 		[`${prefix}:parameters`]: Object.fromEntries(
-			Object.entries(webgl.params as Record<string, any>).map(
+			Object.entries((webgl.params ?? webgl.parameters ?? {}) as Record<string, any>).map(
 				([pname, param]) => [pname, param.value],
 			),
 		),
 		[`${prefix}:shaderPrecisionFormats`]: Object.fromEntries(
-			(webgl.shaderPrecisionFormats as Array<Record<string, any>>).map(
+			((webgl.shaderPrecisionFormats ?? []) as Array<Record<string, any>>).map(
 				(entry) => [
 					`${entry.shaderType},${entry.precisionType}`,
 					entry.shaderPrecisionFormat,
@@ -278,11 +274,16 @@ function webglConfig(
 ): WebGLData {
 	const gpuPin = pin("gpu", gpuText);
 	const webgl = choose(rng, trace("webgl", targetOs, [gpuPin]));
+	const gpu = JSON.parse(gpuText) as Record<string, string>;
+	const webglValue = parsePyJson(webgl.text) as Record<string, any>;
+	webglValue.vendor ??= gpu.vendor;
+	webglValue.renderer ??= gpu.renderer;
+	const webgl2Results = trace("webgl2", targetOs, [gpuPin, pin("webgl", webgl.text)]);
 	const webgl2 = choose(
 		rng,
-		trace("webgl2", targetOs, [gpuPin, pin("webgl", webgl.text)]),
+		webgl2Results.length ? webgl2Results : [{ value: {}, probability: 1, text: "{}" }],
 	);
-	return toConfig(parsePyJson(webgl.text), parsePyJson(webgl2.text), targetOs);
+	return toConfig(webglValue, parsePyJson(webgl2.text), targetOs);
 }
 
 /**

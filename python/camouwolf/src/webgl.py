@@ -20,7 +20,7 @@ from functools import lru_cache
 from typing import Any, Dict, FrozenSet, Optional, Tuple
 
 from .fingerprints import _FPGEN_OS, OS_KEYS, is_software_renderer
-from camoucore.fpgen_model import load_fpgen
+from camoucore.browserforge_model import load_browserforge
 
 # The ANGLE backends Chrome uses on each OS, as they appear in the renderer.
 _BACKENDS = {
@@ -136,7 +136,7 @@ def webgl_identity(fingerprint: Dict[str, Any], renderer: Optional[str]) -> Dict
 
 @lru_cache(maxsize=None)
 def _trace_gpus(target_os: str) -> Tuple[Any, ...]:
-    return tuple(load_fpgen().trace(target='gpu', browser='Chrome', os=_FPGEN_OS[target_os]))
+    return tuple(load_browserforge().Generator().trace(target='gpu', browser='Chrome', os=_FPGEN_OS[target_os]))
 
 
 def chrome_gpus(target_os: str) -> FrozenSet[Tuple[str, str]]:

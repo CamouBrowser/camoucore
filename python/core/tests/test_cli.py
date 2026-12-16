@@ -184,7 +184,7 @@ def installs(launcher, monkeypatch):
 
     monkeypatch.setattr(launcher.cli, "update", Update)
     monkeypatch.setattr(launcher.multiversion, "remove_incompatible_data", lambda: None)
-    for name in ("ensure_fpgen_model", "download_mmdb"):
+    for name in ("ensure_browserforge_data", "download_mmdb"):
         monkeypatch.setattr(core_cli, name, lambda *a, **k: None)
     return installed
 

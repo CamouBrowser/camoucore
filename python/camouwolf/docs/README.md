@@ -30,13 +30,13 @@ the browser camoucore's CI tested it with.
 
 `camouwolf fetch` installs the browser from the
 [CamouBrowser/camouwolf](https://github.com/CamouBrowser/camouwolf) releases, the
-fpgen model, the GeoIP database, and the default addon (uBlock Origin Lite,
+BrowserForge data, the GeoIP database, and the default addon (uBlock Origin Lite,
 from the release pinned in `python/camouwolf/src/data/ubo.json`).
 
 The parts that do not depend on the browser engine -- locales, GeoIP, proxy
-lookup, the fpgen model pin, the virtual display -- come from
+lookup, the BrowserForge data package, the virtual display -- come from
 [camoucore](https://github.com/CamouBrowser/camoucore), which the Camoucat
-launcher shares. The GeoIP database and the fpgen model are therefore one copy
+launcher shares. The GeoIP database and the BrowserForge data are therefore one copy
 per machine, whichever launcher fetched them.
 
 | Requirement | Value |
@@ -194,7 +194,7 @@ A failure in telemetry never fails a launch or a page.
 ## CLI
 
 ```
-camouwolf fetch [version]     install the browser, fpgen model, GeoIP data, default addon
+camouwolf fetch [version]     install the browser, BrowserForge data, GeoIP data, default addon
 camouwolf sync                refresh the list of available releases
 camouwolf set [specifier]     choose a channel or pin a build (--geoip for the GeoIP source)
 camouwolf defaults            copy camouwolf.defaults.json to edit your own defaults; print its path

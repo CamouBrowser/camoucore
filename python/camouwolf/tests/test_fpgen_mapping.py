@@ -277,12 +277,12 @@ def test_the_mac_screens_are_the_ones_fpgen_records_on_macs():
     # Recorded Chrome-on-macOS sizes, less the Windows-laptop panels a Mac
     # never has built in: 1366x768 and anything under the screen floor that is
     # not one of Apple's own panel modes.
-    from camoucore.fpgen_model import load_fpgen
+    from camoucore.browserforge_model import load_browserforge
     from camoucore.camouwolf.pkgman import LAUNCHER_CONSTANTS
 
     recorded = {
         (t.value['width'], t.value['height'])
-        for t in load_fpgen().Generator().trace(target='screen', browser='Chrome', os='macOS')
+        for t in load_browserforge().Generator().trace(target='screen', browser='Chrome', os='macOS')
     }
     floor_w, floor_h = fingerprints.MODERN_SCREEN_FLOOR
     expected = sorted(

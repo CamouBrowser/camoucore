@@ -7,9 +7,8 @@
 </div>
 
 `camoucat` drives the Camoucat browser through `playwright-core`. On every
-launch it draws a complete device identity from
-[`fpgen-js`](https://www.npmjs.com/package/fpgen-js), the TypeScript port of
-[scrapfly's fpgen](https://github.com/scrapfly/fingerprint-generator), checks that the
+launch it draws a complete device identity from BrowserForge's weekly
+distribution, checks that the
 parts agree with each other, and hands it to the browser, which spoofs it in
 C++. With a proxy and `geoip: true` it also matches timezone, locale,
 geolocation and the WebRTC IP to the proxy's exit IP.
@@ -440,7 +439,6 @@ a Python with this checkout's `python/` installed: the repository's `.venv`, or
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r python/requirements-dev.txt -e 'python[geoip]'
-.venv/bin/python python/core/scripts/pin-fpgen-model.py
 pnpm install
 cd typescript
 pnpm build            # tsc -> dist/, then copy the Python package's data files into dist/
@@ -478,6 +476,6 @@ npm uploads use trusted publishing; no token is stored.
 
 MIT ([`LICENSE`](https://github.com/CamouBrowser/camoucore/blob/main/typescript/LICENSE)).
 The browser itself is MPL-2.0. camoucore carries a port of NumPy's pairwise
-summation, with its notice, and depends on [`fpgen-js`](https://www.npmjs.com/package/fpgen-js) (Apache-2.0) and
+summation, with its notice, and depends on `browserforge-js` and
 [`python-random`](https://www.npmjs.com/package/python-random), a bit-exact port
 of CPython's `random`, so seeded draws match the Python launcher.

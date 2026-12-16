@@ -23,9 +23,9 @@ importers:
       commander:
         specifier: ^14.0.0
         version: 14.0.3
-      fpgen-js:
-        specifier: 1.3.0
-        version: 1.3.0
+      browserforge-js:
+        specifier: ^2.0.0
+        version: 2.0.0
       impit:
         specifier: ^0.14.1
         version: 0.14.9
@@ -555,9 +555,8 @@ packages:
     resolution: {integrity: sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==}
     engines: {node: '>= 0.6'}
 
-  fpgen-js@1.3.0:
-    resolution: {integrity: sha512-cdtYmaO+jxJiakTAuOnPKxY+tIFSINKNwB5SiaK6hbqkX9aLJeIyvyu+37pwT9Qac4QMQoedjIfDFsfdpfVhFQ==}
-    engines: {node: '>=22.15'}
+  browserforge-js@2.0.0:
+    engines: {node: '>=20'}
 
   fresh@2.0.0:
     resolution: {integrity: sha512-Rx/WycZ60HOaqLKAi6cHRKKI7zxWbJ31MhntmtwMoaTeF7XFH9hhBp8vITaMidfljRQ6eYWCKkaTK+ykVJHP2A==}
@@ -1592,7 +1591,7 @@ snapshots:
 
   forwarded@0.2.0: {}
 
-  fpgen-js@1.3.0: {}
+  browserforge-js@2.0.0: {}
 
   fresh@2.0.0: {}
 

@@ -17,7 +17,7 @@
  *
  * TypeScript twin of python/camouwolf/src/webgl.py.
  */
-import { type TraceResult, trace } from "fpgen-js";
+import { type TraceResult, trace } from "../../core/src/browserforge-model.js";
 import { FPGEN_OS, isSoftwareRenderer, OS_KEYS } from "./fingerprints.js";
 import { isPlainObject, KeyError, PyFloat, pyStrRepr } from "./pycompat.js";
 
@@ -98,8 +98,8 @@ function limit(entry: unknown): Scalar | Scalar[] | null {
 	}
 	const value: unknown = entry.value;
 	if (entry.type === "Number" && isNumber(value)) {
-		// fpgen-js parses an integer beyond 2**53 (MAX_SERVER_WAIT_TIMEOUT) into
-		// a double; Python's fpgen keeps the recorded digits as an int.
+		// BrowserForge preserves the recorded integer while JavaScript uses a
+		// Number for the launcher's configuration.
 		return typeof value === "number" &&
 			Number.isInteger(value) &&
 			!Number.isSafeInteger(value)

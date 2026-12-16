@@ -122,14 +122,6 @@ class VirtualDisplayNotSupported(VirtualDisplayError):
     ...
 
 
-class FpgenModelError(RuntimeError):
-    """Raised when fpgen's pinned model cannot be installed where fpgen reads it."""
-
-    ...
-
-
-
-
 # The launchers' own errors, raised by the launcher code they share
 # (camoucore.launcher) or by both launchers alike. Each launcher re-exports them
 # from its exceptions module.
