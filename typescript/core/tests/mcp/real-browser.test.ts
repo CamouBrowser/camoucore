@@ -22,7 +22,7 @@ import { events, type LiveEvent } from "./events.js";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LAUNCHER = process.env.CAMOUCORE_MCP_LAUNCHER ?? "";
 
-const PASSWORD = "correct-horse-battery";
+const PASSWORD = "correct-horse-battery-iris";
 
 /** The pages by path; `{other}` is this server's origin under another host name. */
 const PAGES: Record<string, string> = {
@@ -56,6 +56,8 @@ const root = document.getElementById("box").attachShadow({ mode: "closed" });
 root.innerHTML = '<button style="width: 300px; height: 65px">Verify</button>';
 root.querySelector("button").addEventListener("click", () => parent.postMessage("pressed", "*"));
 </script>`,
+	// The secret uppercased as a page under a Turkish identity does, i as İ.
+	"/turkish": `<!doctype html><meta charset="utf-8"><title>Kod</title><p>${PASSWORD.toLocaleUpperCase("tr")}</p>`,
 	// A secret in a plain field, then in the page's text once saved.
 	"/account": `<!doctype html><title>Account</title>
 <label>Recovery phrase <input id="phrase"></label>
@@ -278,6 +280,15 @@ describe.runIf(
 		expect(
 			(await tool("snapshot", { session_id, find: "button" })).snapshot,
 		).toContain('button "Show"');
+		await tool("session_close", { session_id });
+	});
+
+	it("finds a secret the page cases as Turkish does", async () => {
+		const { session_id } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}turkish` });
+		expect(await refusal("screenshot", { session_id })).toContain(
+			"holds a secret",
+		);
 		await tool("session_close", { session_id });
 	});
 

@@ -355,7 +355,7 @@ function fakePage() {
 			mainFrame,
 			...page.childFrames.map((child) => ({
 				url: () => child.url,
-				locator: (selector, options) => ({
+				locator: (_selector, options) => ({
 					elementHandles: async () => [],
 					...query(async () => options?.hasText?.test(child.text ?? "")),
 				}),
