@@ -102,14 +102,21 @@ function screenAndWindow(
 }
 
 function devicesOf(nodes: Record<string, any>): any {
-	if (nodes.devices !== undefined) return nodes.devices;
+	if (nodes.devices != null) return nodes.devices;
 	const observed = nodes.multimediaDevices;
 	if (!observed || typeof observed !== "object") return undefined;
-	return Object.fromEntries(
-		Object.entries(observed)
-			.filter(([, value]) => Array.isArray(value))
-			.map(([name, value]) => [name, (value as any[]).length]),
-	);
+	// Counted by each device's kind (audioinput...), as `devices` is: the groups are named micros,
+	// speakers and webcams.
+	const counts: Record<string, number> = {};
+	for (const value of Object.values(observed)) {
+		if (!Array.isArray(value)) continue;
+		for (const device of value) {
+			const kind =
+				device && typeof device === "object" ? device.kind : undefined;
+			if (kind) counts[kind] = (counts[kind] ?? 0) + 1;
+		}
+	}
+	return counts;
 }
 
 export function toFpgenShape(fingerprint: any): Record<string, any> {

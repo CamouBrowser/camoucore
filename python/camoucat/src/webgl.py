@@ -234,10 +234,11 @@ def recorded_devices(target_os: str, vendor: str, renderer: str) -> List[Dict[st
 
 def _webgl_config(target_os: str, gpu: Dict[str, str], rng: Random) -> Dict[str, Any]:
     gpu_pin = _pin('gpu', gpu)
-    webgl = dict(_choose(rng, _trace('webgl', target_os, (gpu_pin,))))  # the trace is cached: not in place
-    webgl.setdefault('vendor', gpu.get('vendor'))
-    webgl.setdefault('renderer', gpu.get('renderer'))
-    webgl2_values = _trace('webgl2', target_os, (gpu_pin, _pin('webgl', webgl)))
+    recorded = _choose(rng, _trace('webgl', target_os, (gpu_pin,)))
+    # The recorded value is the WebGL2 condition, as in TypeScript; the copy (the trace is cached)
+    # takes the GPU's name where the record has none.
+    webgl = {'vendor': gpu.get('vendor'), 'renderer': gpu.get('renderer'), **recorded}
+    webgl2_values = _trace('webgl2', target_os, (gpu_pin, _pin('webgl', recorded)))
     webgl2 = _choose(rng, webgl2_values) if webgl2_values else {}
     return to_config(webgl, webgl2, target_os)
 
@@ -317,16 +318,6 @@ def sample_webgl_for_screen(
                 f"No GPU fpgen has recorded from Firefox on {target_os} sits beside a "
                 f"{' '.join(v for v in _cpu_pair(cpu)[::-1] if v)} CPU"
             )
-        # A release can carry a GPU whose screen or legacy renderer heuristic
-        # is unknown to the launcher. The BrowserForge network has already
-        # conditioned the device relationship, so keep a recorded hardware GPU
-        # as the final compatible choice.
-        candidates = tuple(
-            result
-            for result in _trace('gpu', target_os)
-            if not is_software_renderer(result.value['renderer'])
-        )
-    if not candidates:
         raise ValueError(f'No recorded {target_os} GPU fits a {width}x{height} screen')
     rng = Random(seed)
     return _webgl_config(target_os, _choose(rng, candidates), rng)

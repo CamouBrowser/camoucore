@@ -43,7 +43,7 @@ Any other MCP client takes the same command:
 ```
 
 The launcher reads its usual environment, so `CAMOUWOLF_EXECUTABLE_PATH` points
-the server at a build of your own. Node.js 22.15 or newer.
+the server at a build of your own. Node.js 20 or newer.
 
 ## Tools
 

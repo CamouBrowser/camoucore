@@ -29,8 +29,8 @@ and `camoucore.camouwolf` are the same modules. camoucore on its own fetches
 the browser camoucore's CI tested it with.
 
 `camouwolf fetch` installs the browser from the
-[CamouBrowser/camouwolf](https://github.com/CamouBrowser/camouwolf) releases, the
-BrowserForge data, the GeoIP database, and the default addon (uBlock Origin Lite,
+[CamouBrowser/camouwolf](https://github.com/CamouBrowser/camouwolf) releases, checks
+the BrowserForge model (it ships inside the `browserforge` package), the GeoIP database, and the default addon (uBlock Origin Lite,
 from the release pinned in `python/camouwolf/src/data/ubo.json`).
 
 The parts that do not depend on the browser engine -- locales, GeoIP, proxy

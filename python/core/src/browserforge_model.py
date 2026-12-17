@@ -91,7 +91,15 @@ def _devices(nodes: Mapping[str, Any]) -> Any:
     observed = nodes.get("multimediaDevices")
     if not isinstance(observed, dict):
         return None
-    return {name: len(value) for name, value in observed.items() if isinstance(value, list)}
+    # Counted by each device's kind (audioinput...), as `devices` is: the groups are named micros,
+    # speakers and webcams.
+    counts: Dict[str, int] = {}
+    for value in observed.values():
+        for device in value if isinstance(value, list) else ():
+            kind = device.get('kind') if isinstance(device, dict) else None
+            if kind:
+                counts[kind] = counts.get(kind, 0) + 1
+    return counts
 
 
 def to_fpgen_shape(fingerprint: Any) -> Dict[str, Any]:

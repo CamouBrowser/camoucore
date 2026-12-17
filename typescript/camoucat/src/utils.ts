@@ -1906,6 +1906,16 @@ async function buildLaunchOptions({
 	if (!i_know_what_im_doing) {
 		warnManualConfig(config);
 	}
+	// Get the Firefox version
+	let ffVersionStr: string;
+	if (ff_version) {
+		ffVersionStr = String(ff_version);
+		LeakWarning.warn(loadWarnings().ff_version, i_know_what_im_doing);
+	} else {
+		ffVersionStr = resolveVerstr(executable_path).split(".")[0];
+	}
+	// Every GPU drawn or checked from here on (the OS for the CPU too) is one this Firefox reports.
+	coherence.setFirefoxMajor(ffVersionStr);
 	if (cpu !== undefined && cpu !== null) {
 		targetOsOption = await osForCpu(cpu, targetOsOption);
 	}
@@ -1971,17 +1981,6 @@ async function buildLaunchOptions({
 		utilsDeps.confirmPaths(addons);
 		config.addons = addons;
 	}
-
-	// Get the Firefox version
-	let ffVersionStr: string;
-	if (ff_version) {
-		ffVersionStr = String(ff_version);
-		LeakWarning.warn(loadWarnings().ff_version, i_know_what_im_doing);
-	} else {
-		ffVersionStr = resolveVerstr(executable_path).split(".")[0];
-	}
-	// Every GPU drawn or checked from here on is one this Firefox reports.
-	coherence.setFirefoxMajor(ffVersionStr);
 
 	// Generate a fingerprint
 	let usedPreset = false;

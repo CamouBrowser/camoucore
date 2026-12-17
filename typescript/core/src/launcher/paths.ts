@@ -19,11 +19,12 @@ export function dataFileLoader(dir: string): <T = any>(file: string) => T {
 
 /**
  * Configure BrowserForge's data directory from the launcher's environment.
+ * Not from <LAUNCHER>_FPGEN_DATA: an fpgen model is not a BrowserForge one.
+ * BrowserForge reads one model per process, so BROWSERFORGE_DATA, when set,
+ * outranks a launcher's own override.
  */
 export function useBrowserForgeDataDir(product: Product): void {
 	const directory =
-		process.env.BROWSERFORGE_DATA ||
-		product.getenv("BROWSERFORGE_DATA") ||
-		product.getenv("FPGEN_DATA");
+		process.env.BROWSERFORGE_DATA || product.getenv("BROWSERFORGE_DATA");
 	if (directory) process.env.BROWSERFORGE_DATA = directory;
 }

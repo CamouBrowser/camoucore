@@ -43,3 +43,21 @@ def test_browserforge_nodes_are_adapted_to_the_launcher_shape():
     assert output['allFonts'] == ['Arial']
     assert output['devices'] == {'audioinput': 1}
     assert output['cpu.arch'] == 'x86'
+    assert output['navigator']['platform'] == 'Win32'
+    assert output['navigator']['hardwareConcurrency'] == 8
+
+
+def test_recorded_media_devices_are_counted_by_kind():
+    device = lambda kind: {'kind': kind, 'label': '', 'groupId': '', 'deviceId': ''}  # noqa: E731
+    fingerprint = SimpleNamespace(
+        nodes={
+            'userAgent': 'Mozilla/5.0',
+            'multimediaDevices': {
+                'micros': [device('audioinput'), device('audioinput')],
+                'webcams': [device('videoinput')],
+                'speakers': [],
+            },
+        }
+    )
+
+    assert to_fpgen_shape(fingerprint)['devices'] == {'audioinput': 2, 'videoinput': 1}

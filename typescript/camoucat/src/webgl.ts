@@ -193,7 +193,7 @@ function backendExtensions(
 	const extensions = [...(BACKEND_EXTENSIONS[targetOs] ?? [])];
 	const desktopGl =
 		targetOs === "lin" &&
-		(webgl.supportedExtensions as string[]).includes("EXT_depth_clamp");
+		((webgl.supportedExtensions ?? []) as string[]).includes("EXT_depth_clamp");
 	if ((targetOs === "win" && hasWebgl2) || desktopGl) {
 		extensions.push(POLYGON_OFFSET_CLAMP, CLIP_CONTROL);
 	}

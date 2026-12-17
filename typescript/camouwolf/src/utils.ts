@@ -15,6 +15,7 @@ import {
 	ensureModel,
 	ValueError as FpgenValueError,
 	InvalidConstraints,
+	RestrictiveConstraints,
 } from "../../core/src/browserforge-model.js";
 import * as cpuAffinity from "../../core/src/cpu_affinity.js";
 import { hasDisplay, largestDisplay } from "../../core/src/display.js";
@@ -1736,6 +1737,8 @@ function noRecordedMachine(err: unknown): boolean {
 		err instanceof ValueError ||
 		err instanceof FpgenValueError ||
 		err instanceof InvalidConstraints ||
+		// A ValueError in Python, where `except ValueError` takes it.
+		err instanceof RestrictiveConstraints ||
 		err instanceof RuntimeError
 	);
 }

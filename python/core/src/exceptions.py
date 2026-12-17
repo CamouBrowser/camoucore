@@ -122,6 +122,13 @@ class VirtualDisplayNotSupported(VirtualDisplayError):
     ...
 
 
+class FpgenModelError(RuntimeError):
+    """Deprecated: fpgen's model is gone, and BrowserForge, which ships its model, never raises this.
+    Kept so code that catches it still imports."""
+
+    ...
+
+
 # The launchers' own errors, raised by the launcher code they share
 # (camoucore.launcher) or by both launchers alike. Each launcher re-exports them
 # from its exceptions module.

@@ -1589,6 +1589,14 @@ def launch_options(
     # Warn the user for manual config settings
     if not i_know_what_im_doing:
         warn_manual_config(config)
+    # Get the Firefox version
+    if ff_version:
+        ff_version_str = str(ff_version)
+        LeakWarning.warn(WARNINGS_DATA['ff_version'], i_know_what_im_doing)
+    else:
+        ff_version_str = resolve_verstr(executable_path).split('.', 1)[0]
+    # Every GPU drawn or checked from here on (the OS for the CPU too) is one this Firefox reports.
+    coherence.set_firefox_major(ff_version_str)
     if cpu is not None:
         os = _os_for_cpu(cpu, os)
     _caller_keys = frozenset(config)
@@ -1644,14 +1652,6 @@ def launch_options(
         confirm_paths(addons)
         config['addons'] = addons
 
-    # Get the Firefox version
-    if ff_version:
-        ff_version_str = str(ff_version)
-        LeakWarning.warn(WARNINGS_DATA['ff_version'], i_know_what_im_doing)
-    else:
-        ff_version_str = resolve_verstr(executable_path).split('.', 1)[0]
-    # Every GPU drawn or checked from here on is one this Firefox reports.
-    coherence.set_firefox_major(ff_version_str)
 
     # Generate a fingerprint
     _used_preset = False

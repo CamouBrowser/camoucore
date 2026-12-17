@@ -22,7 +22,7 @@ describe("Node.js floor", () => {
 		expect(PACKAGE.engines.node.replace(/[>=\s]/g, "")).toBe(NODE_FLOOR);
 	});
 
-	it("names the launcher, the floor and the runtime when node:zlib has no zstd", () => {
+	it("names the launcher, the floor and the runtime below it", () => {
 		expect(() => assertNodeFloor("camoutestfox", {}, "19.20.2")).toThrow(
 			`camoutestfox needs Node.js >= ${NODE_FLOOR}; this is Node.js 19.20.2.`,
 		);

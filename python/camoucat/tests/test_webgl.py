@@ -127,7 +127,7 @@ def test_synthetic_draw_is_a_hardware_gpu_the_os_reports(target_os):
     # A single GPU per OS is its own tell, except where every machine reports
     # one bucket: Firefox before ANGLE_METAL_FROM names each Apple Silicon Mac
     # "Apple M1, or similar", and that is all the data holds for it.
-    assert len(renderers) >= (len(gpus) > 1) + 1
+    assert len(renderers) >= (len({renderer for _, renderer in gpus}) > 1) + 1
 
 
 @pytest.mark.parametrize("target_os", OSES)

@@ -111,6 +111,7 @@ describe("platform matrix", () => {
 describe("the BrowserForge data directory", () => {
 	it("accepts the launcher's BrowserForge override", async () => {
 		const env = path.join(os.tmpdir(), "camoucat-browserforge-data");
+		vi.stubEnv("BROWSERFORGE_DATA", "");
 		vi.stubEnv("CAMOUCAT_BROWSERFORGE_DATA", env);
 		vi.resetModules();
 		await import("../src/paths.js");

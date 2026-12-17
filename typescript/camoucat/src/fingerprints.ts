@@ -31,6 +31,7 @@ import {
 	SOFTWARE_RENDERERS,
 } from "../../core/src/launcher/fingerprints.js";
 import { normalizeLocale } from "../../core/src/locales.js";
+import * as coherence from "./coherence.js";
 import { hardwareCpu, intelMacCores } from "./coherence.js";
 import { LAUNCHER_CONSTANTS, LOCAL_DATA, loadDataFile } from "./paths.js";
 import {
@@ -1678,7 +1679,26 @@ export function targetOsFromPlatform(plat: string): SupportedOS {
  * @param webgl_config The [vendor, renderer] a drawn identity claims, instead
  *   of drawing one.
  */
-export function generateContextFingerprint({
+export function generateContextFingerprint(
+	options: {
+		preset?: Preset | null;
+		os?: string | null;
+		ff_version?: string | null;
+		webrtc_ip?: string | null;
+		timezone?: string | null;
+		locale?: string | null;
+		config_overrides?: Config | null;
+		webgl_config?: [string, string] | null;
+	} = {},
+): ContextFingerprint {
+	// The GPU strings depend on the Firefox release (ANGLE Metal on macOS from 160): a context draws
+	// them for its own, as a launch does.
+	return coherence.withFirefoxRelease(options.ff_version ?? null, () =>
+		contextFingerprint(options),
+	);
+}
+
+function contextFingerprint({
 	preset,
 	os,
 	ff_version,

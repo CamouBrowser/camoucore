@@ -43,7 +43,8 @@ PRESET_FILES = (
     SRC / 'fingerprint-presets-v150.json',
 )
 OS_KEY = {'macos': 'mac', 'windows': 'win', 'linux': 'lin'}
-# The Firefox version only decides the UA rewrite, which no rule reads.
+# The Firefox the presets are checked for: it decides the UA rewrite, and which GPU strings
+# (ANGLE Metal on macOS from 160) the GPU rules accept.
 FF_VERSION = '152'
 
 

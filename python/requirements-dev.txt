@@ -5,4 +5,5 @@ pytest-timeout>=2.3
 pytest-asyncio>=0.21
 psutil>=5.9
 PyYAML>=6.0
-orjson>=3.9
+# The goldens record this release's float text, which orjson has changed between releases.
+orjson==3.13.0
