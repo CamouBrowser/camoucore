@@ -1251,6 +1251,7 @@ describe("camoucore-mcp tools", () => {
 		};
 		const { response, close } = await pausedEvents(`${live_view}/events`);
 		await until(() => pageCalls("screenshot").length >= 6);
+		const taken = pageCalls("screenshot").length;
 		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
 		// The second read since finds the password, and the live view says so
 		// before the third: all while the viewer is behind.
@@ -1267,6 +1268,10 @@ describe("camoucore-mcp tools", () => {
 		});
 		response.resume();
 		await until(() => text.includes("event: hidden"));
+		// Of the frames taken before it, only those sent before the viewer fell
+		// behind arrive: each taken since was dropped, not queued for it.
+		const sent = text.slice(0, text.indexOf("event: hidden"));
+		expect(sent.split("event: frame").length - 1).toBeLessThan(taken - 1);
 		close();
 	});
 
