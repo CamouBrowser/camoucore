@@ -62,8 +62,8 @@ export const page = {
 	 */
 	clickNavigates: undefined,
 	/**
-	 * The page's other frames: each with its URL and its box on the page, or
-	 * none for one that is not laid out.
+	 * The page's other frames: each with its URL, its box on the page (or none
+	 * for one that is not laid out), and the text it draws, in no field.
 	 */
 	childFrames: [],
 	/** Where humanize last put the pointer, in CSS px of the viewport. */
@@ -355,7 +355,12 @@ function fakePage() {
 			mainFrame,
 			...page.childFrames.map((child) => ({
 				url: () => child.url,
-				locator: () => ({ elementHandles: async () => [] }),
+				locator: (selector, options) => ({
+					elementHandles: async () => [],
+					...query(async () => options?.hasText?.test(child.text ?? "")),
+				}),
+				getByPlaceholder: () => query(async () => false),
+				getByAltText: () => query(async () => false),
 				frameElement: async () => ({
 					boundingBox: async () => child.box,
 					dispose: async () => {},

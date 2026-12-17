@@ -295,6 +295,24 @@ describe("camoucore-mcp tools", () => {
 		).not.toHaveProperty("frames");
 	});
 
+	it("finds a secret drawn in any of the page's frames", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { password: "hunter22" } }) },
+		);
+		const session_id = await open(mcp);
+		fake.page.childFrames = [
+			{
+				url: "https://pay.example/",
+				box: { x: 0, y: 0, width: 300, height: 65 },
+				text: "Your code is hunter22",
+			},
+		];
+		expect(
+			(await mcp.tool("screenshot", { session_id })).json.message,
+		).toContain("holds a secret");
+	});
+
 	it("clicks a point of the viewport, for what has no ref", async () => {
 		const mcp = await connect();
 		const session_id = await open(mcp);
