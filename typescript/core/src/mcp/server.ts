@@ -889,9 +889,16 @@ export function createServer(
 		};
 	}
 
-	/** Clicks `target`, and shows the press in the live view, where the pointer is. */
-	async function click(session: Session, target: Locator): Promise<void> {
-		await target.click();
+	/**
+	 * Clicks `target`, an element or a point of the viewport, and shows the press
+	 * in the live view, where the pointer is.
+	 */
+	async function click(
+		session: Session,
+		target: Locator | { x: number; y: number },
+	): Promise<void> {
+		if ("x" in target) await session.page.mouse.click(target.x, target.y);
+		else await target.click();
 		view?.press(session.id);
 	}
 
@@ -1217,7 +1224,7 @@ export function createServer(
 		},
 		onSession(
 			async (session, args: { session_id: string; x: number; y: number }) => {
-				await session.page.mouse.click(args.x, args.y);
+				await settled(session.page, () => click(session, args));
 				return answer({
 					clicked: { x: args.x, y: args.y },
 					url: session.page.url(),

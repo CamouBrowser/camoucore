@@ -319,6 +319,10 @@ describe.runIf(
 
 		await tool("navigate", { session_id, url: `${url}account` });
 		const { snapshot } = await tool("snapshot", { session_id });
+		// The account page's first frame: frames of the toggle may still be queued.
+		await stream.until(
+			(event) => event.event === "url" && event.data === `${url}account`,
+		);
 		await stream.until(frame);
 		// Nothing while it goes in, key by key, to a field that shows it: the
 		// field holds only part of it until the last key.

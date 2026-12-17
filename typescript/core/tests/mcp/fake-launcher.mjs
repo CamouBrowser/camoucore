@@ -174,6 +174,11 @@ function fakePage() {
 			}, after),
 		);
 	};
+	/** A click, by ref or at a point, which starts page.clickNavigates. */
+	const clicked = () => {
+		const navigation = page.clickNavigates;
+		if (navigation) setTimeout(() => startNavigation(navigation), 10);
+	};
 	const field = { "aria-ref=user": "user", "aria-ref=pass": "pass" };
 	const locator = (selector) => {
 		const act = (action) => async (argument) => {
@@ -228,8 +233,7 @@ function fakePage() {
 			},
 			click: async (argument) => {
 				await act("click")(argument);
-				const navigation = page.clickNavigates;
-				if (navigation) setTimeout(() => startNavigation(navigation), 10);
+				clicked();
 			},
 			hover: act("hover"),
 			pressSequentially: async (text) => {
@@ -301,7 +305,12 @@ function fakePage() {
 		},
 		mouse: {
 			wheel: async (x, y) => note({ action: "wheel", x, y }),
-			click: async (x, y) => note({ action: "mouseClick", x, y }),
+			// Humanize moves the pointer to the point before it presses.
+			click: async (x, y) => {
+				note({ action: "mouseClick", x, y });
+				page.cursor = { x, y };
+				clicked();
+			},
 		},
 		keyboard: {
 			press: async (key) => {

@@ -239,7 +239,12 @@ describe("camoucore-mcp tools", () => {
 			clicked: "e2",
 			url: "https://example.com/next",
 		});
+		fake.page.clickNavigates = { to: "https://example.com/last", after: 1500 };
+		expect(
+			(await mcp.tool("click_at", { session_id, x: 58, y: 270 })).json,
+		).toEqual({ clicked: { x: 58, y: 270 }, url: "https://example.com/last" });
 		expect(pageCalls("waitForLoadState")).toEqual([
+			{ action: "waitForLoadState", state: "load" },
 			{ action: "waitForLoadState", state: "load" },
 		]);
 	});
@@ -1402,11 +1407,18 @@ describe("camoucore-mcp tools", () => {
 		});
 		// Pressed where the pointer was, which was sent first.
 		expect(seen.slice(-2)).toEqual(["pointer 56 78", "press"]);
+		// A point, pressed where humanize moved the pointer.
+		await mcp.tool("click_at", { session_id, x: 90, y: 12 });
+		await stream.until((event) => {
+			seen.push(`${event.event} ${event.data}`.trim());
+			return event.event === "press";
+		});
+		expect(seen.slice(-2)).toEqual(["pointer 90 12", "press"]);
 
 		const arrived = await events(`${live_view}/events`);
 		expect(await arrived.until((event) => event.event === "pointer")).toEqual({
 			event: "pointer",
-			data: "56 78",
+			data: "90 12",
 		});
 		arrived.close();
 		stream.close();
