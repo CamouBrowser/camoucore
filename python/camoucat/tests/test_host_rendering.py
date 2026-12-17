@@ -27,15 +27,16 @@ from camoucore.camoucat.host_rendering import (
     host_gpu,
     set_webgpu,
 )
+from recorded_gpus import intel_mac_gpu
 
 HOST_GPU = ("AMD", "Radeon HD 3200 Graphics, or similar")
-OTHER_GPU = ("NVIDIA Corporation", "GeForce GTX 980, or similar")
+OTHER_GPU = ("NVIDIA Corporation", "NVIDIA GeForce GTX 980, or similar")
 SOFTWARE_GPU = ("Mesa", "llvmpipe, or similar")
 UNRECORDED_GPU = ("AMD", "Radeon Unrecorded, or similar")
 WINDOWS_GPU = ("Google Inc. (NVIDIA)", "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar")
 WINDOWS_SOFTWARE_GPU = (
     "Google Inc. (Microsoft)",
-    "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0), or similar",
+    "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0), or similar",
 )
 
 
@@ -250,11 +251,10 @@ class TestWebGpu:
 
         assert webgpu(options) == (False, False)
 
-    @pytest.mark.parametrize(
-        "gpu, exposed",
-        [(("Apple", "Apple M1, or similar"), True), (("Intel Inc.", "Intel(R) HD Graphics, or similar"), False)],
-    )
+    @pytest.mark.parametrize("gpu, exposed", [(("Apple", "Apple M1, or similar"), True), ("intel", False)])
     def test_macos_has_navigator_gpu_on_apple_silicon_only(self, gpu, exposed):
+        if gpu == "intel":
+            gpu = intel_mac_gpu()
         with on_host(HOST_GPU):
             options, _ = launch(os="macos", webgl_config=gpu)
 

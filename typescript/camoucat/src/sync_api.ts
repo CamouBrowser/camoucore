@@ -9,13 +9,13 @@
  * launch lock (async_api), and virtual-display teardown.
  */
 
-import { ensureModel } from "fpgen-js";
 import {
 	type Browser,
 	type BrowserContext,
 	type BrowserType,
 	firefox,
 } from "playwright-core";
+import { ensureModel } from "../../core/src/browserforge-model.js";
 import * as cpuAffinity from "../../core/src/cpu_affinity.js";
 import {
 	type ProxyConfig,

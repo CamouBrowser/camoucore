@@ -1,12 +1,11 @@
 /**
- * A launcher's data files and its fpgen model directory, for its paths.ts:
+ * A launcher's data files and its BrowserForge data directory, for its paths.ts:
  * that module is a leaf of the launcher's module graph (pkgman.ts and
  * multiversion.ts import each other, and both need these values while they
  * are still being evaluated), so it binds them with the functions here.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { setModelDir } from "fpgen-js";
 import { parse as parseYaml } from "yaml";
 import type { Product } from "../product.js";
 
@@ -19,11 +18,13 @@ export function dataFileLoader(dir: string): <T = any>(file: string) => T {
 }
 
 /**
- * Keep the launcher's fpgen model in its cache, beside the browsers, unless
- * <NAME>_FPGEN_DATA names another directory.
+ * Configure BrowserForge's data directory from the launcher's environment.
+ * Not from <LAUNCHER>_FPGEN_DATA: an fpgen model is not a BrowserForge one.
+ * BrowserForge reads one model per process, so BROWSERFORGE_DATA, when set,
+ * outranks a launcher's own override.
  */
-export function useFpgenModelDir(product: Product): void {
-	setModelDir(
-		product.getenv("FPGEN_DATA") || path.join(product.cacheDir, "fpgen"),
-	);
+export function useBrowserForgeDataDir(product: Product): void {
+	const directory =
+		process.env.BROWSERFORGE_DATA || product.getenv("BROWSERFORGE_DATA");
+	if (directory) process.env.BROWSERFORGE_DATA = directory;
 }

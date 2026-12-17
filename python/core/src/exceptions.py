@@ -123,11 +123,10 @@ class VirtualDisplayNotSupported(VirtualDisplayError):
 
 
 class FpgenModelError(RuntimeError):
-    """Raised when fpgen's pinned model cannot be installed where fpgen reads it."""
+    """Deprecated: fpgen's model is gone, and BrowserForge, which ships its model, never raises this.
+    Kept so code that catches it still imports."""
 
     ...
-
-
 
 
 # The launchers' own errors, raised by the launcher code they share

@@ -11,7 +11,7 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 from camoucore.compact_json import dumps
 from ._warnings import WARNINGS_DATA, FallbackWarning, _warn_from_caller
-from .coherence import hardware_cpu, intel_mac_cores
+from .coherence import firefox_release, hardware_cpu, intel_mac_cores
 from camoucore.ip import valid_ipv4, validate_ip
 from camoucore.launcher.fingerprints import (  # noqa: F401 -- part of this module's API
     MODERN_SCREEN_FLOOR,
@@ -1487,6 +1487,18 @@ def generate_context_fingerprint(
         webgl_config: The (vendor, renderer) a drawn identity claims, instead of
             drawing one.
     """
+    # The GPU strings depend on the Firefox release (ANGLE Metal on macOS from 160): a context draws
+    # them for its own, as a launch does.
+    with firefox_release(ff_version):
+        return _context_fingerprint(preset, os, ff_version, webrtc_ip, timezone, locale, config_overrides,
+                                    webgl_config)
+
+
+def _context_fingerprint(
+    preset: Optional[Dict], os: Optional[str], ff_version: Optional[str], webrtc_ip: Optional[str],
+    timezone: Optional[str], locale: Optional[str], config_overrides: Optional[Dict[str, Any]],
+    webgl_config: Optional[Tuple[str, str]],
+) -> Dict[str, Any]:
     if preset is not None:
         # Use real fingerprint preset
         config = from_preset(preset, ff_version)
@@ -1715,13 +1727,15 @@ def generate_fingerprint(
             resolved = [_FPGEN_OS[str(n).lower()] for n in names]
         except KeyError as exc:
             raise ValueError(f'Unknown OS for fingerprint generation: {exc.args[0]!r}') from None
-        # fpgen takes one value or a predicate, not a list of alternatives.
-        conditions['os'] = resolved[0] if len(resolved) == 1 else (lambda v: v in set(resolved))
+        # BrowserForge takes a list of alternatives.
+        conditions['os'] = resolved[0] if len(resolved) == 1 else resolved
     screen_conditions = screen.as_conditions() if screen is not None else {}
     try:
         fingerprint = _generator().generate(browser='Firefox', **conditions, **screen_conditions)
     except Exception as exc:  # fpgen.exceptions.InvalidConstraints
-        if not screen_conditions or type(exc).__name__ != 'InvalidConstraints':
+        # BrowserForge: InvalidConstraints when the bound fits no screen it records,
+        # RestrictiveConstraints when none fits beside the other conditions.
+        if not screen_conditions or type(exc).__name__ not in ('InvalidConstraints', 'RestrictiveConstraints'):
             raise
         # The screen bound is best-effort: a display the model has nothing to
         # fit (a 1x1 Xvfb, a small panel) must not stop generation, and

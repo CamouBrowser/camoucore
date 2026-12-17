@@ -6,7 +6,7 @@ launchers built on it, and, on npm, an MCP server.
 
 | Python | npm | What it is |
 |---|---|---|
-| `camoucore` | `camoucore` | The core: product and engine, locales, GeoIP, proxies, the fpgen model pin, virtual displays, passthrough, the defaults file, telemetry. [Its README](python/README.md) lists the modules. |
+| `camoucore` | `camoucore` | The core: product and engine, locales, GeoIP, proxies, the BrowserForge data distribution, virtual displays, passthrough, the defaults file, telemetry. [Its README](python/README.md) lists the modules. |
 | `camoucore.camoucat` | `camoucore/camoucat` | The launcher for Camoucat (formerly Camoufox), an anti-detect Firefox. [Its reference](python/camoucat/docs/README.md) lists every launch option; [the npm one](typescript/camoucat/docs/README.md) covers the TypeScript API. |
 | `camoucore.camoufox` | `camoucore/camoufox` | Camoucat under its old name: the same modules, not a copy, with a warning naming `camoucat`. |
 | `camoucore.camouwolf` | `camoucore/camouwolf` | The launcher for Camouwolf, an anti-detect Chromium. [Its reference](python/camouwolf/docs/README.md) covers every launch option. |
@@ -31,7 +31,7 @@ belongs in that browser's repository
 
 ## Development
 
-Python 3.11 to 3.14, Node 22.15 or newer, pnpm 10 (`corepack enable`).
+Python 3.11 to 3.14, Node 20 or newer, pnpm 10 (`corepack enable`).
 
 ```bash
 # Python: the package, editable; one pytest run per suite

@@ -17,15 +17,15 @@ importers:
       adm-zip:
         specifier: ^0.6.1
         version: 0.6.1
+      browserforge-js:
+        specifier: 2.0.1
+        version: 2.0.1
       cli-progress:
         specifier: ^3.12.0
         version: 3.12.0
       commander:
         specifier: ^14.0.0
         version: 14.0.3
-      fpgen-js:
-        specifier: 1.3.0
-        version: 1.3.0
       impit:
         specifier: ^0.14.1
         version: 0.14.9
@@ -392,6 +392,10 @@ packages:
     resolution: {integrity: sha512-Vh3dmFbc4wZeox7M9I/0L9GfFd83Su4+yCck/OF9Gi/P/dAHn0RT7X4K9R7gMNMhDck3DvhR6QXsnQdjjgwNvQ==}
     engines: {node: 20 || >=22}
 
+  browserforge-js@2.0.1:
+    resolution: {integrity: sha512-ECihunJvjcHY/txd6CKC4cfjNKvX88oY8OeUVDSHf1MqxH6bSVXezUMdigLOgX1ZY6EkFd7IJPCf8IXdJFy6OQ==}
+    engines: {node: '>=20'}
+
   bytes@3.1.2:
     resolution: {integrity: sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==}
     engines: {node: '>= 0.8'}
@@ -554,10 +558,6 @@ packages:
   forwarded@0.2.0:
     resolution: {integrity: sha512-buRG0fpBtRHSTCOASe6hD258tEubFoRLb4ZNA6NxMVHNw2gOcwHo9wyablzMzOA5z9xA9L1KNjk/Nt6MT9aYow==}
     engines: {node: '>= 0.6'}
-
-  fpgen-js@1.3.0:
-    resolution: {integrity: sha512-cdtYmaO+jxJiakTAuOnPKxY+tIFSINKNwB5SiaK6hbqkX9aLJeIyvyu+37pwT9Qac4QMQoedjIfDFsfdpfVhFQ==}
-    engines: {node: '>=22.15'}
 
   fresh@2.0.0:
     resolution: {integrity: sha512-Rx/WycZ60HOaqLKAi6cHRKKI7zxWbJ31MhntmtwMoaTeF7XFH9hhBp8vITaMidfljRQ6eYWCKkaTK+ykVJHP2A==}
@@ -1437,6 +1437,8 @@ snapshots:
     dependencies:
       balanced-match: 4.0.4
 
+  browserforge-js@2.0.1: {}
+
   bytes@3.1.2: {}
 
   call-bind-apply-helpers@1.0.2:
@@ -1591,8 +1593,6 @@ snapshots:
       - supports-color
 
   forwarded@0.2.0: {}
-
-  fpgen-js@1.3.0: {}
 
   fresh@2.0.0: {}
 

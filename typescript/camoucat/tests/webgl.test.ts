@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { gpuFitsOs } from "../src/coherence.js";
+import { gpuFitsOs, withFirefoxRelease } from "../src/coherence.js";
 import {
 	generateContextFingerprint,
 	gpuScreenIsPlausible,
@@ -26,6 +26,7 @@ import {
 } from "../src/webgl.js";
 import { MODEL } from "./fpgen-setup.js";
 import { prerequisite } from "./prereq.js";
+import { intelMacGpus, TEST_FIREFOX } from "./recorded-gpus.js";
 
 const OSES = ["win", "mac", "lin"] as const;
 const SEEDS = Array.from({ length: 300 }, (_, i) => i);
@@ -35,7 +36,7 @@ const GTX_980_LINUX = [
 ] as const;
 const BASIC_RENDER_DRIVER = [
 	"Google Inc. (Microsoft)",
-	"ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0), or similar",
+	"ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0), or similar",
 ] as const;
 // Limits WebGL1 and WebGL2 read from the same device.
 const SHARED_LIMITS = [
@@ -54,6 +55,19 @@ const SHARED_LIMITS = [
 const GTX_980_FIXTURE = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
 	"../../../python/camoucat/tests/data/webgl-gtx980-linux.json",
+);
+// getParameter names whose value is context state with a defined initial
+// value, not a property of the GPU (Python: _GL_STATE).
+const GL_STATE = new Set(
+	[
+		2849, 2884, 2885, 2886, 2928, 2929, 2930, 2931, 2932, 2960, 2961, 2962,
+		2963, 2964, 2965, 2966, 2967, 2968, 2978, 3024, 3042, 3074, 3088, 3089,
+		3106, 3107, 3314, 3315, 3316, 3317, 3330, 3331, 3332, 3333, 10752, 32773,
+		32777, 32823, 32824, 32877, 32878, 32926, 32928, 32938, 32939, 32968, 32969,
+		32970, 32971, 33170, 34016, 34816, 34817, 34818, 34819, 34853, 34854, 34855,
+		34856, 34857, 34858, 34859, 34860, 34877, 35723, 35738, 35739, 35977, 36003,
+		36004, 36005, 36387, 36388, 37440, 37441, 37443,
+	].map(String),
 );
 const PROPERTIES = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
@@ -112,9 +126,16 @@ describe.skipIf(!MODEL.ok)("webgl (test_webgl.py)", () => {
 		expect(Object.keys(fresh).sort()).toEqual(Object.keys(old).sort());
 		for (const key of Object.keys(old)) {
 			if (key.endsWith(":parameters")) {
+				// BrowserForge's recordings read the device's limits, not the GL
+				// state every context starts in: the browser reports the spec's
+				// defaults for those on every GPU.
 				for (const [pname, value] of Object.entries(old[key])) {
 					if (value === null || pname === "37445" || pname === "37446")
 						continue;
+					if (fresh[key][pname] == null) {
+						expect(GL_STATE, `${key} ${pname} unrecorded`).toContain(pname);
+						continue;
+					}
 					expect(fresh[key][pname], `${key} ${pname}`).toEqual(value);
 				}
 			} else {
@@ -152,29 +173,42 @@ describe.skipIf(!MODEL.ok)("webgl (test_webgl.py)", () => {
 	it.each(
 		OSES,
 	)("a synthetic %s draw is a hardware GPU the OS reports", (os) => {
-		const renderers = new Set(
-			SEEDS.map(
-				(s) => sampleWebglForScreen(os, 1920, 1080, s)["webGl:renderer"],
-			),
+		// One release: Firefox 160 renamed every macOS GPU, so the data holds both forms.
+		const renderers = withFirefoxRelease(
+			TEST_FIREFOX,
+			() =>
+				new Set(
+					SEEDS.map(
+						(s) => sampleWebglForScreen(os, 1920, 1080, s)["webGl:renderer"],
+					),
+				),
 		);
 		for (const renderer of renderers) {
 			expect(isSoftwareRenderer(renderer), renderer).toBe(false);
 			expect(renderer).not.toBe("Mozilla");
 			expect(gpuFitsOs(renderer, os), renderer).toBe(true);
 		}
-		// A single GPU per OS is its own tell.
-		expect(renderers.size).toBeGreaterThanOrEqual(2);
+		// A single GPU per OS is its own tell, except where every machine
+		// reports one bucket: Firefox before ANGLE_METAL_FROM names each Apple
+		// Silicon Mac "Apple M1, or similar", and that is all the data holds.
+		const gpus = withFirefoxRelease(TEST_FIREFOX, () => firefoxGpus(os));
+		expect(renderers.size).toBeGreaterThanOrEqual(gpus.length > 1 ? 2 : 1);
 	});
 
-	it("every Intel Mac bucket is drawn", () => {
-		// fpgen model-2/2026 records each at 1.1% of Firefox on macOS.
-		const drawn = new Set(
-			SEEDS.map(
-				(s) => sampleWebglForScreen("mac", 2560, 1440, s)["webGl:renderer"],
-			),
+	it("every Intel Mac bucket is drawn", ({ skip }) => {
+		const intel = intelMacGpus();
+		if (!intel.length)
+			return skip("the model records no Intel Mac GPU for Firefox 150");
+		const drawn = withFirefoxRelease(
+			TEST_FIREFOX,
+			() =>
+				new Set(
+					SEEDS.map(
+						(s) => sampleWebglForScreen("mac", 2560, 1440, s)["webGl:renderer"],
+					),
+				),
 		);
-		expect(drawn).toContain("Intel(R) HD Graphics 400, or similar");
-		expect(drawn).toContain("Radeon R9 200 Series, or similar");
+		for (const [, renderer] of intel) expect(drawn).toContain(renderer);
 	});
 
 	it("no Intel Mac behind a notched panel", () => {
@@ -217,13 +251,17 @@ describe.skipIf(!MODEL.ok)("webgl (test_webgl.py)", () => {
 	});
 
 	it("the GPU is pinned by vendor and renderer", () => {
-		// "Mesa" and "AMD" both report this renderer on Linux.
-		for (let seed = 0; seed < 40; seed++) {
-			expect(
-				webglForGpu("lin", "Mesa", "Radeon HD 3200 Graphics, or similar", seed)[
-					"webGl:vendor"
-				],
-			).toBe("Mesa");
+		// Two vendors can report one renderer ("Mesa" and "AMD" Radeon HD 3200
+		// on Linux). A condition matching the renderer alone mixed their
+		// devices, so every recorded pair has to come back with its own vendor.
+		for (const os of OSES) {
+			for (const [vendor, renderer] of firefoxGpus(os)) {
+				for (let seed = 0; seed < 5; seed++) {
+					expect(webglForGpu(os, vendor, renderer, seed)["webGl:vendor"]).toBe(
+						vendor,
+					);
+				}
+			}
 		}
 	});
 

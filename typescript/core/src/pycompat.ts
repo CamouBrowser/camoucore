@@ -188,7 +188,7 @@ export function parsePyJson(text: string): any {
 		if (!isFloat) {
 			return Number.isSafeInteger(value) ? value : BigInt(src);
 		}
-		return Number.isSafeInteger(value) ? new PyFloat(value) : value;
+		return Number.isInteger(value) ? new PyFloat(value) : value;
 	} as any);
 }
 

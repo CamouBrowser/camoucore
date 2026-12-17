@@ -33,10 +33,14 @@ const {
 type Gpu = import("../src/host_rendering.js").Gpu;
 // Imported after launch-host, which has to set the cache directory first.
 const { MODEL } = await import("./fpgen-setup.js");
+const { intelMacGpu } = await import("./recorded-gpus.js");
 
 const deps = utils.utilsDeps;
 const HOST_GPU: Gpu = ["AMD", "Radeon HD 3200 Graphics, or similar"];
-const OTHER_GPU: Gpu = ["NVIDIA Corporation", "GeForce GTX 980, or similar"];
+const OTHER_GPU: Gpu = [
+	"NVIDIA Corporation",
+	"NVIDIA GeForce GTX 980, or similar",
+];
 const SOFTWARE_GPU: Gpu = ["Mesa", "llvmpipe, or similar"];
 const UNRECORDED_GPU: Gpu = ["AMD", "Radeon Unrecorded, or similar"];
 const WINDOWS_GPU: Gpu = [
@@ -45,7 +49,7 @@ const WINDOWS_GPU: Gpu = [
 ];
 const WINDOWS_SOFTWARE_GPU: Gpu = [
 	"Google Inc. (Microsoft)",
-	"ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0), or similar",
+	"ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0), or similar",
 ];
 
 afterEach(() => {
@@ -331,10 +335,15 @@ describe.skipIf(!MODEL.ok)("WebGPU", () => {
 		expect(webgpu(options)).toEqual([false, false]);
 	});
 
-	it.each([
+	it.for([
 		[["Apple", "Apple M1, or similar"] as Gpu, true],
-		[["Intel Inc.", "Intel(R) HD Graphics, or similar"] as Gpu, false],
-	])("macOS has navigator.gpu on Apple Silicon only (%j)", async (gpu, exposed) => {
+		["intel" as const, false],
+	] as const)("macOS has navigator.gpu on Apple Silicon only (%j)", async ([
+		pinned,
+		exposed,
+	], { skip }) => {
+		const gpu = pinned === "intel" ? intelMacGpu() : pinned;
+		if (!gpu) return skip("the model records no Intel Mac GPU for Firefox 150");
 		onHost(HOST_GPU);
 		const { options } = await launch({ os: "macos", webgl_config: gpu });
 

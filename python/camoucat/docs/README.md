@@ -486,7 +486,7 @@ From the root of [camoucore](https://github.com/CamouBrowser/camoucore):
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r python/requirements-dev.txt -e 'python[geoip]'
-.venv/bin/python python/core/scripts/pin-fpgen-model.py
+.venv/bin/python -c 'from camoucore.browserforge_model import ensure_browserforge_data; ensure_browserforge_data()'
 cd python && ../.venv/bin/python -m pytest camoucat/tests
 ```
 

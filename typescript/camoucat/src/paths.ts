@@ -7,7 +7,7 @@
 import { localData } from "../../core/src/data.js";
 import {
 	dataFileLoader,
-	useFpgenModelDir,
+	useBrowserForgeDataDir,
 } from "../../core/src/launcher/paths.js";
 import { PRODUCT } from "./product.js";
 
@@ -92,7 +92,7 @@ export const HEADLESS_DESKTOP: Readonly<{
 	lin: { prefs: Record<string, string | number | boolean> };
 }> = loadDataFile("headless-desktop.json");
 
-useFpgenModelDir(PRODUCT);
+useBrowserForgeDataDir(PRODUCT);
 
 export { OS_ARCH_MATRIX } from "../../core/src/launcher/pkgman.js";
 

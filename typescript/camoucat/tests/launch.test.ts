@@ -47,6 +47,7 @@ const paths = await import("../src/paths.js");
 
 // Imported after launch-host, which has to set the cache directory first.
 const { MODEL } = await import("./fpgen-setup.js");
+const { intelMacGpu } = await import("./recorded-gpus.js");
 
 const deps = utils.utilsDeps;
 // The real disk probe, captured before any test stubs it.
@@ -1671,7 +1672,12 @@ describe.skipIf(!MODEL.ok)(
 			]);
 		});
 
-		it("a preset GPU survives a host core count no Mac with it reports (test_coherence.py)", async () => {
+		it("a preset GPU survives a host core count no Mac with it reports (test_coherence.py)", async ({
+			skip,
+		}) => {
+			const intel = intelMacGpu();
+			if (!intel)
+				return skip("the model records no Intel Mac GPU for Firefox 150");
 			// The launch replaces the preset's cores with the host's after the
 			// preset's GPU is read. On a host whose count no Intel iGPU Mac
 			// reports, the count is the value that yields (16 is the most such a
@@ -1690,8 +1696,8 @@ describe.skipIf(!MODEL.ok)(
 				},
 				webgl: {
 					...base.webgl,
-					unmaskedVendor: "Intel Inc.",
-					unmaskedRenderer: "Intel(R) HD Graphics 400, or similar",
+					unmaskedVendor: intel[0],
+					unmaskedRenderer: intel[1],
 				},
 			};
 			deps.fixHardwareConcurrency = (config, canPin, _host, targetOs) =>
@@ -1740,7 +1746,7 @@ describe.skipIf(!MODEL.ok)(
 				executable_path: BUNDLE_EXE,
 				webgl_config: [
 					"Google Inc. (Microsoft)",
-					"ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0), or similar",
+					"ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0), or similar",
 				],
 			});
 			expect(options.firefoxUserPrefs["webgl.enable-webgl2"]).toBe(false);
@@ -1933,7 +1939,7 @@ describe("test_caller_config_kept", () => {
 			`LEAK: config sets ${key}`,
 		);
 
-	it("keeps an incoherent caller value and warns", async () => {
+	it("keeps an incoherent caller value and warns", async ({ skip }) => {
 		const depth = await launchMac(
 			{ ...MAC, "screen.colorDepth": 24 },
 			"screen.colorDepth",
@@ -1948,9 +1954,12 @@ describe("test_caller_config_kept", () => {
 		expect(dpr.config["window.devicePixelRatio"]).toBe(1.5);
 		expect(dpr.warned).toBe(true);
 		// An Intel Mac GPU behind a notched panel only Apple Silicon Macs have.
-		const intel = "Intel(R) HD Graphics 400, or similar";
+		const recorded = intelMacGpu();
+		if (!recorded)
+			return skip("the model records no Intel Mac GPU for Firefox 150");
+		const [vendor, intel] = recorded;
 		const gpu = await launchMac(
-			{ ...MAC, "webGl:vendor": "Intel Inc.", "webGl:renderer": intel },
+			{ ...MAC, "webGl:vendor": vendor, "webGl:renderer": intel },
 			"webGl:renderer",
 		);
 		expect(gpu.config["webGl:renderer"]).toBe(intel);

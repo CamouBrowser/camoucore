@@ -10,8 +10,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { inspect } from "node:util";
-import { ensureModel } from "fpgen-js";
 import { UAParser } from "ua-parser-js";
+import { ensureModel } from "../../core/src/browserforge-model.js";
 import * as cpuAffinity from "../../core/src/cpu_affinity.js";
 import { hasDisplay, largestDisplay } from "../../core/src/display.js";
 import {
@@ -1780,7 +1780,8 @@ export interface LaunchOptions {
 export async function launchOptions(
 	options: LaunchOptions = {},
 ): Promise<Record<string, any>> {
-	return buildLaunchOptions(options);
+	// buildLaunchOptions names its Firefox (setFirefoxMajor) for every GPU it draws or checks.
+	return coherence.withFirefoxRelease(null, () => buildLaunchOptions(options));
 }
 
 async function buildLaunchOptions({
@@ -1905,6 +1906,16 @@ async function buildLaunchOptions({
 	if (!i_know_what_im_doing) {
 		warnManualConfig(config);
 	}
+	// Get the Firefox version
+	let ffVersionStr: string;
+	if (ff_version) {
+		ffVersionStr = String(ff_version);
+		LeakWarning.warn(loadWarnings().ff_version, i_know_what_im_doing);
+	} else {
+		ffVersionStr = resolveVerstr(executable_path).split(".")[0];
+	}
+	// Every GPU drawn or checked from here on (the OS for the CPU too) is one this Firefox reports.
+	coherence.setFirefoxMajor(ffVersionStr);
 	if (cpu !== undefined && cpu !== null) {
 		targetOsOption = await osForCpu(cpu, targetOsOption);
 	}
@@ -1969,15 +1980,6 @@ async function buildLaunchOptions({
 	if (addons.length) {
 		utilsDeps.confirmPaths(addons);
 		config.addons = addons;
-	}
-
-	// Get the Firefox version
-	let ffVersionStr: string;
-	if (ff_version) {
-		ffVersionStr = String(ff_version);
-		LeakWarning.warn(loadWarnings().ff_version, i_know_what_im_doing);
-	} else {
-		ffVersionStr = resolveVerstr(executable_path).split(".")[0];
 	}
 
 	// Generate a fingerprint

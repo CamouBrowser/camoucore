@@ -62,9 +62,9 @@ vi.mock("../src/geolocation.js", async (load) => {
 	};
 });
 
-vi.mock("fpgen-js", async (load) => ({
-	...(await load<typeof import("fpgen-js")>()),
-	ensureModel: async () => {
+vi.mock("../src/browserforge-model.js", async (load) => ({
+	...(await load<typeof import("../src/browserforge-model.js")>()),
+	ensureModel: () => {
 		state.modelFetched = true;
 	},
 }));

@@ -1,6 +1,4 @@
-"""
-Downloading and unpacking release assets: browsers, the fpgen model, GeoIP databases.
-"""
+"""Downloading and verifying browser and GeoIP release assets."""
 
 import hashlib
 import os

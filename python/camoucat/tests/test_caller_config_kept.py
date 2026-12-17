@@ -12,6 +12,7 @@ from camoucore.camoucat import utils
 from camoucore.camoucat._warnings import LeakWarning
 
 from test_launch_environment import isolated_launch_dependencies  # noqa: F401
+from recorded_gpus import intel_mac_gpu
 
 MAC = {"navigator.userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:158.0) Gecko/20100101 Firefox/158.0",
        "navigator.platform": "MacIntel", "webGl:vendor": "Apple", "webGl:renderer": "Apple M1, or similar",
@@ -46,8 +47,8 @@ def test_caller_device_pixel_ratio_is_kept_and_warned(monkeypatch, isolated_laun
 
 def test_caller_gpu_is_kept_and_warned(monkeypatch, isolated_launch_dependencies):  # noqa: F811
     # An Intel Mac GPU behind a notched panel only Apple Silicon Macs have.
-    intel = "Intel(R) HD Graphics 400, or similar"
-    launched, messages = launch(monkeypatch, {**MAC, "webGl:vendor": "Intel Inc.", "webGl:renderer": intel})
+    vendor, intel = intel_mac_gpu()
+    launched, messages = launch(monkeypatch, {**MAC, "webGl:vendor": vendor, "webGl:renderer": intel})
     assert launched["webGl:renderer"] == intel
     assert any("webGl:renderer" in m for m in incoherent(messages)), messages
 
@@ -60,9 +61,9 @@ def test_coherent_caller_values_do_not_warn(monkeypatch, isolated_launch_depende
 
 
 def test_drawn_mac_colour_depth_is_30(monkeypatch, isolated_launch_dependencies):  # noqa: F811
-    # A drawn Intel Mac at 24 bits: not the caller's, so it is repaired. Every
-    # Mac reports deep colour, whatever the GPU.
-    drawn = {"webGl:vendor": "Intel Inc.", "webGl:renderer": "Intel(R) HD Graphics 400, or similar",
+    # A drawn Mac at 24 bits: not the caller's, so it is repaired. Every Mac
+    # reports deep colour, whatever the GPU.
+    drawn = {"webGl:vendor": "Apple", "webGl:renderer": "Apple M1, or similar",
              "navigator.hardwareConcurrency": 8, "screen.width": 1440, "screen.height": 900,
              "screen.colorDepth": 24, "screen.pixelDepth": 24}
     monkeypatch.setattr(utils, "from_fpgen", lambda *args, **kwargs: dict(drawn))

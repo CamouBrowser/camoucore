@@ -7,9 +7,8 @@
 </div>
 
 `camoucat` drives the Camoucat browser through `playwright-core`. On every
-launch it draws a complete device identity from
-[`fpgen-js`](https://www.npmjs.com/package/fpgen-js), the TypeScript port of
-[scrapfly's fpgen](https://github.com/scrapfly/fingerprint-generator), checks that the
+launch it draws a complete device identity from BrowserForge's weekly
+distribution, checks that the
 parts agree with each other, and hands it to the browser, which spoofs it in
 C++. With a proxy and `geoip: true` it also matches timezone, locale,
 geolocation and the WebRTC IP to the proxy's exit IP.
@@ -53,7 +52,7 @@ fetches the browser camoucore's CI tested it with.
 
 | Requirement | Value |
 |---|---|
-| Node.js | 22.15 or newer |
+| Node.js | 20 or newer |
 | `playwright-core` | peer dependency, below 1.63 |
 | GeoIP | built in; the [GeoIP All-in-One](https://github.com/daijro/geoip-all-in-one) database downloads on first use and is refreshed once it is a week old (a failed refresh keeps the local copy, with a warning), into `~/.cache/camoucore/geoip` on Linux (camoucore's cache, shared by every launcher built on it) |
 
@@ -135,7 +134,7 @@ await browser.close();
 
 | `NewContext` option | Effect |
 |---|---|
-| `preset` | Use this fingerprint preset object instead of an fpgen draw. |
+| `preset` | Use this fingerprint preset object instead of a BrowserForge draw. |
 | `os` | `"windows"`, `"macos"` or `"linux"` for the drawn identity. On a browser without canvas noise, the host's OS, and anything else throws `ValueError`. |
 | `ff_version` | Firefox major version claimed in the User-Agent. Defaults to the browser's own. |
 | `webrtc_ip` | IPv4 or IPv6 address WebRTC reports. |
@@ -180,7 +179,7 @@ come from the real OS, driver and GPU, whatever the identity claims.
   so a machine with a broken driver reports the software renderer too, and a GPU
   name over software pixels never happens on a real machine.
 - **On another OS, or with another GPU** (`webgl_config`, a preset's GPU, or a
-  host GPU fpgen never recorded), the pixels would show the real one. Camoucat
+  host GPU BrowserForge never recorded), the pixels would show the real one. Camoucat
   then turns on the canvas protection of `privacy.resistFingerprinting`, and
   only that:
   canvas and WebGL readback return random data, as in LibreWolf, Tor Browser
@@ -362,7 +361,7 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 
 | Option | Type | Default | Effect |
 |---|---|---|---|
-| `os` | `string \| string[]` | fpgen's real-world mix | `"windows"`, `"macos"`, `"linux"`, or a list to pick from. |
+| `os` | `string \| string[]` | BrowserForge's real-world mix | `"windows"`, `"macos"`, `"linux"`, or a list to pick from. |
 | `headless` | `boolean \| "virtual" \| "virtual-gpu"` | `false` | See [Headless modes](#headless-modes). |
 | `gpu` | `string \| number` | `CAMOUCAT_GPU`, or the only GPU | The card for `headless: "virtual-gpu"`. Not taken by `launchOptions()`. |
 | `require_gpu` | `boolean` | `true` | With `headless: "virtual-gpu"`, fail the launch when the browser does not render on the card; `false` warns. Not taken by `launchOptions()`. |
@@ -381,7 +380,7 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 | `block_images` | `boolean` | `false` | Block image loading. Warns: some WAFs detect it. |
 | `block_webrtc` | `boolean` | `false` | Disable WebRTC entirely. |
 | `block_webgl` | `boolean` | `false` | Disable WebGL. Warns: many WAFs check for it. |
-| `webgl_config` | `[vendor, renderer]` | drawn | Use one GPU fpgen has recorded for Firefox on `os`; any other pair throws. Needs `os`. |
+| `webgl_config` | `[vendor, renderer]` | drawn | Use one GPU BrowserForge has recorded for Firefox on `os`; any other pair throws. Needs `os`. |
 | `cpu` | `{ arch?: "x86" \| "arm", manufacturer?: string }` | follows the GPU and cores, else x86 drawn | The CPU the identity computes as: canvas, Web Audio, Opus, relaxed-SIMD wasm and NaN signs differ between x86-64 and ARM64, and canvas and Opus between Intel and AMD. A manufacturer alone implies its arch. Per OS: macos x86 `intel`, arm `apple`; windows x86 `intel`/`amd`, arm `qualcomm`; linux x86 `intel`/`amd`, arm `apple`, `qualcomm`, `broadcom`, `nvidia`, `ampere`, `rockchip`, `mediatek`, `amlogic`, `allwinner`. A pair no machine on the OS has, or one the GPU contradicts, throws `ValueError`; without `os`, the OS is drawn among those with a recorded GPU for the CPU. By default an Apple GPU is Apple ARM, an Intel iGPU or Intel Mac Intel, a Radeon iGPU AMD, and 10, 14, 18, 22 or 28 logical cores Intel; otherwise x86, 81% Intel. ARM64 is emulated on an x86-64 host, and Intel or AMD x86-64 on an ARM64 host. |
 | `canvas_noise` | `boolean` | on for another OS or GPU | Random canvas and WebGL readback, as in LibreWolf. Warns. See [The canvas on another OS](#the-canvas-on-another-os). |
 | `disable_coop` | `boolean` | `false` | Turn off Cross-Origin-Opener-Policy so elements in cross-origin iframes (such as the Turnstile checkbox) can be clicked. Warns. |
@@ -389,8 +388,8 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 | `allow_addon_new_tab` | `boolean` | `false` | Let addons open tabs. |
 | `enable_cache` | `boolean` | `false` | Keep Firefox's page and request caches. Uses more memory. |
 | `pin_cpu_cores` | `boolean` | `false` | Linux and Windows: pin the browser to as many cores as `navigator.hardwareConcurrency` claims. Costs CPU and serializes concurrent launches. A pin the OS refuses (a restricted container) is a `LeakWarning`. |
-| `fingerprint` | fpgen fingerprint object | drawn | Use this fpgen fingerprint instead of drawing one. Warns. |
-| `fingerprint_preset` | `boolean \| object` | `undefined` | Opt into a recorded real-device preset instead of fpgen: `true` picks a random bundled one, an object uses that one. |
+| `fingerprint` | fingerprint object in the launcher's shape | drawn | Use this fingerprint instead of drawing one. Warns. |
+| `fingerprint_preset` | `boolean \| object` | `undefined` | Opt into a recorded real-device preset instead of BrowserForge: `true` picks a random bundled one, an object uses that one. |
 | `ff_version` | `number` | the browser's own | Firefox version to claim. Warns: a mismatch with the engine is detectable. |
 | `config` | `object` | none | Raw Camoucat properties ([`properties.json`](https://github.com/daijro/camoucat/blob/main/browser/settings/properties.json)). Overrides the generated identity; manual identity keys warn. A value you set is always used; one no real machine with the rest of the identity reports prints a `LeakWarning` naming it, which `i_know_what_im_doing` does not silence. A `timezone` the browser does not know, such as `"utc"` for `"UTC"`, throws `InvalidPropertyType` before launch. |
 | `firefox_user_prefs` | `object` | none | Extra Firefox prefs. |
@@ -440,7 +439,6 @@ a Python with this checkout's `python/` installed: the repository's `.venv`, or
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r python/requirements-dev.txt -e 'python[geoip]'
-.venv/bin/python python/core/scripts/pin-fpgen-model.py
 pnpm install
 cd typescript
 pnpm build            # tsc -> dist/, then copy the Python package's data files into dist/
@@ -478,6 +476,6 @@ npm uploads use trusted publishing; no token is stored.
 
 MIT ([`LICENSE`](https://github.com/CamouBrowser/camoucore/blob/main/typescript/LICENSE)).
 The browser itself is MPL-2.0. camoucore carries a port of NumPy's pairwise
-summation, with its notice, and depends on [`fpgen-js`](https://www.npmjs.com/package/fpgen-js) (Apache-2.0) and
+summation, with its notice, and depends on `browserforge-js` and
 [`python-random`](https://www.npmjs.com/package/python-random), a bit-exact port
 of CPython's `random`, so seeded draws match the Python launcher.

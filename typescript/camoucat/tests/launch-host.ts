@@ -16,13 +16,8 @@ export const FIXTURES = path.join(HERE, "fixtures", "launch");
 export const BUNDLE = path.join(FIXTURES, "bundle");
 export const BUNDLE_EXE = path.join(BUNDLE, "camoucat-bin");
 
-// Keep reading the real fpgen model: it lives in the real cache, which the
-// scratch XDG_CACHE_HOME below would otherwise hide.
-if (!process.env.CAMOUCAT_FPGEN_DATA) {
-	const xdg = process.env.XDG_CACHE_HOME?.trim();
-	const base = xdg ? xdg : path.join(os.homedir(), ".cache");
-	process.env.CAMOUCAT_FPGEN_DATA = path.join(base, "camoucat", "fpgen");
-}
+// Keep reading the installed BrowserForge data package. A caller can point
+// BROWSERFORGE_DATA at a local release for model-backed tests.
 
 export const SCRATCH = fs.mkdtempSync(
 	path.join(os.tmpdir(), "camoucat-launch-test-"),
