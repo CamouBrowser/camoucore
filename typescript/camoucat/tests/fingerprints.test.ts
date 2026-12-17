@@ -6,8 +6,8 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Generator } from "../../core/src/browserforge-model.js";
 import { describe, expect, it, vi } from "vitest";
+import { Generator } from "../../core/src/browserforge-model.js";
 import { INTEL_MAC_IGP_CORES } from "../src/coherence.js";
 import { InvalidIP } from "../src/exceptions.js";
 import {
@@ -1002,15 +1002,15 @@ describe.skipIf(!MODEL.ok)("fpgen generation (needs the model)", () => {
 	});
 
 	it("a Linux identity's platform matches its UA once the arch fix runs", () => {
-		// Draw until the corpus hands back the incoherent kind, so the check
-		// cannot pass vacuously.
-		let fingerprint: Record<string, any> | undefined;
-		for (let i = 0; i < 5000 && !fingerprint; i++) {
-			const f = generateFingerprint({ os: "linux" });
-			if (String(f.navigator.platform) === "Win32") fingerprint = f;
-		}
-		expect(fingerprint).toBeDefined();
-		const config = fromFpgen(fingerprint as Record<string, any>, "152");
+		// The kind fpgen's Linux pool handed back now and then: a Linux UA with
+		// a Windows platform and oscpu.
+		const fingerprint = generateFingerprint({ os: "linux" });
+		fingerprint.navigator = {
+			...fingerprint.navigator,
+			platform: "Win32",
+			oscpu: "Windows NT 10.0; Win64; x64",
+		};
+		const config = fromFpgen(fingerprint, "152");
 		fixNavigatorArch(config, "lin");
 		expect(config["navigator.platform"]).toBe("Linux x86_64");
 		expect(config["navigator.oscpu"]).toBe("Linux x86_64");
@@ -1044,19 +1044,13 @@ describe.skipIf(!MODEL.ok)("fpgen generation (needs the model)", () => {
 		expect([f.window.outerWidth, f.window.outerHeight]).toEqual([800, 600]);
 	});
 
-	it("accepts a list of OSes (Python raises InvalidConstraints here)", () => {
-		// Divergence by design: fpgen passes predicates the casefolded value,
-		// so Python's `v in {'Linux', 'Windows'}` never matches; TS compares
-		// casefolded. The predicate is checked directly because 20 random
-		// draws miss one of the OSes in about 0.4% of runs (#1094).
+	it("accepts a list of OSes", () => {
 		const real = Generator.prototype.generate;
-		let predicate: ((v: unknown) => boolean) | null = null;
+		let os: unknown = null;
 		const spy = vi
 			.spyOn(Generator.prototype, "generate")
 			.mockImplementation(function (this: Generator, ...args: any[]) {
-				const conditions = (args[0] ?? {}) as Record<string, unknown>;
-				if (typeof conditions.os === "function")
-					predicate = conditions.os as (v: unknown) => boolean;
+				os = ((args[0] ?? {}) as Record<string, unknown>).os;
 				return (real as any).apply(this, args);
 			});
 		try {
@@ -1065,11 +1059,7 @@ describe.skipIf(!MODEL.ok)("fpgen generation (needs the model)", () => {
 				const p = String(f.navigator.platform);
 				expect(p.includes("Linux") || p === "Win32", p).toBe(true);
 			}
-			expect(predicate).not.toBeNull();
-			const pred = predicate as (v: unknown) => boolean;
-			expect(pred("linux")).toBe(true);
-			expect(pred("windows")).toBe(true);
-			expect(pred("macos")).toBe(false);
+			expect(os).toEqual(["Linux", "Windows"]);
 		} finally {
 			spy.mockRestore();
 		}

@@ -10,6 +10,7 @@
  * TypeScript twin of python/camouwolf/src/fingerprints.py.
  */
 
+import * as random from "python-random";
 import {
 	generate,
 	InvalidConstraints,
@@ -17,7 +18,6 @@ import {
 	type TraceResult,
 	trace,
 } from "../../core/src/browserforge-model.js";
-import * as random from "python-random";
 import { supported as cpuAffinitySupported } from "../../core/src/cpu_affinity.js";
 import {
 	FPGEN_OS,
@@ -641,7 +641,9 @@ export function platformCodecs(
 		for (const [key, supported] of Object.entries(support.videoDecode)) {
 			const at = key.lastIndexOf(":");
 			if (supported !== true || at <= 0) continue;
-			(listed[key.slice(0, at)] ??= []).push({ hardwareAcceleration: key.slice(at + 1) });
+			const codec = key.slice(0, at);
+			listed[codec] ??= [];
+			listed[codec].push({ hardwareAcceleration: key.slice(at + 1) });
 		}
 		decoders = listed;
 	}
@@ -891,7 +893,10 @@ export function generateFingerprint({
 			!Object.keys(screenConditions).length ||
 			// InvalidConstraints when the bound fits no screen it records,
 			// RestrictiveConstraints when none fits beside the other conditions.
-			!(err instanceof InvalidConstraints || err instanceof RestrictiveConstraints)
+			!(
+				err instanceof InvalidConstraints ||
+				err instanceof RestrictiveConstraints
+			)
 		)
 			throw err;
 		// The screen bound is best-effort: a display the model has nothing to

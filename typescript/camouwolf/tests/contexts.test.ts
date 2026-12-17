@@ -9,6 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as random from "python-random";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { trace } from "../../core/src/browserforge-model.js";
 import {
 	IncoherentIdentity,
 	InvalidIP,
@@ -808,11 +809,19 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 	});
 
 	it("warns when an ARM host launches an x86 identity", async () => {
+		// The model may record no Chrome on Windows with an ARM CPU (k-anonymity
+		// leaves out machines fewer than k devices reported): then that case
+		// has nothing to draw.
+		const armRecorded = trace("cpu.arch", {
+			browser: "Chrome",
+			os: "windows",
+		}).some((t) => t.value === "arm");
 		for (const [arch, cpu, warns] of [
 			["arm64", { manufacturer: "intel" }, true],
 			["arm64", { arch: "arm" }, false],
 			["x64", { manufacturer: "amd" }, false],
 		] as const) {
+			if ("arch" in cpu && !armRecorded) continue;
 			utils.utilsDeps.hostArch = () => arch;
 			const warn = vi
 				.spyOn(warnings.LeakWarning, "warn")

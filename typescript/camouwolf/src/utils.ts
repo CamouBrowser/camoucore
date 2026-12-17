@@ -13,8 +13,8 @@ import * as path from "node:path";
 import { inspect } from "node:util";
 import {
 	ensureModel,
-	InvalidConstraints,
 	ValueError as FpgenValueError,
+	InvalidConstraints,
 } from "../../core/src/browserforge-model.js";
 import * as cpuAffinity from "../../core/src/cpu_affinity.js";
 import { hasDisplay, largestDisplay } from "../../core/src/display.js";

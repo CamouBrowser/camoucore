@@ -4,12 +4,18 @@
  * and the draws run in a fixed order so a seed gives the same device in both.
  */
 
-import {
-	type TraceResult,
-	trace as browserforgeTrace,
-} from "../../core/src/browserforge-model.js";
 import { Random, type Seed } from "python-random";
-import { firefoxMajor, gpuFitsCpu, gpuFitsMachine, gpuFitsOs, gpuVersions } from "./coherence.js";
+import {
+	trace as browserforgeTrace,
+	type TraceResult,
+} from "../../core/src/browserforge-model.js";
+import {
+	firefoxMajor,
+	gpuFitsCpu,
+	gpuFitsMachine,
+	gpuFitsOs,
+	gpuVersions,
+} from "./coherence.js";
 import {
 	FPGEN_OS,
 	gpuScreenIsPlausible,
@@ -135,8 +141,18 @@ function trace(
 	const browser =
 		minVersion === null && maxVersion === null
 			? "Firefox"
-			: { name: "firefox", ...(minVersion === null ? {} : { minVersion }), ...(maxVersion === null ? {} : { maxVersion }) };
-	const key = JSON.stringify([target, targetOs, pinned, minVersion, maxVersion]);
+			: {
+					name: "firefox",
+					...(minVersion === null ? {} : { minVersion }),
+					...(maxVersion === null ? {} : { maxVersion }),
+				};
+	const key = JSON.stringify([
+		target,
+		targetOs,
+		pinned,
+		minVersion,
+		maxVersion,
+	]);
 	let results = traceCache.get(key);
 	if (!results) {
 		results = browserforgeTrace(target, {
@@ -211,9 +227,9 @@ function contextConfig(
 	return {
 		[`${prefix}:supportedExtensions`]: extensions,
 		[`${prefix}:parameters`]: Object.fromEntries(
-			Object.entries((webgl.params ?? webgl.parameters ?? {}) as Record<string, any>).map(
-				([pname, param]) => [pname, param.value],
-			),
+			Object.entries(
+				(webgl.params ?? webgl.parameters ?? {}) as Record<string, any>,
+			).map(([pname, param]) => [pname, param.value]),
 		),
 		[`${prefix}:shaderPrecisionFormats`]: Object.fromEntries(
 			((webgl.shaderPrecisionFormats ?? []) as Array<Record<string, any>>).map(
@@ -288,10 +304,15 @@ function webglConfig(
 	const webglValue = parsePyJson(webgl.text) as Record<string, any>;
 	webglValue.vendor ??= gpu.vendor;
 	webglValue.renderer ??= gpu.renderer;
-	const webgl2Results = trace("webgl2", targetOs, [gpuPin, pin("webgl", webgl.text)]);
+	const webgl2Results = trace("webgl2", targetOs, [
+		gpuPin,
+		pin("webgl", webgl.text),
+	]);
 	const webgl2 = choose(
 		rng,
-		webgl2Results.length ? webgl2Results : [{ value: {}, probability: 1, text: "{}" }],
+		webgl2Results.length
+			? webgl2Results
+			: [{ value: {}, probability: 1, text: "{}" }],
 	);
 	return toConfig(webglValue, parsePyJson(webgl2.text), targetOs);
 }

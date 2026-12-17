@@ -110,9 +110,13 @@ export function withFirefoxRelease<T>(version: unknown, fn: () => T): T {
 }
 
 /** The Firefox majors whose GPU strings a build of `major` reports alike. */
-export function gpuVersions(major: number | null): [number | null, number | null] {
+export function gpuVersions(
+	major: number | null,
+): [number | null, number | null] {
 	if (major === null) return [null, null];
-	return major < ANGLE_METAL_FROM ? [null, ANGLE_METAL_FROM - 1] : [ANGLE_METAL_FROM, null];
+	return major < ANGLE_METAL_FROM
+		? [null, ANGLE_METAL_FROM - 1]
+		: [ANGLE_METAL_FROM, null];
 }
 
 /** navigator.hardwareConcurrency on an Intel Mac, physical or logical. */
@@ -169,7 +173,8 @@ export function gpuFitsOs(
 	if (!r) return true;
 	if (targetOs === "mac") {
 		const major = firefoxMajor();
-		if (major !== null && major >= ANGLE_METAL_FROM) return r.includes("ANGLE Metal Renderer");
+		if (major !== null && major >= ANGLE_METAL_FROM)
+			return r.includes("ANGLE Metal Renderer");
 		return !NOT_A_MAC_GPU.some((bad) => r.includes(bad));
 	}
 	if (targetOs === "win") return r.startsWith("ANGLE");

@@ -5,7 +5,7 @@ import { assertNodeFloor, NODE_FLOOR } from "../src/node-floor.js";
 describe("Node.js floor", () => {
 	it("names camouwolf, the floor and the runtime when node:zlib has no zstd", () => {
 		expect(() => assertNodeFloor({}, "19.20.2")).toThrow(
-		`camouwolf needs Node.js >= ${NODE_FLOOR}; this is Node.js 19.20.2.`,
+			`camouwolf needs Node.js >= ${NODE_FLOOR}; this is Node.js 19.20.2.`,
 		);
 	});
 

@@ -21,6 +21,9 @@ export function dataFileLoader(dir: string): <T = any>(file: string) => T {
  * Configure BrowserForge's data directory from the launcher's environment.
  */
 export function useBrowserForgeDataDir(product: Product): void {
-	const directory = process.env.BROWSERFORGE_DATA || product.getenv("BROWSERFORGE_DATA") || product.getenv("FPGEN_DATA");
+	const directory =
+		process.env.BROWSERFORGE_DATA ||
+		product.getenv("BROWSERFORGE_DATA") ||
+		product.getenv("FPGEN_DATA");
 	if (directory) process.env.BROWSERFORGE_DATA = directory;
 }

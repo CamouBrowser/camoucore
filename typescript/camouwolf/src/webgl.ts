@@ -98,13 +98,9 @@ function limit(entry: unknown): Scalar | Scalar[] | null {
 	}
 	const value: unknown = entry.value;
 	if (entry.type === "Number" && isNumber(value)) {
-		// BrowserForge preserves the recorded integer while JavaScript uses a
-		// Number for the launcher's configuration.
-		return typeof value === "number" &&
-			Number.isInteger(value) &&
-			!Number.isSafeInteger(value)
-			? BigInt(String(value))
-			: value;
+		// A browser reads every number as a double: past 2**53 BrowserForge's
+		// Python reads the float too, and both write 9.223372034707292e+18.
+		return value;
 	}
 	if (
 		(entry.type === "Float32Array" || entry.type === "Int32Array") &&

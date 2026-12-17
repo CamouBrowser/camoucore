@@ -14,8 +14,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { generate, InvalidConstraints, RestrictiveConstraints } from "../../core/src/browserforge-model.js";
 import * as random from "python-random";
+import {
+	generate,
+	InvalidConstraints,
+	RestrictiveConstraints,
+} from "../../core/src/browserforge-model.js";
 import { supported as cpuAffinitySupported } from "../../core/src/cpu_affinity.js";
 import { validateIP, validIPv4 } from "../../core/src/ip.js";
 import {
@@ -1968,17 +1972,8 @@ export function generateFingerprint({
 			if (!v) throw new Error(`Unknown OS for fingerprint generation: '${n}'`);
 			return v;
 		});
-		// fpgen takes one value or a predicate, not a list of alternatives.
-		// DIVERGENCE from Python: fpgen hands a predicate the CASEFOLDED value
-		// ("linux"), so Python's `lambda v: v in set(resolved)` compares it with
-		// "Linux" and never matches -- os=['linux', 'windows'] always raises
-		// InvalidConstraints there. The comparison here is casefolded, so a
-		// list of OSes works.
-		const allowed = new Set(resolved.map((r) => r.toLowerCase()));
-		conditions.os =
-			resolved.length === 1
-				? resolved[0]
-				: (v: unknown) => allowed.has(String(v).toLowerCase());
+		// BrowserForge takes a list of alternatives.
+		conditions.os = resolved.length === 1 ? resolved[0] : resolved;
 	}
 	const screenConditions = screen ? screen.asConditions() : {};
 	let fingerprint: Record<string, any>;
@@ -1993,7 +1988,10 @@ export function generateFingerprint({
 			!Object.keys(screenConditions).length ||
 			// InvalidConstraints when the bound fits no screen it records,
 			// RestrictiveConstraints when none fits beside the other conditions.
-			!(err instanceof InvalidConstraints || err instanceof RestrictiveConstraints)
+			!(
+				err instanceof InvalidConstraints ||
+				err instanceof RestrictiveConstraints
+			)
 		)
 			throw err;
 		// The screen bound is best-effort: a display the pool has nothing to fit

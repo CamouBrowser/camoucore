@@ -8,11 +8,12 @@ already accepts. No fpgen package or model is loaded here.
 
 from __future__ import annotations
 
+import random
 from types import SimpleNamespace
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from browserforge import Generator as BrowserForgeGenerator
-from browserforge import InvalidConstraints, InvalidNode, RestrictiveConstraints
+from browserforge import InvalidConstraints, InvalidNode, RestrictiveConstraints, Rng
 from browserforge.headers import Browser
 
 
@@ -141,6 +142,14 @@ class Generator:
 
     def __init__(self, seed: Optional[int] = None) -> None:
         self._generator = BrowserForgeGenerator(seed=seed)
+        self._seeded = seed is not None
+
+    def _reseed(self) -> None:
+        # fpgen drew from the random module, so random.seed() made a launch reproducible, and the
+        # TypeScript launchers draw the same through python-random. Without a seed of its own,
+        # each draw is seeded from that generator (BrowserForge seeds are below 2**53).
+        if not self._seeded:
+            self._generator.rng = Rng(random.getrandbits(53))
 
     def generate(self, *, browser: Any = None, os: Any = None, conditions: Optional[Mapping[str, Any]] = None,
                  screen: Any = None, **kwargs: Any) -> Dict[str, Any]:
@@ -148,6 +157,7 @@ class Generator:
         if screen is not None and not hasattr(screen, "is_set"):
             merged["screen"] = screen
         merged.update(kwargs)
+        self._reseed()
         fingerprint = self._generator.generate(
             browser=_browser_name(browser), os=_os_name(os), conditions=_conditions(merged),
             screen=screen if hasattr(screen, "is_set") else None, gpu="any",
