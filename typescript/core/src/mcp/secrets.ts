@@ -104,17 +104,22 @@ interface Entry {
 export const MIN_LENGTH = 4;
 
 /**
- * A pattern matching any of `values`, ignoring case, for a search the browser
- * runs over a page's text: one pass instead of one per value. Unicode-aware,
- * so that it ignores case as `contains` does: the Kelvin sign is a k.
+ * `value` as a pattern matching it in any case under the i and u flags: by
+ * Unicode's case folding, in which the Kelvin sign is a k, and with the İ and
+ * ı of Turkish casing, which that folding does not join to i.
+ */
+function anyCase(value: string): string {
+	return value
+		.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+		.replace(/[iIİı]/g, "[iİı]");
+}
+
+/**
+ * A pattern matching any of `values` in any case, for a search the browser
+ * runs over a page's text: one pass instead of one per value.
  */
 export function anyOf(values: string[]): RegExp {
-	return new RegExp(
-		values
-			.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-			.join("|"),
-		"iu",
-	);
+	return new RegExp(values.map(anyCase).join("|"), "iu");
 }
 
 export class Secrets {
@@ -244,11 +249,10 @@ export class Secrets {
 
 	/** Whether `text` holds any secret value, in any case. */
 	contains(text: string): boolean {
-		const lower = text.toLowerCase();
-		return this.values().some(([value]) => lower.includes(value.toLowerCase()));
+		return !this.empty && this.textPattern().test(text);
 	}
 
-	/** Every secret value at once, as `contains` matches them, for the browser's own text search. */
+	/** Every secret value at once, in any case: what `contains` and the browser's text search find. */
 	textPattern(): RegExp {
 		return anyOf(this.values().map(([value]) => value));
 	}
@@ -288,8 +292,7 @@ export function redactValue(
 	]);
 	let redacted = text;
 	for (const form of forms) {
-		const escaped = form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-		redacted = redacted.replace(new RegExp(escaped, "gi"), replacement);
+		redacted = redacted.replace(new RegExp(anyCase(form), "giu"), replacement);
 	}
 	return redacted;
 }

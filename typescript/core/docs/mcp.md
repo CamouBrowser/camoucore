@@ -242,8 +242,10 @@ left open says the session is closed.
 - **Frames of the tab the tools act on**, up to four a second, and only while
   someone is watching. Each is the capture `screenshot` takes, as a JPEG in CSS
   pixels, sent only when the page changed: a frame like the last one shown
-  reveals nothing new, so it is neither checked nor sent. Nothing is added to
-  the page, and the agent's refs are untouched.
+  reveals nothing new, so it is not sent, and of the checks only the password
+  fields are read, so that a password in one that does not show is hidden once
+  the page shows it as text. Nothing is added to the page, and the agent's
+  refs are untouched.
 - **The page's URL above them**, as the tools show it, secrets and passwords
   hidden. It changes with the first frame of the new page, not before it.
 - **Nothing new while the page holds a secret or a password** (the rule

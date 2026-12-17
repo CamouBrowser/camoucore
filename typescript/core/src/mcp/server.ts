@@ -768,6 +768,17 @@ export function createServer(
 		}
 	}
 
+	/** Whether `page`'s password fields hold any, each added to the session's passwords. */
+	async function holdsPassword(session: Session, page: Page): Promise<boolean> {
+		let holds = false;
+		for (const frame of page.frames()) {
+			const held = await passwordsIn(frame);
+			for (const value of held) session.passwords.add(value);
+			if (held.length) holds = true;
+		}
+		return holds;
+	}
+
 	async function heldValue(
 		session: Session,
 		page: Page,
@@ -775,12 +786,7 @@ export function createServer(
 		const secret = "The page holds a secret, so it cannot be shown as pixels.";
 		const password =
 			"The page holds a password, so it cannot be shown as pixels.";
-		let found: string | undefined;
-		for (const frame of page.frames()) {
-			const held = await passwordsIn(frame);
-			for (const value of held) session.passwords.add(value);
-			if (held.length) found = password;
-		}
+		let found = (await holdsPassword(session, page)) ? password : undefined;
 		// A password the session has seen may since be in a field the page
 		// turned to text, or in what it draws as text.
 		const seen = [...session.passwords].filter(
@@ -788,10 +794,9 @@ export function createServer(
 		);
 		if (secrets.empty && !seen.length) return found;
 		const secretText = secrets.empty ? undefined : secrets.textPattern();
+		const seenField = seen.length ? anyOf(seen) : undefined;
 		const seenLong = seen.filter((value) => value.length >= MIN_LENGTH);
 		const seenText = seenLong.length ? anyOf(seenLong) : undefined;
-		const holdsSeen = (field: string) =>
-			seen.some((value) => field.toLowerCase().includes(value.toLowerCase()));
 		for (const frame of page.frames()) {
 			const fields = await fieldValues(
 				frame,
@@ -799,14 +804,15 @@ export function createServer(
 			);
 			if (
 				secretText &&
-				(fields.some((field) => secrets.contains(field)) ||
+				(fields.some((field) => secretText.test(field)) ||
 					(await drawnMatches(frame, secretText)))
 			) {
 				return secret;
 			}
 			if (
 				!found &&
-				(fields.some(holdsSeen) ||
+				((seenField !== undefined &&
+					fields.some((field) => seenField.test(field))) ||
 					(seenText !== undefined && (await drawnMatches(frame, seenText))))
 			) {
 				found = password;
@@ -865,10 +871,12 @@ export function createServer(
 				timeout: 5000,
 			});
 			if (shown?.equals(image)) {
-				// No new pixels to check, but a new URL is named only once the
-				// page is read: a password its script put there, from a field no
-				// call has read yet, is then one the session knows to hide.
+				// No new pixels to check, but a password put in a field that does
+				// not show is learned, to hide it once the page shows it as text.
+				// A new URL is named only once the page is read: a password its
+				// script put there is then one the session knows to hide.
 				if (navigations.get(page) !== navigated || page.url() === before.url) {
+					await holdsPassword(session, page);
 					return {};
 				}
 				last = await check(session, page);

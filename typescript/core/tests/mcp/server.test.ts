@@ -1186,6 +1186,27 @@ describe("camoucore-mcp tools", () => {
 		stream.close();
 	});
 
+	it("learns a password the page holds while its pixels stay the same", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const stream = await events(`${live_view}/events`);
+		expect(await stream.next()).toEqual(BLANK);
+		expect((await stream.next()).event).toBe("frame");
+		// Typed into a field that does not show, as one scrolled out of view.
+		fake.page.login = { ...fake.loginForm(), pass: "typed-off-screen" };
+		const taken = pageCalls("screenshot").length;
+		await until(() => pageCalls("screenshot").length >= taken + 2);
+		// Then shown as text where the field was.
+		fake.page.login = undefined;
+		fake.page.fields = ["typed-off-screen"];
+		fake.page.image = Buffer.from("shown as text");
+		expect(await stream.next()).toMatchObject({
+			event: "hidden",
+			data: expect.stringContaining("holds a password"),
+		});
+		stream.close();
+	});
+
 	it("tells a viewer that arrives while the page is hidden why", async () => {
 		const mcp = await connect({}, { liveView: true });
 		const { live_view } = (await mcp.tool("session_open")).json;

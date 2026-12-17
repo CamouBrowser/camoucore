@@ -135,6 +135,23 @@ describe("Secrets", () => {
 		expect(secrets.contains("nothing here")).toBe(false);
 	});
 
+	it("finds a value in any case alike when it checks, searches and redacts", () => {
+		const cased = new Secrets({ "example.com": { password: "kiwi-island" } });
+		// The Kelvin sign is a k, and a page cased in Turkish has İ for i and ı
+		// for I, which no case folding joins to i.
+		for (const form of [
+			"KIWI-ISLAND",
+			"\u212Aiwi-island",
+			"KİWİ-İSLAND",
+			"kıwı-ısland",
+		]) {
+			expect(cased.contains(`a ${form} b`), form).toBe(true);
+			expect(cased.textPattern().test(`a ${form} b`), form).toBe(true);
+			expect(cased.redact(`a ${form} b`), form).toBe("a <secret:password> b");
+		}
+		expect(cased.contains("kiwi-isle")).toBe(false);
+	});
+
 	it("keeps a typed code out of text until no verifier takes it", () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		try {
