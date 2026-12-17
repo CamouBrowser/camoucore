@@ -1540,7 +1540,32 @@ describe("camoucore-mcp tools", () => {
 		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(false);
 	});
 
-	it("shows nothing while a secret goes into a field, which holds only part of it", async () => {
+	it.each([
+		{
+			tool: "type_secret",
+			what: "a secret",
+			args: { name: "password" },
+			held: "holds a secret",
+		},
+		{
+			tool: "type",
+			what: "a secret's value",
+			args: { text: "hunter22" },
+			held: "holds a secret",
+		},
+		{
+			tool: "type",
+			what: "a password the session saw",
+			args: { text: "typed-by-hand" },
+			held: "holds a password",
+			seen: true,
+		},
+	])("shows nothing while $tool puts in $what, the field holding only part of it", async ({
+		tool,
+		args,
+		held,
+		seen,
+	}) => {
 		const mcp = await connect(
 			{},
 			{
@@ -1550,24 +1575,26 @@ describe("camoucore-mcp tools", () => {
 		);
 		const { session_id, live_view } = (await mcp.tool("session_open")).json;
 		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		if (seen) {
+			// A password the session saw in a field the page has since emptied.
+			fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+			await mcp.tool("snapshot", { session_id });
+			fake.page.login = undefined;
+		}
 		const stream = await events(`${live_view}/events`);
 		await stream.until((event) => event.event === "frame");
 		// A key every quarter second, as often as frames are taken, into a field
 		// that does not mask it: "hunt" is no secret to any check.
 		fake.page.keyMs = 250;
-		const typed = mcp.tool("type_secret", {
-			session_id,
-			ref: "e2",
-			name: "password",
-		});
-		const seen: LiveEvent[] = [];
+		const typed = mcp.tool(tool, { session_id, ref: "e2", ...args });
+		const shown: LiveEvent[] = [];
 		const hiddenFor = async (reason: string) => {
 			for (
 				let event = await stream.next();
 				!(event.event === "hidden" && event.data.includes(reason));
 				event = await stream.next()
 			) {
-				seen.push(event);
+				shown.push(event);
 			}
 		};
 		await hiddenFor("A secret is being entered");
@@ -1575,9 +1602,9 @@ describe("camoucore-mcp tools", () => {
 		expect(
 			(await mcp.tool("screenshot", { session_id })).json.message,
 		).toContain("A secret is being entered");
-		await hiddenFor("holds a secret");
+		await hiddenFor(held);
 		expect((await typed).isError).toBe(false);
-		expect(seen.filter((event) => event.event === "frame")).toEqual([]);
+		expect(shown.filter((event) => event.event === "frame")).toEqual([]);
 		stream.close();
 	});
 

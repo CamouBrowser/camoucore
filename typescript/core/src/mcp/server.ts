@@ -1271,11 +1271,18 @@ export function createServer(
 					);
 				}
 				const target = await locate(session, args.ref);
-				await settled(session.page, async () => {
+				const enter = async () => {
 					await click(session, target);
 					await target.pressSequentially(args.text);
 					if (args.submit) await target.press("Enter");
-				});
+				};
+				// Text the server would hide goes in as a secret does: the field
+				// holds only part of it until the last key, which no check finds.
+				const hidden =
+					withoutPasswords(session, secrets.redact(args.text)) !== args.text;
+				await settled(session.page, () =>
+					hidden ? entering(session, enter) : enter(),
+				);
 				return answer({ typed: args.ref, url: session.page.url() });
 			},
 		),

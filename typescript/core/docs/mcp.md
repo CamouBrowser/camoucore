@@ -122,9 +122,9 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
   password: a password field with a value, or a secret, or a password the
   session has seen in one, in another field (where a "show password" button
   puts it) or in what the page draws as text (its text, a placeholder, an
-  image's alt text), in any frame or open shadow root. Nor while `type_secret`
-  or `fill_saved_login` is putting one in: a field holding part of a value
-  matches none of these. The page is checked before and after each capture,
+  image's alt text), in any frame or open shadow root. Nor while one is going
+  in, by `type_secret`, `fill_saved_login` or a `type` whose text holds one: a
+  field holding part of a value matches none of these. The page is checked before and after each capture,
   and a capture across a navigation or an entry is dropped. The check reads
   the page through Playwright's own queries rather than an aria snapshot,
   since each aria snapshot replaces the refs the agent acts by. So a secret in
