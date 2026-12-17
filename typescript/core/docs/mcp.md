@@ -124,13 +124,13 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
   puts it) or in what the page draws as text (its text, a placeholder, an
   image's alt text), in any frame or open shadow root. Nor while one is going
   in, by `type_secret`, `fill_saved_login` or a `type` whose text holds one: a
-  field holding part of a value matches none of these. The page is checked before and after each capture,
-  and a capture across a navigation or an entry is dropped. The check reads
-  the page through Playwright's own queries rather than an aria snapshot,
-  since each aria snapshot replaces the refs the agent acts by. So a secret in
-  an attribute the page does not draw, such as an `aria-label` or a `title`,
-  does not hide it, and neither does one drawn some other way, as an image or
-  on a canvas.
+  field holding part of a value matches none of these. The page is checked
+  before and after each capture, and a capture across a navigation or an entry
+  is dropped. The check reads the page through Playwright's own queries rather
+  than an aria snapshot, since each aria snapshot replaces the refs the agent
+  acts by. So a secret in an attribute the page does not draw, such as an
+  `aria-label` or a `title`, does not hide it, and neither does one drawn some
+  other way, as an image or on a canvas.
 - **One-time codes:** `{ "totp": "<base32 seed>" }` types the current 6-digit
   code (RFC 6238, SHA-1, 30 seconds), the seed an authenticator app is set up
   with. The seed is never typed or shown, and each code typed is then kept out
