@@ -43,13 +43,21 @@ def _os_name(os: Any) -> Any:
     return os
 
 
+# Navigator values BrowserForge 2 keeps under their navigator. name; the rest are bare (userAgent).
+_NAVIGATOR_NODES = frozenset({"languages", "language", "cookieEnabled"})
+
+
 def _path(path: str) -> str:
     if path == "gpu":
         return "videoCard"
     if path.startswith("gpu."):
         return "videoCard." + path[4:]
+    head = path.partition(".")[0]
+    if head in _NAVIGATOR_NODES:
+        return "navigator." + path
     if path.startswith("navigator."):
-        return path[10:]
+        name = path[10:]
+        return path if name.partition(".")[0] in _NAVIGATOR_NODES else name
     if path == "allFonts":
         return "fonts"
     return path
@@ -123,7 +131,12 @@ def to_fpgen_shape(fingerprint: Any) -> Dict[str, Any]:
 
 
 class Generator:
-    """A small compatibility surface over :class:`browserforge.Generator`."""
+    """A small compatibility surface over :class:`browserforge.Generator`.
+
+    Draws and traces cover every kind of GPU BrowserForge publishes (gpu="any"): the launchers
+    choose themselves between a real GPU and the software renderer a host really draws with
+    (plan_rendering), as they did with fpgen.
+    """
 
     def __init__(self, seed: Optional[int] = None) -> None:
         self._generator = BrowserForgeGenerator(seed=seed)
@@ -136,20 +149,24 @@ class Generator:
         merged.update(kwargs)
         fingerprint = self._generator.generate(
             browser=_browser_name(browser), os=_os_name(os), conditions=_conditions(merged),
-            screen=screen if hasattr(screen, "is_set") else None,
+            screen=screen if hasattr(screen, "is_set") else None, gpu="any",
         )
         return to_fpgen_shape(fingerprint)
 
     def trace(self, *, target: str, browser: Any = None, os: Any = None,
               conditions: Optional[Mapping[str, Any]] = None, **kwargs: Any) -> List[TraceResult]:
         target = _path(target)
+        merged = dict(conditions or {})
+        merged.update(kwargs)  # fpgen took conditions as keywords too: trace(target=..., **{'navigator.x': v})
         try:
             values = self._generator.trace(
-                target, browser=_browser_name(browser), os=_os_name(os), conditions=_conditions(conditions), **kwargs,
+                target, browser=_browser_name(browser), os=_os_name(os), conditions=_conditions(merged), gpu="any",
             )
         except InvalidNode:
             return []
-        return [TraceResult(value, probability) for value, probability in values]
+        # A device with no value for the target (no WebGL, so no GPU) is no value to choose: fpgen never
+        # returned one. The rest keep their relative weights.
+        return [TraceResult(value, probability) for value, probability in values if value is not None]
 
 
 _RUNTIME = SimpleNamespace(
