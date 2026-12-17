@@ -39,6 +39,11 @@ export const page = {
 	 * commits to `to`, or, with `fails`, ends without a page.
 	 */
 	clickNavigates: undefined,
+	/**
+	 * The page's other frames: each with its URL and its box on the page, or
+	 * none for one that is not laid out.
+	 */
+	childFrames: [],
 };
 
 /** A login form with these saved logins and nothing typed. */
@@ -223,7 +228,10 @@ function fakePage() {
 		locator,
 		bringToFront: async () => note({ action: "bringToFront" }),
 		screenshot: async () => Buffer.from("not really a png"),
-		mouse: { wheel: async (x, y) => note({ action: "wheel", x, y }) },
+		mouse: {
+			wheel: async (x, y) => note({ action: "wheel", x, y }),
+			click: async (x, y) => note({ action: "mouseClick", x, y }),
+		},
 		keyboard: {
 			press: async (key) => {
 				note({ action: "key", key });
@@ -259,7 +267,17 @@ function fakePage() {
 		},
 		mainFrame: () => mainFrame,
 		context: () => ({ on: () => {} }),
-		frames: () => [mainFrame],
+		frames: () => [
+			mainFrame,
+			...page.childFrames.map((child) => ({
+				url: () => child.url,
+				locator: () => ({ all: async () => [] }),
+				frameElement: async () => ({
+					boundingBox: async () => child.box,
+					dispose: async () => {},
+				}),
+			})),
+		],
 	};
 }
 
