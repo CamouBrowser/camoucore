@@ -49,6 +49,11 @@ FF_VERSION = '152'
 
 def preset_violations(preset, os_name):
     """What this preset breaks, as a launch would see it."""
+    with coherence.firefox_release(FF_VERSION):
+        return _violations(preset, os_name)
+
+
+def _violations(preset, os_name):
     try:
         config = from_preset(preset, FF_VERSION)
     except Exception as exc:  # a row too malformed to convert is itself a defect

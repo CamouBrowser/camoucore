@@ -632,7 +632,19 @@ export function platformCodecs(
 	fingerprint: Record<string, any>,
 	targetOs: OsKey | null,
 ): Record<string, string[]> {
-	const decoders = fingerprint.mediaDecoderSupport?.video;
+	const support = fingerprint.mediaDecoderSupport ?? {};
+	let decoders = support.video;
+	if (decoders === undefined && isPlainObject(support.videoDecode)) {
+		// BrowserForge records one flag per "codec:preference" (isConfigSupported with that
+		// hardwareAcceleration); fpgen listed the configs each codec decoded.
+		const listed: Record<string, Array<{ hardwareAcceleration: string }>> = {};
+		for (const [key, supported] of Object.entries(support.videoDecode)) {
+			const at = key.lastIndexOf(":");
+			if (supported !== true || at <= 0) continue;
+			(listed[key.slice(0, at)] ??= []).push({ hardwareAcceleration: key.slice(at + 1) });
+		}
+		decoders = listed;
+	}
 	const codecs = fingerprint.rtcCapabilities?.video?.codecs;
 	if (!isPlainObject(decoders) || !Array.isArray(codecs)) return {};
 	const decoded = new Set<string>();
@@ -877,7 +889,9 @@ export function generateFingerprint({
 	} catch (err) {
 		if (
 			!Object.keys(screenConditions).length ||
-			!(err instanceof InvalidConstraints)
+			// InvalidConstraints when the bound fits no screen it records,
+			// RestrictiveConstraints when none fits beside the other conditions.
+			!(err instanceof InvalidConstraints || err instanceof RestrictiveConstraints)
 		)
 			throw err;
 		// The screen bound is best-effort: a display the model has nothing to

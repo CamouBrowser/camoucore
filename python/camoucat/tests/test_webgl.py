@@ -19,7 +19,7 @@ OSES = ("win", "mac", "lin")
 _GTX_980_LINUX = ("NVIDIA Corporation", "NVIDIA GeForce GTX 980, or similar")
 _BASIC_RENDER_DRIVER = (
     "Google Inc. (Microsoft)",
-    "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0), or similar",
+    "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0), or similar",
 )
 
 # Limits WebGL1 and WebGL2 read from the same device: MAX_TEXTURE_SIZE,
@@ -102,8 +102,10 @@ def test_synthetic_draw_is_a_hardware_gpu_the_os_reports(target_os):
         assert not is_software_renderer(renderer), renderer
         assert renderer != "Mozilla"
         assert coherence.gpu_fits_os(renderer, target_os), renderer
-    # A single GPU per OS is its own tell.
-    assert len(renderers) >= 2
+    # A single GPU per OS is its own tell, except where every machine reports
+    # one bucket: Firefox before ANGLE_METAL_FROM names each Apple Silicon Mac
+    # "Apple M1, or similar", and that is all the data holds for it.
+    assert len(renderers) >= (len(webgl.firefox_gpus(target_os)) > 1) + 1
 
 
 @pytest.mark.parametrize("target_os", OSES)
@@ -134,10 +136,13 @@ def test_webgl2_comes_from_the_same_device_as_webgl1(target_os):
 
 
 def test_gpu_is_pinned_by_vendor_and_renderer():
-    # "Mesa" and "AMD" both report this renderer on Linux. A dict condition on
-    # fpgen matches the renderer alone and mixed their devices.
-    for seed in range(40):
-        assert webgl_for_gpu("lin", "Mesa", "Radeon HD 3200 Graphics, or similar", seed)["webGl:vendor"] == "Mesa"
+    # Two vendors can report one renderer ("Mesa" and "AMD" Radeon HD 3200 on
+    # Linux). A dict condition matching the renderer alone mixed their devices,
+    # so every recorded pair has to come back with its own vendor.
+    for target_os in OSES:
+        for vendor, renderer in webgl.firefox_gpus(target_os):
+            for seed in range(5):
+                assert webgl_for_gpu(target_os, vendor, renderer, seed)["webGl:vendor"] == vendor
 
 
 def test_device_without_webgl2():

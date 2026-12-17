@@ -1721,7 +1721,9 @@ def generate_fingerprint(
     try:
         fingerprint = _generator().generate(browser='Firefox', **conditions, **screen_conditions)
     except Exception as exc:  # fpgen.exceptions.InvalidConstraints
-        if not screen_conditions or type(exc).__name__ != 'InvalidConstraints':
+        # BrowserForge: InvalidConstraints when the bound fits no screen it records,
+        # RestrictiveConstraints when none fits beside the other conditions.
+        if not screen_conditions or type(exc).__name__ not in ('InvalidConstraints', 'RestrictiveConstraints'):
             raise
         # The screen bound is best-effort: a display the model has nothing to
         # fit (a 1x1 Xvfb, a small panel) must not stop generation, and

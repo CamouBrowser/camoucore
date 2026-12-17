@@ -14,7 +14,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { generate, InvalidConstraints } from "../../core/src/browserforge-model.js";
+import { generate, InvalidConstraints, RestrictiveConstraints } from "../../core/src/browserforge-model.js";
 import * as random from "python-random";
 import { supported as cpuAffinitySupported } from "../../core/src/cpu_affinity.js";
 import { validateIP, validIPv4 } from "../../core/src/ip.js";
@@ -1991,7 +1991,9 @@ export function generateFingerprint({
 	} catch (err) {
 		if (
 			!Object.keys(screenConditions).length ||
-			!(err instanceof InvalidConstraints)
+			// InvalidConstraints when the bound fits no screen it records,
+			// RestrictiveConstraints when none fits beside the other conditions.
+			!(err instanceof InvalidConstraints || err instanceof RestrictiveConstraints)
 		)
 			throw err;
 		// The screen bound is best-effort: a display the pool has nothing to fit

@@ -1306,6 +1306,7 @@ def _firefox_version(executable_path: Path) -> str:
 
 
 @_apply_defaults
+@coherence.scoped_firefox_release
 def launch_options(
     *,
     config: Optional[Dict[str, Any]] = None,
@@ -1649,6 +1650,8 @@ def launch_options(
         LeakWarning.warn(WARNINGS_DATA['ff_version'], i_know_what_im_doing)
     else:
         ff_version_str = resolve_verstr(executable_path).split('.', 1)[0]
+    # Every GPU drawn or checked from here on is one this Firefox reports.
+    coherence.set_firefox_major(ff_version_str)
 
     # Generate a fingerprint
     _used_preset = False

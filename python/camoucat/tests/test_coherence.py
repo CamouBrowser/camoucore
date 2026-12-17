@@ -27,6 +27,7 @@ from camoucore.camoucat import fingerprints as fp
 from camoucore.camoucat.utils import get_target_os
 from camoucore.camoucat.webgl import sample_webgl_for_screen
 
+from recorded_gpus import TEST_FIREFOX, intel_mac_gpu, intel_mac_gpus
 from test_identity_salt import launch
 
 
@@ -295,7 +296,6 @@ class TestRules:
             assert coherence.validate(config, target_os) == [], target_os
 
 
-INTEL_MAC_BUCKETS = {"Intel(R) HD Graphics 400, or similar", "Radeon R9 200 Series, or similar"}
 
 
 class TestIntelMacDraws:
@@ -303,9 +303,11 @@ class TestIntelMacDraws:
     Intel Mac could have."""
 
     def test_every_intel_mac_bucket_is_drawn(self):
-        # fpgen model-2/2026 records each at 1.1% of Firefox on macOS.
-        drawn = {sample_webgl_for_screen("mac", 2560, 1440, seed=s)["webGl:renderer"] for s in range(300)}
-        assert INTEL_MAC_BUCKETS <= drawn
+        # Every Intel Mac GPU the model records for this Firefox can be drawn.
+        intel_mac_gpu()
+        with coherence.firefox_release(TEST_FIREFOX):
+            drawn = {sample_webgl_for_screen("mac", 2560, 1440, seed=s)["webGl:renderer"] for s in range(600)}
+        assert {renderer for _, renderer in intel_mac_gpus()} <= drawn
 
     def test_no_intel_mac_behind_a_notched_panel(self):
         for seed in range(300):
@@ -326,8 +328,8 @@ class TestIntelMacDraws:
         preset["navigator"] = {**preset["navigator"], "hardwareConcurrency": 8}
         preset["screen"] = {**preset["screen"], "width": 1440, "height": 900, "availWidth": 1440,
                             "availHeight": 875}
-        preset["webgl"] = {**preset["webgl"], "unmaskedVendor": "Intel Inc.",
-                           "unmaskedRenderer": "Intel(R) HD Graphics 400, or similar"}
+        vendor, renderer = intel_mac_gpu()
+        preset["webgl"] = {**preset["webgl"], "unmaskedVendor": vendor, "unmaskedRenderer": renderer}
         monkeypatch.setattr(fp, "host_cpu_count", lambda: 20)
         config = launch(os="macos", fingerprint_preset=preset)
         assert config["navigator.hardwareConcurrency"] == 16

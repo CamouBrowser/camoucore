@@ -1780,7 +1780,8 @@ export interface LaunchOptions {
 export async function launchOptions(
 	options: LaunchOptions = {},
 ): Promise<Record<string, any>> {
-	return buildLaunchOptions(options);
+	// buildLaunchOptions names its Firefox (setFirefoxMajor) for every GPU it draws or checks.
+	return coherence.withFirefoxRelease(null, () => buildLaunchOptions(options));
 }
 
 async function buildLaunchOptions({
@@ -1979,6 +1980,8 @@ async function buildLaunchOptions({
 	} else {
 		ffVersionStr = resolveVerstr(executable_path).split(".")[0];
 	}
+	// Every GPU drawn or checked from here on is one this Firefox reports.
+	coherence.setFirefoxMajor(ffVersionStr);
 
 	// Generate a fingerprint
 	let usedPreset = false;

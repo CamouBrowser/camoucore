@@ -35,10 +35,17 @@ function osName(os: any): any {
 	return os;
 }
 
+// Navigator values BrowserForge 2 keeps under their navigator. name; the rest are bare (userAgent).
+const NAVIGATOR_NODES = new Set(["languages", "language", "cookieEnabled"]);
+
 function pathName(path: string): string {
 	if (path === "gpu") return "videoCard";
 	if (path.startsWith("gpu.")) return `videoCard.${path.slice(4)}`;
-	if (path.startsWith("navigator.")) return path.slice(10);
+	if (NAVIGATOR_NODES.has(path.split(".")[0])) return `navigator.${path}`;
+	if (path.startsWith("navigator.")) {
+		const name = path.slice(10);
+		return NAVIGATOR_NODES.has(name.split(".")[0]) ? path : name;
+	}
 	if (path === "allFonts") return "fonts";
 	return path;
 }
@@ -121,10 +128,14 @@ export class Generator {
 	const { browser, os, screen, conditions, ...rest } = options;
 	const merged = { ...(conditions ?? {}), ...rest };
 	if (screen !== undefined && typeof screen !== "object") merged.screen = screen;
+	// Every kind of GPU BrowserForge publishes: the launchers choose themselves between a real GPU
+	// and the software renderer a host really draws with, as they did with fpgen.
 	const fingerprint = runtime().generate({
 		browser: browserName(browser),
 		os: osName(os),
 		conditions: conditionsOf(merged),
+		...(screen !== undefined && typeof screen === "object" ? { screen } : {}),
+		gpu: "any",
 	});
 	return toFpgenShape(fingerprint);
 }
@@ -136,7 +147,11 @@ export class Generator {
 				browser: browserName(browser),
 				os: osName(os),
 				conditions: conditionsOf({ ...(conditions ?? {}), ...rest }),
-			}).map(([value, probability]) => ({
+				gpu: "any",
+			})
+				// A device with no value for the target (no WebGL, so no GPU) is no value to choose.
+				.filter(([value]) => value !== null && value !== undefined)
+				.map(([value, probability]) => ({
 				value,
 				probability,
 				text: JSON.stringify(value),

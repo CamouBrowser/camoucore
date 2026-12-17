@@ -13,6 +13,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from browserforge import Generator as BrowserForgeGenerator
 from browserforge import InvalidConstraints, InvalidNode, RestrictiveConstraints
+from browserforge.headers import Browser
 
 
 class TraceResult:
@@ -170,6 +171,7 @@ class Generator:
 
 
 _RUNTIME = SimpleNamespace(
+    Browser=Browser,
     Generator=Generator,
     InvalidConstraints=InvalidConstraints,
     RestrictiveConstraints=RestrictiveConstraints,

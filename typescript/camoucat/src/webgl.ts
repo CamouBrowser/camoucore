@@ -9,7 +9,7 @@ import {
 	trace as browserforgeTrace,
 } from "../../core/src/browserforge-model.js";
 import { Random, type Seed } from "python-random";
-import { gpuFitsCpu, gpuFitsMachine, gpuFitsOs } from "./coherence.js";
+import { firefoxMajor, gpuFitsCpu, gpuFitsMachine, gpuFitsOs, gpuVersions } from "./coherence.js";
 import {
 	FPGEN_OS,
 	gpuScreenIsPlausible,
@@ -129,11 +129,18 @@ function trace(
 	targetOs: string,
 	pinned: readonly Pin[] = [],
 ): readonly TraceResult[] {
-	const key = JSON.stringify([target, targetOs, pinned]);
+	// Only the Firefox versions that report a GPU as the launching build does (gpuVersions): the
+	// strings changed on macOS at ANGLE_METAL_FROM.
+	const [minVersion, maxVersion] = gpuVersions(firefoxMajor());
+	const browser =
+		minVersion === null && maxVersion === null
+			? "Firefox"
+			: { name: "firefox", ...(minVersion === null ? {} : { minVersion }), ...(maxVersion === null ? {} : { maxVersion }) };
+	const key = JSON.stringify([target, targetOs, pinned, minVersion, maxVersion]);
 	let results = traceCache.get(key);
 	if (!results) {
 		results = browserforgeTrace(target, {
-			browser: "Firefox",
+			browser,
 			os: fpgenOs(targetOs),
 			conditions: Object.fromEntries(pinned),
 		});
@@ -191,13 +198,16 @@ function contextConfig(
 		(extension) => !blocked.has(extension),
 	);
 	for (const extension of backend) {
-		if (extensions.includes(extension)) continue;
-		// Firefox lists them in WebGLExtensionID order: alphabetical, ignoring case.
-		const at = extensions.findIndex(
-			(other) => other.toLowerCase() > extension.toLowerCase(),
-		);
-		extensions.splice(at === -1 ? extensions.length : at, 0, extension);
+		if (!extensions.includes(extension)) extensions.push(extension);
 	}
+	// Firefox lists them in WebGLExtensionID order: alphabetical, ignoring case. The recorded order
+	// cannot stand in for it: the data keeps the list in plain sorted() order, which puts EXT_sRGB
+	// before EXT_shader_texture_lod.
+	extensions.sort((a, b) => {
+		const x = a.toLowerCase();
+		const y = b.toLowerCase();
+		return x < y ? -1 : x > y ? 1 : 0;
+	});
 	return {
 		[`${prefix}:supportedExtensions`]: extensions,
 		[`${prefix}:parameters`]: Object.fromEntries(

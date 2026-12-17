@@ -16,7 +16,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 
 from camoucore.compact_json import dumps
-from .coherence import gpu_fits_cpu, gpu_fits_machine, gpu_fits_os
+from .coherence import firefox_major, gpu_fits_cpu, gpu_fits_machine, gpu_fits_os, gpu_versions
 from .fingerprints import _FPGEN_OS, gpu_screen_is_plausible, is_software_renderer
 from camoucore.browserforge_model import load_browserforge
 
@@ -107,12 +107,20 @@ def _pin(node: str, value: Any) -> Tuple[str, Any]:
 
 
 def _trace(target: str, target_os: str, pinned: Tuple[Tuple[str, Any], ...] = ()) -> Tuple[Any, ...]:
-    """BrowserForge's distribution of `target` for Firefox on `target_os`."""
+    """BrowserForge's distribution of `target` for Firefox on `target_os`.
+
+    Only the Firefox versions that report a GPU as the launching build does
+    (coherence.gpu_versions): the strings changed on macOS at ANGLE_METAL_FROM.
+    """
     conditions = {node: value for node, value in pinned}
+    runtime = load_browserforge()
+    low, high = gpu_versions(firefox_major())
+    browser: Any = 'Firefox' if low is None and high is None else runtime.Browser(
+        'firefox', min_version=low, max_version=high)
     return tuple(
-        load_browserforge().Generator().trace(
+        runtime.Generator().trace(
             target=target,
-            browser='Firefox',
+            browser=browser,
             os=_FPGEN_OS[target_os],
             conditions=conditions,
         )
@@ -151,11 +159,11 @@ def _context_config(
 ) -> Dict[str, Any]:
     blocked = _filtered_extensions(target_os)
     extensions = [extension for extension in webgl.get('supportedExtensions', []) if extension not in blocked]
-    for extension in backend:
-        if extension not in extensions:
-            # Firefox lists them in WebGLExtensionID order: alphabetical, ignoring case.
-            at = next((i for i, other in enumerate(extensions) if other.casefold() > extension.casefold()), None)
-            extensions.insert(len(extensions) if at is None else at, extension)
+    extensions += [extension for extension in backend if extension not in extensions]
+    # Firefox lists them in WebGLExtensionID order: alphabetical, ignoring case. The recorded
+    # order cannot stand in for it: the data keeps the list in plain sorted() order, which puts
+    # EXT_sRGB before EXT_shader_texture_lod.
+    extensions.sort(key=str.casefold)
     return {
         f'{prefix}:supportedExtensions': extensions,
         f'{prefix}:parameters': {pname: param['value'] for pname, param in webgl.get('params', {}).items()},
