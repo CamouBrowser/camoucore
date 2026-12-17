@@ -11,6 +11,7 @@ webgl2), so a seeded identity always presents the same device.
 """
 
 import json
+import os
 from random import Random
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
@@ -106,15 +107,27 @@ def _pin(node: str, value: Any) -> Tuple[str, Any]:
     return node, value
 
 
+_TRACES: Dict[Tuple[Any, ...], Tuple[Any, ...]] = {}
+
+
 def _trace(target: str, target_os: str, pinned: Tuple[Tuple[str, Any], ...] = ()) -> Tuple[Any, ...]:
     """BrowserForge's distribution of `target` for Firefox on `target_os`.
 
     Only the Firefox versions that report a GPU as the launching build does
     (coherence.gpu_versions): the strings changed on macOS at ANGLE_METAL_FROM.
+    Cached per version range, as fpgen's traces were: a launch traces the same GPU many times.
     """
+    low, high = gpu_versions(firefox_major())
+    key = (target, target_os, dumps(pinned), low, high, os.environ.get('BROWSERFORGE_DATA'))
+    if key not in _TRACES:
+        _TRACES[key] = _trace_uncached(target, target_os, pinned, low, high)
+    return _TRACES[key]
+
+
+def _trace_uncached(target: str, target_os: str, pinned: Tuple[Tuple[str, Any], ...],
+                    low: Optional[int], high: Optional[int]) -> Tuple[Any, ...]:
     conditions = {node: value for node, value in pinned}
     runtime = load_browserforge()
-    low, high = gpu_versions(firefox_major())
     browser: Any = 'Firefox' if low is None and high is None else runtime.Browser(
         'firefox', min_version=low, max_version=high)
     return tuple(
@@ -221,7 +234,7 @@ def recorded_devices(target_os: str, vendor: str, renderer: str) -> List[Dict[st
 
 def _webgl_config(target_os: str, gpu: Dict[str, str], rng: Random) -> Dict[str, Any]:
     gpu_pin = _pin('gpu', gpu)
-    webgl = _choose(rng, _trace('webgl', target_os, (gpu_pin,)))
+    webgl = dict(_choose(rng, _trace('webgl', target_os, (gpu_pin,))))  # the trace is cached: not in place
     webgl.setdefault('vendor', gpu.get('vendor'))
     webgl.setdefault('renderer', gpu.get('renderer'))
     webgl2_values = _trace('webgl2', target_os, (gpu_pin, _pin('webgl', webgl)))

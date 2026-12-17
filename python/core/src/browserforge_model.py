@@ -12,6 +12,8 @@ import random
 from types import SimpleNamespace
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
+import os
+from browserforge import Dataset
 from browserforge import Generator as BrowserForgeGenerator
 from browserforge import InvalidConstraints, InvalidNode, RestrictiveConstraints, Rng
 from browserforge.headers import Browser
@@ -132,6 +134,18 @@ def to_fpgen_shape(fingerprint: Any) -> Dict[str, Any]:
     return result
 
 
+_DATASETS: Dict[Optional[str], Any] = {}
+
+
+def _dataset() -> Any:
+    """The installed model (or $BROWSERFORGE_DATA's), loaded once: a launch builds many generators,
+    and loading the model is most of what building one costs."""
+    key = os.environ.get('BROWSERFORGE_DATA')
+    if key not in _DATASETS:
+        _DATASETS[key] = Dataset.load(None)
+    return _DATASETS[key]
+
+
 class Generator:
     """A small compatibility surface over :class:`browserforge.Generator`.
 
@@ -141,7 +155,7 @@ class Generator:
     """
 
     def __init__(self, seed: Optional[int] = None) -> None:
-        self._generator = BrowserForgeGenerator(seed=seed)
+        self._generator = BrowserForgeGenerator(_dataset(), seed=seed)
         self._seeded = seed is not None
 
     def _reseed(self) -> None:
