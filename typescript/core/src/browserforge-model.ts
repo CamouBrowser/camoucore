@@ -204,6 +204,12 @@ function runtime(): BrowserForgeGenerator {
 	return generator;
 }
 
+/**
+ * Both launchers are desktop browsers. BrowserForge records phones and tablets too (Firefox on
+ * Android is ~7% of its Firefox), and an unconstrained draw claims one.
+ */
+const DEVICE = "desktop";
+
 export class Generator {
 	generate(options: Record<string, any> = {}): Record<string, any> {
 		const { browser, os, screen, conditions, ...rest } = options;
@@ -223,6 +229,7 @@ export class Generator {
 			os: osName(os),
 			conditions: conditionsOf(merged),
 			...(screen !== undefined && typeof screen === "object" ? { screen } : {}),
+			device: DEVICE,
 			gpu: "any",
 		});
 		return toFpgenShape(fingerprint);
@@ -237,6 +244,7 @@ export class Generator {
 						browser: browserName(browser),
 						os: osName(os),
 						conditions: conditionsOf({ ...(conditions ?? {}), ...rest }),
+						device: DEVICE,
 						gpu: "any",
 					})
 					// A device with no value for the target (no WebGL, so no GPU) is no value to choose.
