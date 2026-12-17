@@ -54,7 +54,7 @@ dependencies = [
     "language-tags",
     "numpy",
     "inquirer",
-    "browserforge>=2.0.0",
+    "browserforge==2.0.1",
     # Keep a ceiling. Every Playwright minor is free to change Juggler (1.61
     # added Juggler params camoucat's protocol schema had to learn),
     # camouwolf.switches restates the --disable-features list of Playwright's

@@ -12,8 +12,8 @@ What it covers:
 
   fingerprint-presets.json, fingerprint-presets-v150.json
       Each preset is converted the way a launch converts it and checked, and
-      its GPU must be one fpgen has seen Firefox report on that OS: WebGL
-      parameters come from fpgen, and a GPU it has never seen has none. A row
+      its GPU must be one BrowserForge has seen Firefox report on that OS: WebGL
+      parameters come from BrowserForge, and a GPU it has never seen has none. A row
       that fails is dropped rather than repaired: repairing would write an
       invented value ("what core count does a 2-core Apple M1 really have?")
       into a file whose entire purpose is being real.
@@ -62,7 +62,7 @@ def _violations(preset, os_name):
     gpu = (preset.get('webgl', {}).get('unmaskedVendor'), preset.get('webgl', {}).get('unmaskedRenderer'))
     if gpu not in firefox_gpus(os_name):
         violations.append(coherence.Violation(
-            'gpu-without-webgl-data', f'fpgen has never seen Firefox on {os_name} report {gpu[1]!r}'))
+            'gpu-without-webgl-data', f'BrowserForge has never seen Firefox on {os_name} report {gpu[1]!r}'))
     return violations
 
 
