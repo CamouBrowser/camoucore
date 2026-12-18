@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 
 from camoucore.camoucat import async_api, gpudisplay, host_rendering, server, sync_api, utils
+from camoucore.camoucat.product import PRODUCT
 from camoucore.camoucat.gpudisplay import (
     GPU_PREFS,
     GpuDevice,
@@ -102,6 +103,12 @@ class TestLaunch:
         with pytest.raises(RuntimeError, match='boom'):
             sync_api.NewBrowser(mock.Mock(), headless='virtual-gpu')
         display.kill.assert_called_once()
+
+    @pytest.mark.parametrize('name', PRODUCT.names)
+    def test_native_headless_is_read_under_every_name_a_build_ships(self, tmp_path, name):
+        pref = 'defaultPref("layers.gpu-process.allow-headless", true);'
+        (tmp_path / f'{name}.cfg').write_text(pref)
+        assert utils._draws_headless_on_gpu(tmp_path / f'{name}-bin')
 
     @pytest.mark.parametrize('native, display, warned', [
         (True, True, True),

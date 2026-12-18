@@ -1116,18 +1116,21 @@ def new_context_options(
 HEADLESS_RENDER_NODE_ENV = 'CAMOU_HEADLESS_RENDER_NODE'
 
 
-# The camoucat.cfg pref a build with native headless rendering sets. The browser
+# The pref a build with native headless rendering sets in its .cfg, which is named
+# after the product or, in a build from before the rename, its alias. The browser
 # change that added it is the one that reads HEADLESS_RENDER_NODE_ENV.
 _NATIVE_HEADLESS_PREF = 'layers.gpu-process.allow-headless'
 
 
 def _draws_headless_on_gpu(executable_path: Any) -> bool:
     """Whether the build at `executable_path` draws headless on a GPU; an older one draws in software."""
-    try:
-        cfg = build_file(executable_path, 'camoucat.cfg').read_text(encoding='utf-8')
-    except OSError:
-        return False
-    return f'defaultPref("{_NATIVE_HEADLESS_PREF}", true)' in cfg
+    for name in PRODUCT.names:
+        try:
+            cfg = build_file(executable_path, f'{name}.cfg').read_text(encoding='utf-8')
+        except OSError:
+            continue
+        return f'defaultPref("{_NATIVE_HEADLESS_PREF}", true)' in cfg
+    return False
 
 
 def warn_if_virtual_display_deprecated(

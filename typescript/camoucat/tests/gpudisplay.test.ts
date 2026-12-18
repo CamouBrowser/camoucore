@@ -287,17 +287,18 @@ describe("the virtual displays' deprecation", () => {
 	const PREF = 'defaultPref("layers.gpu-process.allow-headless", true);';
 
 	it.each([
-		["a build with native headless", PREF, true, 1],
-		["an older build", "", true, 0],
-		["a caller's own display", PREF, false, 0],
-	])("%s", async (_name, cfg, started, count) => {
+		["a build with native headless", PREF, true, 1, "camoucat"],
+		["one under the launcher's old name", PREF, true, 1, "camoufox"],
+		["an older build", "", true, 0, "camoucat"],
+		["a caller's own display", PREF, false, 0, "camoucat"],
+	])("%s", async (_name, cfg, started, count, build) => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "camoucat-cfg-"));
 		onTestFinished(() => fs.rmSync(dir, { recursive: true }));
-		fs.writeFileSync(path.join(dir, "camoucat.cfg"), cfg);
+		fs.writeFileSync(path.join(dir, `${build}.cfg`), cfg);
 		const { warnings: caught } = await recordWarnings(() =>
 			utils.warnIfVirtualDisplayDeprecated(
 				started ? ({} as any) : null,
-				path.join(dir, "camoucat-bin"),
+				path.join(dir, `${build}-bin`),
 			),
 		);
 		expect(caught.map((w: any) => w.category)).toEqual(

@@ -1511,18 +1511,24 @@ export function attachNoViewportDefault<T>(target: T): T {
  */
 export const HEADLESS_RENDER_NODE_ENV = "CAMOU_HEADLESS_RENDER_NODE";
 
-/** The camoucat.cfg pref a build with native headless rendering sets. */
+/**
+ * The pref a build with native headless rendering sets in its .cfg, which is named
+ * after the product or, in a build from before the rename, its alias.
+ */
 const NATIVE_HEADLESS_PREF = "layers.gpu-process.allow-headless";
 
 /** Whether the build at `executablePath` draws headless on a GPU; an older one draws in software. */
 function drawsHeadlessOnGpu(executablePath: string): boolean {
-	try {
-		return fs
-			.readFileSync(buildFile(executablePath, "camoucat.cfg"), "utf-8")
-			.includes(`defaultPref("${NATIVE_HEADLESS_PREF}", true)`);
-	} catch {
-		return false;
+	for (const name of PRODUCT.names) {
+		let cfg: string;
+		try {
+			cfg = fs.readFileSync(buildFile(executablePath, `${name}.cfg`), "utf-8");
+		} catch {
+			continue;
+		}
+		return cfg.includes(`defaultPref("${NATIVE_HEADLESS_PREF}", true)`);
 	}
+	return false;
 }
 
 /**
