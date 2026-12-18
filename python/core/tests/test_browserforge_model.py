@@ -61,3 +61,15 @@ def test_recorded_media_devices_are_counted_by_kind():
     )
 
     assert to_fpgen_shape(fingerprint)['devices'] == {'audioinput': 2, 'videoinput': 1}
+
+
+def test_draws_and_traces_are_desktops():
+    # The launchers are desktop browsers; BrowserForge also records Firefox on Android.
+    from camoucore.browserforge_model import Generator
+
+    generator = Generator(seed=7)
+    for browser in ('Firefox', 'Chrome'):
+        agents = [generator.generate(browser=browser)['navigator']['userAgent'] for _ in range(300)]
+        assert not [ua for ua in agents if 'Mobile' in ua or 'Android' in ua or 'iPad' in ua]
+        traced = [r.value for r in generator.trace(target='navigator.userAgent', browser=browser)]
+        assert traced and not [ua for ua in traced if 'Mobile' in ua or 'Android' in ua]

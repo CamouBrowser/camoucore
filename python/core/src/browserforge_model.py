@@ -154,6 +154,11 @@ def _dataset() -> Any:
     return _DATASETS[key]
 
 
+# Both launchers are desktop browsers. BrowserForge records phones and tablets too (Firefox on
+# Android is ~7% of its Firefox), and an unconstrained draw claims one.
+DEVICE = 'desktop'
+
+
 class Generator:
     """A small compatibility surface over :class:`browserforge.Generator`.
 
@@ -182,7 +187,7 @@ class Generator:
         self._reseed()
         fingerprint = self._generator.generate(
             browser=_browser_name(browser), os=_os_name(os), conditions=_conditions(merged),
-            screen=screen if hasattr(screen, "is_set") else None, gpu="any",
+            screen=screen if hasattr(screen, "is_set") else None, device=DEVICE, gpu="any",
         )
         return to_fpgen_shape(fingerprint)
 
@@ -193,7 +198,8 @@ class Generator:
         merged.update(kwargs)  # fpgen took conditions as keywords too: trace(target=..., **{'navigator.x': v})
         try:
             values = self._generator.trace(
-                target, browser=_browser_name(browser), os=_os_name(os), conditions=_conditions(merged), gpu="any",
+                target, browser=_browser_name(browser), os=_os_name(os), conditions=_conditions(merged),
+                device=DEVICE, gpu="any",
             )
         except InvalidNode:
             return []
