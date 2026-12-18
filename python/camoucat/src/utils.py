@@ -1910,8 +1910,11 @@ def launch_options(
             firefox_user_prefs.setdefault(pro.RENDER_LOCAL_PREF, True)
         else:
             _choose_rendering(_OS_CODE[os], farm_gpu, pro_request, firefox_user_prefs, i_know_what_im_doing)
-        _HELD.lease = pro.acquire(pro_build, _OS_CODE[os], pro_key, pro_request, machine)
         from .pro_profile import open_profile
+        from .pro_state import require_extra
+
+        require_extra()  # before the lease, which would be minted for nothing
+        _HELD.lease = pro.acquire(pro_build, _OS_CODE[os], pro_key, pro_request, machine)
 
         identity, user_data_dir = open_profile(_HELD.lease, _firefox_version(Path(browser_binary)))
         if identity.get("hardware") == "host":
