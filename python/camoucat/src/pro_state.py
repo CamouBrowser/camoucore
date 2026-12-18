@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote
@@ -32,10 +33,21 @@ try:
     import nacl.exceptions
     import pyfastcdc
     import zstandard
-except ImportError as error:  # pragma: no cover - the message is the point
-    raise ImportError(
-        'Syncing a Camoucat Pro profile needs the pro extra: pip install "camoucore[pro]"'
-    ) from error
+except ImportError as error:
+    # The module still imports (the `camoucat` package aliases every module);
+    # require_extra() says what is missing before a profile is opened.
+    _MISSING: Optional[ImportError] = error
+else:
+    _MISSING = None
+
+
+def require_extra() -> None:
+    """Raise ImportError, saying how to install them, when the pro extra's libraries are missing."""
+    if _MISSING is not None:
+        raise ImportError(
+            'Syncing a Camoucat Pro profile needs the pro extra: pip install "camoucore[pro]"'
+        ) from _MISSING
+
 
 # ── chunking: FastCDC 2020, gear "g1" ────────────────────────────────────────
 
@@ -43,14 +55,17 @@ CHUNKING: Dict[str, Any] = {"algo": "fastcdc", "min": 262144, "avg": 1048576, "m
 # The first 8 bytes of SHA-256("cfp/fastcdc-gear/g1"), big-endian, top bit cleared.
 GEAR_SEED = 0x47FB_985C_9B39_3779
 
-_CHUNKER = pyfastcdc.FastCDC(
-    CHUNKING["avg"], min_size=CHUNKING["min"], max_size=CHUNKING["max"], normalized_chunking=2, seed=GEAR_SEED
-)
+
+@lru_cache(maxsize=1)
+def _chunker() -> Any:
+    return pyfastcdc.FastCDC(
+        CHUNKING["avg"], min_size=CHUNKING["min"], max_size=CHUNKING["max"], normalized_chunking=2, seed=GEAR_SEED
+    )
 
 
 def chunk_lengths(data: bytes) -> List[int]:
     """The chunk lengths FastCDC g1 cuts `data` into."""
-    return [chunk.length for chunk in _CHUNKER.cut_buf(data)]
+    return [chunk.length for chunk in _chunker().cut_buf(data)]
 
 
 # ── keys and sealing ─────────────────────────────────────────────────────────

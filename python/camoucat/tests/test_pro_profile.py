@@ -1063,6 +1063,26 @@ def test_a_profile_s_managed_request_is_checked_before_the_mint(cloud, launch):
     assert cloud.calls("POST", "/api/v1/leases") == []
 
 
+def test_without_the_pro_extra_the_modules_import_and_a_profile_says_what_to_install(cloud, launch, monkeypatch):
+    blocked = """
+import sys
+for name in ("nacl", "pyfastcdc", "zstandard"):
+    sys.modules[name] = None
+from camoucore.camoucat import pro_profile, pro_state
+try:
+    pro_state.require_extra()
+except ImportError as error:
+    print(error)
+"""
+    out = subprocess.run([sys.executable, "-c", blocked], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert 'pip install "camoucore[pro]"' in out.stdout
+    monkeypatch.setattr(pro_state, "_MISSING", ImportError("No module named 'nacl'"))
+    with pytest.raises(ImportError, match="needs the pro extra"):
+        launch(profile="alice", os="windows")
+    assert not cloud.calls("POST", "/api/v1/leases")  # no lease is minted for it
+
+
 def test_the_browser_is_pointed_at_the_render_document(cloud, launch):
     cloud.sections = {"gpu": GPU}
     opts = launch()
