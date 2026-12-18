@@ -27,12 +27,41 @@ export const page = {
 	slowNavigation: false,
 	/** The page's title, which a test can have echo a field. */
 	title: "A page",
+	/** The page's text, as Playwright's hasText searches it. */
+	text: "Go",
+	/** A placeholder and an image's alt text the page shows. */
+	placeholder: "Your name",
+	alt: "A cat",
+	/** What the page's text fields hold, password fields aside. */
+	fields: [],
+	/** What a screenshot of the page returns. */
+	image: Buffer.from("not really a png"),
+	/**
+	 * What happens to the page while a screenshot is taken, given a function
+	 * that navigates its main frame as the browser would. The screenshot waits
+	 * for what it returns.
+	 */
+	duringScreenshot: undefined,
+	/** How long a search of the page's text takes, in ms. */
+	textDelay: 0,
+	/**
+	 * A URL the main frame has committed to before its listeners have heard,
+	 * as a navigation off the allowed domains is until framenavigated.
+	 */
+	unannounced: undefined,
 	/**
 	 * A login form: the username field is ref `user`, the password field ref
 	 * `pass`, and the browser's dropdown fills `saved[n - 1]` on Enter after
 	 * n ArrowDowns, as Firefox's does with its rows in order.
 	 */
 	login: undefined,
+	/** Where humanize last put the pointer, in CSS px of the viewport. */
+	cursor: undefined,
+	/**
+	 * How long each key of a key-by-key entry takes, in ms, the field and the
+	 * pixels showing each as it goes in; at 0 the text goes in at once.
+	 */
+	keyMs: 0,
 };
 
 /** A login form with these saved logins and nothing typed. */
@@ -78,13 +107,50 @@ function fakePage() {
 			page.login.pass = value;
 		},
 	};
+	const fieldsFor = (selector) => {
+		note({ action: "frameLocator", css: selector });
+		if (selector === "input[type=password]") {
+			return page.login ? [passwordField] : [];
+		}
+		if (selector === "input:not([type=password]), textarea") {
+			return page.fields.map((value) => ({ inputValue: async () => value }));
+		}
+		throw new Error(`the fake page has nothing for ${selector}`);
+	};
+	/** A query that finds what `finds` finds, and with or() what another does too. */
+	const query = (finds) => ({
+		count: async () => ((await finds()) ? 1 : 0),
+		or: (other) =>
+			query(async () => (await finds()) || (await other.count()) > 0),
+	});
 	const mainFrame = {
-		url: () => url,
-		locator: () => ({
-			all: async () => (page.login ? [passwordField] : []),
+		url: () => page.unannounced ?? url,
+		locator: (selector, options) => ({
+			all: async () => fieldsFor(selector),
+			elementHandles: async () =>
+				fieldsFor(selector).map((field) => ({
+					...field,
+					dispose: async () => {},
+				})),
+			// The page's text, searched as Playwright's hasText searches it.
+			...query(async () => {
+				if (selector !== ":root" || !options?.hasText) {
+					throw new Error(`the fake page cannot count ${selector}`);
+				}
+				note({ action: "textSearch", pattern: String(options.hasText) });
+				await new Promise((resolve) => setTimeout(resolve, page.textDelay));
+				return options.hasText.test(page.text);
+			}),
 		}),
+		getByPlaceholder: (pattern) =>
+			query(async () => pattern.test(page.placeholder)),
+		getByAltText: (pattern) => query(async () => pattern.test(page.alt)),
 		// No element is found by role here, so every action keeps its aria ref.
 		getByRole: () => ({ count: async () => 0 }),
+	};
+	const navigate = (target) => {
+		url = target;
+		for (const listener of listeners.framenavigated ?? []) listener(mainFrame);
 	};
 	const field = { "aria-ref=user": "user", "aria-ref=pass": "pass" };
 	const locator = (selector) => {
@@ -123,7 +189,14 @@ function fakePage() {
 			},
 			click: act("click"),
 			hover: act("hover"),
-			pressSequentially: act("pressSequentially"),
+			pressSequentially: async (text) => {
+				await act("pressSequentially")(text);
+				for (let typed = 1; page.keyMs && typed <= text.length; typed++) {
+					page.fields = [text.slice(0, typed)];
+					page.image = Buffer.from(`${typed} keys in`);
+					await new Promise((resolve) => setTimeout(resolve, page.keyMs));
+				}
+			},
 			press: act("press"),
 			scrollIntoViewIfNeeded: act("scrollIntoViewIfNeeded"),
 			ariaSnapshot: async (options) => {
@@ -154,7 +227,7 @@ function fakePage() {
 			url = target;
 			return { status: () => 200 };
 		},
-		url: () => url,
+		url: () => page.unannounced ?? url,
 		title: async () => page.title,
 		ariaSnapshot: async (options) => {
 			note({ action: "ariaSnapshot", options });
@@ -178,7 +251,11 @@ function fakePage() {
 		}),
 		locator,
 		bringToFront: async () => note({ action: "bringToFront" }),
-		screenshot: async () => Buffer.from("not really a png"),
+		screenshot: async (options) => {
+			note({ action: "screenshot", options });
+			await page.duringScreenshot?.(navigate);
+			return page.image;
+		},
 		mouse: { wheel: async (x, y) => note({ action: "wheel", x, y }) },
 		keyboard: {
 			press: async (key) => {
@@ -205,6 +282,10 @@ function fakePage() {
 		goBack: async () => note({ action: "goBack" }),
 		on: (event, listener) => {
 			listeners[event] = [...(listeners[event] ?? []), listener];
+		},
+		// Where humanize's attach keeps the page's myuri actions.
+		get [Symbol.for("camoucore.humanize-actions")]() {
+			return page.cursor && { cursor: page.cursor };
 		},
 		mainFrame: () => mainFrame,
 		context: () => ({ on: () => {} }),

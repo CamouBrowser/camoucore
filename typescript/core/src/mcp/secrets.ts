@@ -79,10 +79,13 @@ function base32Decode(text: string): Buffer {
 	return Buffer.from(bytes.map((byte) => Number.parseInt(byte, 2)));
 }
 
+/** How long each one-time code lasts, as every authenticator app has it. */
+const TOTP_STEP_MS = 30_000;
+
 /** RFC 6238 with the defaults every authenticator app uses: SHA-1, 30 s, 6 digits. */
 export function totp(seed: string, at: number = Date.now()): string {
 	const counter = Buffer.alloc(8);
-	counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
+	counter.writeBigUInt64BE(BigInt(Math.floor(at / TOTP_STEP_MS)));
 	const hmac = createHmac("sha1", base32Decode(seed)).update(counter).digest();
 	const offset = (hmac.at(-1) as number) & 0xf;
 	const code = (hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000;
@@ -100,10 +103,31 @@ interface Entry {
 /** Below this a value would be redacted out of ordinary text too often. */
 export const MIN_LENGTH = 4;
 
+/**
+ * A pattern matching any of `values`, ignoring case, for a search the browser
+ * runs over a page's text: one pass instead of one per value. Unicode-aware,
+ * so that it ignores case as `contains` does: the Kelvin sign is a k.
+ */
+export function anyOf(values: string[]): RegExp {
+	return new RegExp(
+		values
+			.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+			.join("|"),
+		"iu",
+	);
+}
+
 export class Secrets {
 	private readonly entries: Entry[] = [];
-	/** Each literal value with its name, longest first, for redaction. */
+	/** Each configured value with its name, longest first, for redaction. */
 	private readonly literals: [string, string][];
+	/**
+	 * Each one-time code typed, with its secret's name and when it is let go:
+	 * at the end of the second step after its own. A verifier takes a code at
+	 * most one step late (RFC 6238, section 5.2), and the step after that is a
+	 * margin; past it, the code is six digits that open nothing.
+	 */
+	private readonly codes = new Map<string, { name: string; until: number }>();
 
 	/**
 	 * `byPattern` maps a URL pattern to that domain's secrets: a name to its
@@ -191,18 +215,47 @@ export class Secrets {
 			);
 		}
 		const { value } = here[0];
-		return typeof value === "string" ? value : totp(value.totp);
+		if (typeof value === "string") return value;
+		// The code is in the page once typed, so it is kept out of results and
+		// pixels like any value while it opens anything. Codes are six digits,
+		// long enough to redact.
+		const at = Date.now();
+		const code = totp(value.totp, at);
+		const step = Math.floor(at / TOTP_STEP_MS);
+		this.codes.set(code, { name, until: (step + 3) * TOTP_STEP_MS });
+		return code;
+	}
+
+	/** The values to keep out of text, longest first: the configured ones and the live codes. */
+	private values(): [string, string][] {
+		const now = Date.now();
+		for (const [code, { until }] of this.codes) {
+			if (until <= now) this.codes.delete(code);
+		}
+		if (!this.codes.size) return this.literals;
+		return [
+			...this.literals,
+			...[...this.codes].map(([code, { name }]): [string, string] => [
+				code,
+				name,
+			]),
+		].sort(([a], [b]) => b.length - a.length);
 	}
 
 	/** Whether `text` holds any secret value, in any case. */
 	contains(text: string): boolean {
 		const lower = text.toLowerCase();
-		return this.literals.some(([value]) => lower.includes(value.toLowerCase()));
+		return this.values().some(([value]) => lower.includes(value.toLowerCase()));
+	}
+
+	/** Every secret value at once, as `contains` matches them, for the browser's own text search. */
+	textPattern(): RegExp {
+		return anyOf(this.values().map(([value]) => value));
 	}
 
 	/** `text` with every secret value, in every form, as `<secret:name>`. */
 	redact(text: string): string {
-		return this.literals.reduce(
+		return this.values().reduce(
 			(redacted, [value, name]) =>
 				redactValue(redacted, value, `<secret:${name}>`),
 			text,
