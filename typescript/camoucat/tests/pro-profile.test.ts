@@ -25,6 +25,7 @@ import {
 	it,
 	vi,
 } from "vitest";
+import { openSqlite } from "../src/pro-node-compat.js";
 import {
 	BUNDLE,
 	configOf,
@@ -518,8 +519,8 @@ const mode = (file: string) => fs.statSync(file).mode & 0o777;
 
 // ── the vectors ─────────────────────────────────────────────────────────────
 
-describe("the state vectors", () => {
-	const keys = state.AccountKeys.derive(
+describe("the state vectors", async () => {
+	const keys = await state.AccountKeys.derive(
 		Buffer.from(VECTORS.keys.k_acct, "hex"),
 		VECTORS.keys.account_id,
 	);
@@ -553,11 +554,11 @@ describe("the state vectors", () => {
 		expect(keys.openChunk(id, sealed, v.plaintext.size)).toEqual(plaintext);
 	});
 
-	it("refuses a chunk under another account, or with a different id", () => {
+	it("refuses a chunk under another account, or with a different id", async () => {
 		const v = VECTORS.chunk;
 		const sealed = Buffer.from(v.sealed_hex, "hex");
 		const id = Buffer.from(v.chunk_id_hex, "hex");
-		const other = state.AccountKeys.derive(
+		const other = await state.AccountKeys.derive(
 			Buffer.from(VECTORS.keys.k_acct, "hex"),
 			ACCOUNT + 1,
 		);
@@ -645,11 +646,13 @@ describe("the state vectors", () => {
 /** A closed Firefox profile with what a real one holds: SQLite with a pending WAL, prefs, caches, locks. */
 async function realisticProfile(dir: string): Promise<void> {
 	fs.mkdirSync(dir, { recursive: true });
-	const { DatabaseSync } = await import("node:sqlite");
-	const db = new DatabaseSync(path.join(dir, "cookies.sqlite"));
-	db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;");
-	db.exec("CREATE TABLE moz_cookies (name TEXT, value TEXT)");
-	db.prepare("INSERT INTO moz_cookies VALUES (?, ?)").run("session", "abc123");
+	const file = path.join(dir, "cookies.sqlite");
+	fs.writeFileSync(file, "");
+	const db = await openSqlite(file);
+	db.all("PRAGMA journal_mode=WAL");
+	db.all("PRAGMA wal_autocheckpoint=0");
+	db.all("CREATE TABLE moz_cookies (name TEXT, value TEXT)");
+	db.all("INSERT INTO moz_cookies VALUES ('session', 'abc123')");
 	// Copy while the WAL still holds the rows, as a killed browser leaves it.
 	fs.copyFileSync(path.join(dir, "cookies.sqlite"), path.join(dir, "c.sqlite"));
 	fs.copyFileSync(
@@ -713,13 +716,10 @@ describe("capture", () => {
 		// Folded: the WAL is truncated, and gone once the last connection closed.
 		const wal = path.join(dir, "cookies.sqlite-wal");
 		expect(fs.existsSync(wal) ? fs.statSync(wal).size : 0).toBe(0);
-		const { DatabaseSync } = await import("node:sqlite");
-		const db = new DatabaseSync(path.join(dir, "cookies.sqlite"), {
-			readOnly: true,
-		});
-		expect(db.prepare("SELECT value FROM moz_cookies").get()).toEqual({
-			value: "abc123",
-		});
+		const db = await openSqlite(path.join(dir, "cookies.sqlite"));
+		expect(db.all("SELECT value FROM moz_cookies")).toEqual([
+			{ value: "abc123" },
+		]);
 		db.close();
 		const prefs = fs.readFileSync(path.join(dir, "prefs.js"), "utf-8");
 		expect(prefs).toContain("browser.startup.homepage");
