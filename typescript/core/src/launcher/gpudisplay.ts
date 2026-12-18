@@ -337,21 +337,22 @@ export class VirtualGpu {
 	};
 
 	/**
-	 * The render node a display-less headless launch draws with, or null for
-	 * Mesa's software rasterizer.
+	 * The render node a headless launch draws with, "" for the software
+	 * rasterizer, or null where there is no GPU.
 	 *
 	 * The card `selector` (or <NAME>_GPU) names, as selectGpu reads it, or
 	 * 'software'. Without one: the host's only GPU, or the card it booted on,
 	 * which a desktop on this machine would draw with. A machine with no GPU
-	 * draws in software, as it does with a display. Several GPUs and no boot
-	 * card among them throws: the card is named, never guessed.
+	 * draws in software, as it does with a display. So does one with several
+	 * GPUs and no boot card among them, with a warning: the card is never
+	 * guessed, and a server nobody configured still launches.
 	 */
 	headlessRenderNode = (
 		selector?: string | number | null,
 		gpus?: GpuDevice[],
 	): string | null => {
 		const named = selector ?? (process.env[this.gpuEnvVar] || null);
-		if (String(named).trim().toLowerCase() === "software") return null;
+		if (String(named).trim().toLowerCase() === "software") return "";
 		const all = gpus ?? enumerateGpus();
 		if (named !== null && named !== undefined) {
 			return this.selectGpu(named, all).renderNode;
@@ -360,10 +361,11 @@ export class VirtualGpu {
 		const boot = all.filter((gpu) => gpu.bootVga);
 		if (all.length === 1) return all[0].renderNode;
 		if (boot.length === 1) return boot[0].renderNode;
-		throw new AmbiguousGpuSelection(
-			`headless: ${all.length} GPUs and none the boot card. Name one with gpu= or ${this.gpuEnvVar}, ` +
-				`or gpu='software':\n${listing(all)}`,
-		);
+		const message = this.messages()
+			.headless_gpu_not_named.replace("{count}", String(all.length))
+			.replace("{env_var}", this.gpuEnvVar);
+		LeakWarning.warn(`${message}\n${listing(all)}`);
+		return "";
 	};
 
 	/**

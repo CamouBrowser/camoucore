@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
+import { loadZstd, openSqlite, type Zstd } from "./pro-node-compat.js";
 
 // ── chunking: FastCDC 2020, gear "g1" ───────────────────────────────────────
 
@@ -392,7 +393,6 @@ export function chunkLengths(buf: Uint8Array): number[] {
 // ── keys and sealing ────────────────────────────────────────────────────────
 
 const NONCE_BYTES = 24;
-const ZSTD_LEVEL = 3;
 
 function be64(value: number): Buffer {
 	const out = Buffer.alloc(8);
@@ -414,12 +414,6 @@ export function uuid16(profileId: string): Buffer {
 	const match = PROFILE_ID.exec(profileId);
 	if (!match) throw new Error(`not a prf_ UUIDv7 profile id: ${profileId}`);
 	return Buffer.from(match.slice(1).join(""), "hex");
-}
-
-function zstd(data: Uint8Array): Buffer {
-	return zlib.zstdCompressSync(data, {
-		params: { [zlib.constants.ZSTD_c_compressionLevel]: ZSTD_LEVEL },
-	});
 }
 
 /** A sealed object that fails authentication, decompression or its id check. */
@@ -451,9 +445,13 @@ export class AccountKeys {
 		readonly kId: Buffer,
 		readonly kChunk: Buffer,
 		readonly kMan: Buffer,
+		private readonly zstd: Zstd,
 	) {}
 
-	static derive(kAcct: Uint8Array, accountId: number): AccountKeys {
+	static async derive(
+		kAcct: Uint8Array,
+		accountId: number,
+	): Promise<AccountKeys> {
 		if (kAcct.length !== 32) {
 			throw new Error(`a content key is 32 bytes, got ${kAcct.length}`);
 		}
@@ -464,6 +462,7 @@ export class AccountKeys {
 			key("cfp/chunk-id/1"),
 			key("cfp/chunk-enc/1"),
 			key("cfp/manifest-enc/1"),
+			await loadZstd(),
 		);
 	}
 
@@ -474,7 +473,7 @@ export class AccountKeys {
 	sealChunk(chunkId: Uint8Array, plaintext: Uint8Array): Buffer {
 		return seal(
 			this.kChunk,
-			zstd(plaintext),
+			this.zstd.compress(plaintext),
 			chunkAad(this.accountId, chunkId),
 		);
 	}
@@ -489,9 +488,7 @@ export class AccountKeys {
 		);
 		let plaintext: Buffer;
 		try {
-			plaintext = zlib.zstdDecompressSync(compressed, {
-				maxOutputLength: Math.max(size, 1),
-			});
+			plaintext = this.zstd.decompress(compressed, size);
 		} catch (error) {
 			throw new StateIntegrityError(
 				`chunk does not decompress to ${size} bytes: ${(error as Error).message}`,
@@ -513,7 +510,7 @@ export class AccountKeys {
 	): Buffer {
 		return seal(
 			this.kMan,
-			zstd(document),
+			this.zstd.compress(document),
 			manifestAad(this.accountId, profileId, version),
 		);
 	}
@@ -525,7 +522,7 @@ export class AccountKeys {
 			manifestAad(this.accountId, profileId, version),
 			"manifest",
 		);
-		return zlib.zstdDecompressSync(compressed);
+		return this.zstd.decompress(compressed);
 	}
 }
 
@@ -952,22 +949,16 @@ async function checkpoint(file: string): Promise<boolean> {
 	let folded = false;
 	try {
 		// Loaded only here: a browser that shut down cleanly leaves no WAL behind.
-		const { DatabaseSync } = await import("node:sqlite");
-		const db = new DatabaseSync(file);
+		const db = await openSqlite(file);
 		try {
-			const result = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as {
-				busy: number;
-			};
+			const result = db.all("PRAGMA wal_checkpoint(TRUNCATE)")[0];
 			if (result.busy) {
 				throw new Error(
 					`another connection holds ${file}, so its WAL cannot be checkpointed`,
 				);
 			}
 			folded = true;
-			const rows = db.prepare("PRAGMA quick_check").all() as Record<
-				string,
-				unknown
-			>[];
+			const rows = db.all("PRAGMA quick_check");
 			return rows.length === 1 && Object.values(rows[0])[0] === "ok";
 		} finally {
 			db.close();

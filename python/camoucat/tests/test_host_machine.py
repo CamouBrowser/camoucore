@@ -197,7 +197,7 @@ def test_the_class_names_the_card_the_launch_draws_on(api, pro_build, monkeypatc
 
 def test_a_launch_that_picks_no_card_is_named_after_the_boot_one(api, pro_build, monkeypatch, cards):
     assert minted_gpu(api, pro_build, monkeypatch, True) == "Boot Graphics"
-    # A display's GL draws here, whatever card an earlier launch picked.
+    # A desktop's display changes nothing.
     assert minted_gpu(api, pro_build, monkeypatch, True, env={"DISPLAY": ":0"}) == "Boot Graphics"
 
 

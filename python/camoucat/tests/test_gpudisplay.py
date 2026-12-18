@@ -151,7 +151,7 @@ class TestLaunch:
 
 
 class TestHeadlessGpu:
-    """headless=True on Linux with no display draws with a GPU, as a desktop does."""
+    """headless=True on Linux draws with a GPU, as a window does."""
 
     @pytest.fixture(autouse=True)
     def linux(self, monkeypatch):
@@ -166,21 +166,14 @@ class TestHeadlessGpu:
         assert (display, headless, picked) == (None, True, ['01:00.0'])
         assert kwargs == {'env': {'HOME': '/home/u', utils.HEADLESS_RENDER_NODE_ENV: '/dev/dri/renderD129'}}
 
-    def test_software_hands_the_browser_an_empty_name(self, monkeypatch):
-        monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: None)
+    def test_software_hands_the_browser_an_empty_name(self):
         kwargs = {'gpu': 'software', 'env': {}}
         utils.start_virtual_display(True, False, kwargs)
         # Empty, not unset: launch_options picks a card for a launch that names none.
         assert kwargs == {'env': {utils.HEADLESS_RENDER_NODE_ENV: ''}}
 
-    def test_a_host_with_no_gpu_is_handed_nothing(self, monkeypatch):
-        monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: None)
-        kwargs = {'env': {}}
-        utils.start_virtual_display(True, False, kwargs)
-        assert kwargs == {'env': {}}
-
-    @pytest.mark.parametrize('display', [{'DISPLAY': ':0'}, {'WAYLAND_DISPLAY': 'wayland-0'}])
-    def test_a_headless_launch_with_a_display_uses_its_gl(self, monkeypatch, display):
+    @pytest.mark.parametrize('display', [{}, {'DISPLAY': ':0'}, {'WAYLAND_DISPLAY': 'wayland-0'}])
+    def test_with_no_card_named_launch_options_picks(self, monkeypatch, display):
         monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: pytest.fail('picked a GPU'))
         kwargs = {'env': dict(display)}
         utils.start_virtual_display(True, False, kwargs)

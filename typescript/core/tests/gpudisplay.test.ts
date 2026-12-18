@@ -155,6 +155,37 @@ describe.runIf(process.platform === "linux")("enumeration", () => {
 		expect(enumerateGpus(tmpdir())).toEqual([]);
 	});
 
+	// A display-only adapter (ASPEED, QXL) has no render node, and virtio-gpu's is no PCI card's.
+	it("finds no GPUs on a server or VM without one", () => {
+		const root = tmpdir();
+		fs.mkdirSync(path.join(root, "dev/dri"), { recursive: true });
+		const pci = path.join(root, "sys/devices/pci0000:00");
+		const bmc = path.join(pci, "0000:02:00.0");
+		const virtio = path.join(pci, "0000:00:02.0/virtio0");
+		for (const [name, dir] of [
+			["card0", bmc],
+			["card1", virtio],
+			["renderD128", virtio],
+		]) {
+			fs.mkdirSync(dir, { recursive: true });
+			fs.writeFileSync(path.join(root, "dev/dri", name), "");
+			fs.mkdirSync(path.join(root, "sys/class/drm", name), {
+				recursive: true,
+			});
+			fs.symlinkSync(dir, path.join(root, "sys/class/drm", name, "device"));
+		}
+		fs.writeFileSync(path.join(bmc, "boot_vga"), "1\n");
+		expect(enumerateGpus(root)).toEqual([]);
+	});
+
+	// sysfs shows the host's cards in a container that was given none of their nodes.
+	it("finds no GPUs in a container without the host's", () => {
+		const root = fakeHost();
+		for (const node of fs.readdirSync(path.join(root, "dev/dri")))
+			fs.rmSync(path.join(root, "dev/dri", node));
+		expect(enumerateGpus(root)).toEqual([]);
+	});
+
 	it("writes the bus ID in decimal without the domain", () => {
 		expect(busId(NVIDIA)).toBe("PCI:1:0:0");
 		expect(busId(AMD)).toBe("PCI:111:0:0");
@@ -253,17 +284,34 @@ describe.each(ENGINES)("%s", (name, engine) => {
 		});
 
 		it("software is Mesa", () => {
-			expect(l.virtualGpu.headlessRenderNode("software", HOST)).toBeNull();
+			expect(l.virtualGpu.headlessRenderNode("software", HOST)).toBe("");
 		});
 
 		it("no GPU is software", () => {
 			expect(l.virtualGpu.headlessRenderNode(undefined, [])).toBeNull();
 		});
 
-		it("several GPUs and no boot card is ambiguous", () => {
-			expect(() =>
+		// An error took down multi-GPU servers whose headless launches had run in software.
+		it("several GPUs and no boot card warns and draws in software", async () => {
+			const { result, warnings } = await recordWarnings(() =>
 				l.virtualGpu.headlessRenderNode(undefined, [NVIDIA, AMD]),
-			).toThrow(/gpu='software'/);
+			);
+			expect(result).toBe("");
+			expect(warnings.map((w) => w.category)).toEqual(["LeakWarning"]);
+			for (const part of [
+				"2 GPUs",
+				l.virtualGpu.gpuEnvVar,
+				'gpu: "software"',
+				NVIDIA.pciAddress,
+				AMD.pciAddress,
+			])
+				expect(warnings[0].message).toContain(part);
+		});
+
+		it("a name matching several GPUs still throws", () => {
+			expect(() => l.virtualGpu.headlessRenderNode("amd", HOST)).toThrow(
+				AmbiguousGpuSelection,
+			);
 		});
 	});
 

@@ -393,7 +393,7 @@ export class RepoConfig {
 			/\{(\w+)\}/g,
 			(match, key) => replacements[key] ?? match,
 		);
-		return new RegExp(`^${regex}`);
+		return new RegExp(`^${regex}$`);
 	}
 
 	/**
