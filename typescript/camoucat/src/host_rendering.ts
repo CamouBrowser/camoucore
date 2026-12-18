@@ -3,32 +3,17 @@
  * machine. The twin of host_rendering.py.
  *
  * A page can draw a canvas or a WebGL scene and read the pixels back, and those
- * pixels come from the real OS, driver and GPU whatever the identity claims. On
- * the host's own OS the identity claims the GPU the host renders with, so the
- * pixels agree with it. An identity on another OS, or naming another GPU,
- * cannot agree, so its canvas readback is replaced with random data, as
- * privacy.resistFingerprinting does in LibreWolf, Tor Browser and Mullvad
- * Browser. Stock Firefox does not do that.
- * WebGPU hands the page the host's adapter, so the identity gets it only when it
- * claims the host's GPU.
+ * pixels come from the real OS, driver and GPU whatever the identity claims. An
+ * identity on the host's own OS that names no GPU claims none: the browser
+ * reports its own GPU, which its pixels agree with (native). An identity on
+ * another OS, or naming a GPU, cannot agree, so its canvas readback is
+ * replaced with random data, as privacy.resistFingerprinting does in
+ * LibreWolf, Tor Browser and Mullvad Browser. Stock Firefox does not do that.
+ * WebGPU hands the page the host's adapter, so a native identity keeps it and
+ * an identity claiming a GPU gets none.
  */
 
-import { firefox } from "playwright-core";
-import {
-	type Gpu,
-	probeTimeoutMessage,
-	probeTimeoutMs,
-	remembered,
-	within,
-} from "../../core/src/launcher/host_rendering.js";
-import { isSoftwareRenderer } from "./fingerprints.js";
-import { GPU_PREFS } from "./gpudisplay.js";
-import { PRODUCT } from "./product.js";
-
-export {
-	type Gpu,
-	HOST_GPU_PROBE_TIMEOUT_MS,
-} from "../../core/src/launcher/host_rendering.js";
+export type { Gpu } from "../../core/src/launcher/host_rendering.js";
 
 export const BASELINE_OVERRIDES_PREF =
 	"privacy.baselineFingerprintingProtection.overrides";
@@ -48,19 +33,6 @@ export const WEBGPU_BLOCKLIST_PREF = "gfx.blacklist.webgpu";
 export const FEATURE_STATUS_OK = 1;
 export const FEATURE_BLOCKED_DEVICE = 4;
 
-// Except the Pro lease (pro.LEASE_FILE_ENV), without which a Pro build exits
-// before it renders anything. It is not part of the cache key: a new lease does
-// not move the GPU.
-const LEASE_ENV = "CAMOU_LEASE_FILE";
-
-// What the launcher itself adds to the browser's environment; none of it
-// changes which device Firefox renders on.
-const LAUNCHER_ENV = ["CAMOU_", "FONTCONFIG_FILE"];
-// Except the GPU a headless launch on Linux draws with (utils.startVirtualDisplay):
-// without it the probe reads the software rasterizer, and the identity claims
-// llvmpipe over the card's pixels.
-const RENDER_NODE_ENV = "CAMOU_HEADLESS_RENDER_NODE";
-
 /** Turn on the canvas placeholder, keeping any baseline overrides already set. */
 export function addCanvasPlaceholder(prefs: Record<string, any>): void {
 	const overrides = String(prefs[BASELINE_OVERRIDES_PREF] || "")
@@ -79,11 +51,13 @@ export function hasCanvasPlaceholder(prefs: Record<string, any>): boolean {
 }
 
 /**
- * Expose navigator.gpu where Firefox on the claimed device has it, with the
- * host's adapter only when `gpu` is the host's hardware GPU.
+ * Expose navigator.gpu where Firefox on the claimed device has it, with no
+ * adapter: an identity that claims `gpu` claims a GPU other than the one the
+ * host's adapter describes (a native identity, which claims none, is left to
+ * the browser and never comes here).
  *
  * Firefox enables WebGPU on Windows and on Apple Silicon Macs only
- * (dom.webgpu.enabled in StaticPrefList.yaml). Any other adapter would
+ * (dom.webgpu.enabled in StaticPrefList.yaml). The host's adapter would
  * contradict the claimed GPU, so requestAdapter() returns null, as Windows
  * Firefox does on the Microsoft Basic Render Driver. The status is written
  * either way, because a persistent profile saves it and the next startup
@@ -93,7 +67,6 @@ export function setWebgpu(
 	prefs: Record<string, any>,
 	targetOs: string,
 	gpu: [string | undefined, string | undefined],
-	host: Gpu | null,
 ): void {
 	// A key the caller set is kept even when its value is null, as Python's
 	// setdefault keeps it.
@@ -102,129 +75,6 @@ export function setWebgpu(
 			targetOs === "win" || (targetOs === "mac" && gpu[0] === "Apple");
 	}
 	if (prefs["dom.webgpu.enabled"] && !(WEBGPU_BLOCKLIST_PREF in prefs)) {
-		const ownAdapter =
-			rendersOnHardware(host) && gpu[0] === host[0] && gpu[1] === host[1];
-		prefs[WEBGPU_BLOCKLIST_PREF] = ownAdapter
-			? FEATURE_STATUS_OK
-			: FEATURE_BLOCKED_DEVICE;
+		prefs[WEBGPU_BLOCKLIST_PREF] = FEATURE_BLOCKED_DEVICE;
 	}
-}
-
-/**
- * The [vendor, renderer] this machine's Firefox reports, or null without WebGL.
- *
- * Read from the binary about to launch, with no identity applied, under the
- * same display and the same rendering prefs: headless, Xvfb, a GPU display and
- * a real display can each render on a different device. The strings are the
- * ones Firefox sanitizes itself.
- */
-export function hostGpu(
-	executablePath: string,
-	headless: boolean,
-	env: Record<string, string | number | boolean>,
-	prefs: Record<string, any>,
-): Promise<Gpu | null> {
-	const hostEnv = Object.entries(env)
-		.filter(
-			([key]) =>
-				key === RENDER_NODE_ENV ||
-				!LAUNCHER_ENV.some((prefix) => key.startsWith(prefix)),
-		)
-		.map(([key, value]) => [key, String(value)])
-		.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-	const hostPrefs = Object.keys(GPU_PREFS)
-		.filter((key) => key in prefs)
-		.map((key) => [key, prefs[key]]);
-	const key = JSON.stringify([executablePath, headless, hostEnv, hostPrefs]);
-	const lease = env[LEASE_ENV];
-	return remembered(key, () =>
-		readGpu(
-			executablePath,
-			headless,
-			{
-				...Object.fromEntries(hostEnv),
-				...(lease ? { [LEASE_ENV]: String(lease) } : {}),
-			},
-			Object.fromEntries(hostPrefs),
-		),
-	);
-}
-
-async function readGpu(
-	executablePath: string,
-	headless: boolean,
-	env: Record<string, string>,
-	prefs: Record<string, any>,
-): Promise<Gpu | null> {
-	// A display that accepts connections but never answers the X handshake
-	// leaves Firefox inside getContext() forever. The launch, the read and the
-	// cleanup share one deadline, and a timeout says what it was waiting on.
-	const timeoutMs = probeTimeoutMs(PRODUCT);
-	const deadline = Date.now() + timeoutMs;
-	const timeoutMessage = probeTimeoutMessage(
-		PRODUCT,
-		timeoutMs,
-		executablePath,
-		env,
-	);
-	const remaining = () => Math.max(1, deadline - Date.now());
-	let browser: Awaited<ReturnType<typeof firefox.launch>> | undefined;
-	let result: Gpu | null = null;
-	let failed = false;
-	let failure: unknown;
-	let closeFailure: unknown;
-	try {
-		browser = await within(
-			firefox.launch({
-				executablePath,
-				headless,
-				env,
-				timeout: remaining(),
-				// The launch forces WebGL on, which can choose another device.
-				firefoxUserPrefs: { ...prefs, "webgl.force-enabled": true },
-			}),
-			remaining(),
-			timeoutMessage,
-		);
-		const page = await within(browser.newPage(), remaining(), timeoutMessage);
-		result = await within(
-			page.evaluate((): Gpu | null => {
-				const gl = (globalThis as any).document
-					.createElement("canvas")
-					.getContext("webgl");
-				const info = gl?.getExtension("WEBGL_debug_renderer_info");
-				return info
-					? [
-							gl.getParameter(info.UNMASKED_VENDOR_WEBGL),
-							gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
-						]
-					: null;
-			}),
-			remaining(),
-			timeoutMessage,
-		);
-	} catch (error) {
-		failed = true;
-		failure = error;
-	} finally {
-		if (browser) {
-			try {
-				await within(browser.close(), remaining(), timeoutMessage);
-			} catch (error) {
-				closeFailure = error;
-			}
-		}
-	}
-	// The read failure is the one to report; a close failure only on its own.
-	if (failed) throw failure;
-	if (closeFailure !== undefined) throw closeFailure;
-	return result;
-}
-
-/**
- * Whether the host's canvas and WebGL come from a GPU, not a software
- * rasterizer.
- */
-export function rendersOnHardware(gpu: Gpu | null): gpu is Gpu {
-	return gpu !== null && !isSoftwareRenderer(gpu[1]);
 }

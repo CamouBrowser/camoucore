@@ -91,10 +91,15 @@ class FakeCloud:
         self.heartbeat_s = 60
         self.key_class = "account"
         self.transport = "direct"
+        # The profile's hardware half, and what each mint's notices say.
+        self.hardware = "drawn"
+        self.notices = []
         self.served = {}
         # What GET /api/v1/gpus answers: the renderers the farm draws on.
         self.renderers = []
         self.archive_commits = []
+        # The `notices` of the answer to a report; None leaves the field out, as an older server does.
+        self.observed_notices = None
         self.objects = {}
         self.head = 0
         self.versions = {}
@@ -175,6 +180,9 @@ class FakeCloud:
                     "os": body["os"],
                     "warm_plan": "none" if self.key_class == "account" else "standard",
                     "key_class": self.key_class,
+                    "hardware": self.hardware,
+                    "machine": None,
+                    "observed": None,
                     "egress_regime": "none",
                     "bundle": {"url": f"{self.base}/store/bundle", "sha256": sha256(self.bundle),
                                "size": len(self.bundle), "cache_key": f"bundles/{sha256(self.bundle)}"},
@@ -195,10 +203,19 @@ class FakeCloud:
                 "token": token_for(lease_id),
                 "limits": {"ttl_s": 1800, "heartbeat_s": self.heartbeat_s, "grace_s": 180},
                 "host": {"fingerprint": body["host"]["fingerprint"], "fidelity": "native"},
-                "notices": [],
+                "notices": list(self.notices),
                 "profile": profile,
                 **self.sections,
             }
+        if method == "PUT" and re.fullmatch(r"/api/v1/leases/lse_[0-9a-f-]+/observed", path):
+            if self.hardware != "host":
+                return 409, {"error": "not_a_host_profile", "message": "The lease holds no host profile."}
+            if any(r["method"] == "PUT" and r["path"] == path for r in self.requests):
+                return 409, {"error": "observed_already_reported", "message": "This lease already reported."}
+            answer = {"observed": {**body, "reported_at": now_iso()}, "stored": not self.observed_notices}
+            if self.observed_notices is not None:
+                answer["notices"] = self.observed_notices
+            return 200, answer
         match = re.fullmatch(r"/api/v1/leases/lse_([0-9a-f-]+)/(heartbeat|release)", path)
         if match and match.group(2) == "heartbeat":
             return 200, {
@@ -1155,3 +1172,203 @@ def test_the_lease_is_released_when_the_rest_of_the_launch_fails(cloud, launch, 
     with pytest.raises(ValueError, match="bad config"):
         launch()
     assert [r["body"] for r in cloud.calls("POST", ".*/release")] == [{"reason": "error"}]
+
+
+# ── host profiles (SPEC-PROFILES § 13) ───────────────────────────────────────
+
+HOST_FONTS = ["Arial", "DejaVu Sans", "Liberation Serif"]
+HOST_BUNDLE = {
+    "format": "cfp-bundle/1",
+    "bundle_version": 1,
+    "profile": {"id": PROFILE_ID, "os": "linux", "hardware": "host"},
+    "config": {"fonts": HOST_FONTS, "voices": [], "voices:blockIfNotDefined": True},
+    "browserforge_fingerprint": None,
+    "prefs": {},
+}
+# The hardware half a host profile takes from its machine: never in its config.
+HARDWARE_KEYS = ("navigator.platform", "navigator.oscpu", "navigator.userAgent", "navigator.appVersion",
+                 "navigator.hardwareConcurrency", "screen.", "window.outerWidth", "window.outerHeight",
+                 "window.screenY", "webGl:", "webGl2:", "mediaDevices:")  # fmt: skip
+
+
+@pytest.fixture
+def host(cloud, launch, monkeypatch):
+    """A host profile on this (Linux) machine."""
+    monkeypatch.setattr(utils, "_host_os_key", lambda: "lin")
+    monkeypatch.setattr(utils, "OS_NAME", "lin")
+    cloud.hardware = "host"
+    cloud.set_bundle(HOST_BUNDLE)
+    return cloud
+
+
+def hardware_in(config):
+    return sorted(key for key in config if key.startswith(HARDWARE_KEYS))
+
+
+def test_a_host_profile_is_asked_for_and_never_on_the_farm(host, launch):
+    launch(profile="studio-mac-01", os="linux", hardware="host", farm_gpu=True)
+    mint = launch.mint()
+    assert (mint["profile"], mint["hardware"], mint["gpu"]) == ("studio-mac-01", "host", False)
+
+
+def test_a_host_profile_presents_this_machine_with_its_own_fonts_and_voices(host, launch):
+    opts = launch(profile="studio-01", os="linux", hardware="host", proxy={"server": "http://my.proxy:8080"})
+    presented = launch.configs[-1]
+    assert hardware_in(presented) == []
+    assert presented["fonts"] == HOST_FONTS
+    assert presented["voices:blockIfNotDefined"] is True
+    # The launch-time half is the exit's, as for any profile.
+    assert presented["timezone"] == "America/New_York"
+    prefs = opts["firefox_user_prefs"]
+    assert prefs[pro.RENDER_LOCAL_PREF] is True
+    assert not has_canvas_placeholder(prefs)
+    assert "general.cpu_identity" not in prefs and "webgl.force-enabled" not in prefs
+    assert re.search(rf"profiles/{PROFILE_ID}/sessions/lse_", opts["user_data_dir"])
+
+
+def test_a_host_profile_launched_without_saying_so_is_still_native(host, launch):
+    # The bundle says what the profile is; the caller need not.
+    launch(profile="studio-01", os="linux")
+    assert "hardware" not in launch.mint()
+    assert hardware_in(launch.configs[-1]) == []
+
+
+def test_a_window_size_is_kept_without_a_warning(host, launch, recwarn):
+    launch(profile="studio-01", os="linux", hardware="host", window=(1200, 800), i_know_what_im_doing=False)
+    presented = launch.configs[-1]
+    assert (presented["window.outerWidth"], presented["window.outerHeight"]) == (1200, 800)
+    assert not [w for w in recwarn if "host profile" in str(w.message)]
+
+
+@pytest.mark.parametrize("override", [{"webgl_config": ("AMD", "Radeon R9 200 Series, or similar")},
+                                      {"canvas_noise": True}, {"cpu": {"arch": "x86"}}])  # fmt: skip
+def test_hardware_the_caller_names_is_drawn_with_a_warning(host, launch, monkeypatch, override):
+    warned = []
+    monkeypatch.setattr(utils.LeakWarning, "warn", lambda message, *a: warned.append(message))
+    launch(profile="studio-01", os="linux", hardware="host", i_know_what_im_doing=False, **override)
+    assert any(f"{next(iter(override))} draws that hardware" in message for message in warned), warned
+    # Drawn as a standard launch draws it.
+    assert "navigator.userAgent" in launch.configs[-1]
+    assert launch.configs[-1]["fonts"] == HOST_FONTS
+
+
+def test_a_host_profile_s_machine_notices_are_leak_warnings(host, launch, monkeypatch, caplog):
+    warned = []
+    monkeypatch.setattr(pro, "warn_host_notices", pro.warn_host_notices)
+    from camoucore.camoucat import _warnings
+
+    monkeypatch.setattr(_warnings.LeakWarning, "warn", lambda message, *a: warned.append(message))
+    host.notices = [
+        {"code": "machine_mismatch", "message": "This profile was made on macos arm64, Apple M4 Max."},
+        {"code": "gpu_local_only", "message": "A host profile renders on its own machine."},
+    ]
+    with caplog.at_level(logging.WARNING, logger="camoucat.pro"):
+        launch(profile="studio-01", os="linux", hardware="host")
+    assert [w for w in warned if w.startswith("Camoucat Pro")] == [
+        "Camoucat Pro: This profile was made on macos arm64, Apple M4 Max. (machine_mismatch)"
+    ]
+    assert "A host profile renders on its own machine. (gpu_local_only)" in caplog.text
+    assert "machine_mismatch" not in caplog.text
+
+
+class ObservingContext:
+    """A persistent context whose page reads READ_OBSERVED as `read`."""
+
+    def __init__(self, read):
+        self.read = read
+        self.scripts = []
+
+    def new_page(self):
+        context = self
+
+        class Page:
+            def evaluate(self, script):
+                context.scripts.append(script)
+                return context.read
+
+            def close(self):
+                pass
+
+        return Page()
+
+
+READ = {
+    "webgl": {"vendor": "Apple", "renderer": "Apple M4 Max"},
+    "screen": {"width": 1728, "height": 1117, "device_pixel_ratio": 2},
+    "hardware_concurrency": 16,
+    "device_memory": None,
+    "platform": "MacIntel",
+}
+
+
+def test_what_the_browser_presents_is_reported_once_per_lease(host, launch):
+    launch(profile="studio-01", os="linux", hardware="host")
+    lease = next(iter(pro._LIVE.values()))
+    context = ObservingContext(READ)
+    pro.observe(lease, context)
+    pro.observe(lease, context)
+    lease.close()
+    puts = host.calls("PUT", r"/api/v1/leases/lse_[0-9a-f-]+/observed")
+    assert [p["body"] for p in puts] == [READ]
+    assert puts[0]["path"] == f"/api/v1/leases/{lease.lease_id}/observed"
+    assert context.scripts == [pro.READ_OBSERVED]
+    # close() waited for it: the report reached the API before the session's end did.
+    assert host.requests.index(puts[0]) < len(host.requests) - 1
+
+
+@pytest.mark.parametrize("notices, warnings", [
+    ([{"code": "observed_mismatch", "message": "This browser drew on llvmpipe."},
+      {"code": "gpu_local_only", "message": "A host profile renders on its own machine."}],
+     ["Camoucat Pro: This browser drew on llvmpipe. (observed_mismatch)"]),
+    ([], []),
+    (None, []),
+])  # fmt: skip
+def test_the_report_s_answer_warns_of_another_renderer(host, launch, monkeypatch, caplog, notices, warnings):
+    from camoucore.camoucat import _warnings
+
+    launch(profile="studio-01", os="linux", hardware="host")
+    warned = []
+    monkeypatch.setattr(_warnings.LeakWarning, "warn", lambda message, *a: warned.append(message))
+    host.observed_notices = notices
+    lease = next(iter(pro._LIVE.values()))
+    with caplog.at_level(logging.WARNING, logger="camoucat.pro"):
+        pro.observe(lease, ObservingContext(READ))
+        lease.close()
+    assert len(host.calls("PUT", r".*/observed")) == 1
+    assert warned == warnings
+    assert "observed_mismatch" not in caplog.text and "could not report" not in caplog.text
+    assert ("(gpu_local_only)" in caplog.text) == bool(notices)
+
+
+def test_a_drawn_profile_reports_nothing(cloud, launch):
+    cloud.set_bundle(BUNDLE_DOC)
+    launch(profile="linkedin-01")
+    lease = next(iter(pro._LIVE.values()))
+    context = ObservingContext(READ)
+    pro.observe(lease, context)
+    assert context.scripts == [] and cloud.calls("PUT", r".*/observed") == []
+
+
+def test_a_failed_report_is_logged_not_raised(host, launch, caplog):
+    launch(profile="studio-01", os="linux", hardware="host")
+    lease = next(iter(pro._LIVE.values()))
+    host.script(r".*/observed", (500, {"error": "internal", "message": "boom"}))
+
+    class Broken:
+        def new_page(self):
+            raise RuntimeError("the browser is gone")
+
+    with caplog.at_level(logging.WARNING, logger="camoucat.pro"):
+        pro.observe(lease, Broken())
+        pro.observe(lease, ObservingContext(READ))
+        lease.close()
+    assert "the browser is gone" in caplog.text and "boom" in caplog.text
+
+
+def test_the_observed_body_keeps_to_the_spec():
+    body = pro.observed_body({**READ, "webgl": {"vendor": "v" * 300, "renderer": "r"}, "device_memory": 8,
+                              "screen": {"width": 0, "height": 900, "device_pixel_ratio": 1.25}})  # fmt: skip
+    assert len(body["webgl"]["vendor"]) == 256
+    assert body["screen"] == {"width": 1, "height": 900, "device_pixel_ratio": 1.25}
+    assert body["device_memory"] == 8
+    assert pro.observed_body({**READ, "webgl": None})["webgl"] is None

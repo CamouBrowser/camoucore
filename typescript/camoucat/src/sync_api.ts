@@ -29,7 +29,13 @@ import { attachDriverDefaults } from "./driver_defaults.js";
 import { generateContextFingerprint } from "./fingerprints.js";
 import { GpuDisplay } from "./gpudisplay.js";
 import { normalize } from "./humanize.js";
-import { attachLease, claim, launchFailed, type ProSession } from "./pro.js";
+import {
+	attachLease,
+	claim,
+	launchFailed,
+	observe,
+	type ProSession,
+} from "./pro.js";
 import {
 	applyNoViewport,
 	attachDesktopOnlyWarning,
@@ -240,11 +246,12 @@ async function launchWith(
 		);
 		attachDriverDefaults(context);
 		if (lease) attachLease(lease, context, "close");
+		await observe(lease, context);
 		return attachVirtualDisplay(context, virtualDisplay);
 	}
 
 	// Browser
-	const identity = await hostIdentity(fromOptions, canvasNoise);
+	const identity = hostIdentity(fromOptions, canvasNoise);
 	const browser = await playwright.launch(fromOptions);
 	attachSocks5Auth(browser);
 	if (lease) attachLease(lease, browser, "disconnected");
@@ -330,13 +337,13 @@ export async function NewContext(
 			).asString;
 	}
 
-	const [contextOs, webglConfig] = contextIdentity(browser, os, preset);
+	const [contextOs, nativeGpu] = contextIdentity(browser, os, preset);
 	const fp = generateContextFingerprint({
 		preset: preset as any,
 		os: contextOs,
 		ff_version: ffVersion,
 		webrtc_ip: webrtcIp,
-		webgl_config: webglConfig,
+		native_gpu: nativeGpu,
 	});
 
 	// Merge the generated context options with user overrides (user wins). They

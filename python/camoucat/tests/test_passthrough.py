@@ -70,7 +70,7 @@ def test_a_pro_build_takes_it_with_a_lease_for_this_machine(monkeypatch, tmp_pat
         def release(self, outcome):
             pass
 
-    def acquire(build, target_os, key, request):
+    def acquire(build, target_os, key, request, machine=None):
         minted.append((target_os, dict(request)))
         return Lease()
 

@@ -177,6 +177,7 @@ def _launch(
             driver_defaults.mark(context)
             if lease:
                 pro.attach_lease(lease, context, 'close')
+                pro.observe(lease, context)
             telemetry.attach(context, telemetry.start(from_options, telemetry_setting, passthrough), is_async=False)
             return sync_attach_vd(context, virtual_display), launch_os(from_options)
 
@@ -250,9 +251,9 @@ def NewContext(
             _resolve_proxy_geo(proxy), webrtc_ip, geolocation, context_kwargs
         )
 
-    os, webgl_config = context_identity(browser, os, preset)
+    os, native_gpu = context_identity(browser, os, preset)
     fp = generate_context_fingerprint(
-        preset=preset, os=os, ff_version=ff_version, webrtc_ip=webrtc_ip, webgl_config=webgl_config,
+        preset=preset, os=os, ff_version=ff_version, webrtc_ip=webrtc_ip, native_gpu=native_gpu,
     )
 
     # A browser launched elsewhere takes SOCKS5 credentials too.

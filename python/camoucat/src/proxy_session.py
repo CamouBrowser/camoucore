@@ -28,7 +28,8 @@ BYPASS = "localhost,127.0.0.1,::1,*.local"
 def log_notices(notices: Any) -> None:
     """Say what the API had to say about a mint or a proxy session: a replaced static IP, and the like."""
     for notice in notices or ():
-        if isinstance(notice, dict) and notice.get("message"):
+        # A host profile's machine notices are LeakWarnings (pro.warn_host_notices), not log lines.
+        if isinstance(notice, dict) and notice.get("message") and notice.get("code") not in pro.HOST_NOTICE_LEAKS:
             log.warning("camoucat: %s (%s)", notice["message"], notice.get("code") or "notice")
 
 

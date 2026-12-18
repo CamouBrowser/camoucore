@@ -1,7 +1,7 @@
 """
 Tests for camoucat.gpudisplay (headless='virtual-gpu') that need no GPU and go
 through this launcher: the launch's display, environment and
-prefs, and the identity's GPU probe. The display, and the launch kept or failed on
+prefs, and the identity's native GPU. The display, and the launch kept or failed on
 the GPU proof, are camoucore's (core/tests/test_gpudisplay.py).
 
 The real display is browser/tests/native/test_gpu_display.py.
@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 
 from camoucore.camoucat import async_api, gpudisplay, host_rendering, server, sync_api, utils
+from camoucore.camoucat.product import PRODUCT
 from camoucore.camoucat.gpudisplay import (
     GPU_PREFS,
     GpuDevice,
@@ -78,34 +79,21 @@ class TestLaunch:
         ]
         assert overrides == []
 
-    def test_the_identity_probes_the_gpu_display_with_its_prefs(self, started):
-        """The identity claims the GPU Firefox reports on the GPU display, not
-        the one the desktop renders on."""
-        probes = []
-
-        def probe(executable_path, headless, env, prefs):
-            probes.append((env.get('DISPLAY'), {k: prefs.get(k) for k in GPU_PREFS}))
-            return ('NVIDIA Corporation', 'NVIDIA GeForce GTX 980, or similar')
-
+    def test_the_identity_on_the_gpu_display_is_native(self, started):
+        """The browser reports the GPU it draws with on the GPU display: no GPU is
+        read or written for an identity on the host's OS."""
         kwargs = {'gpu': '0'}
         utils.start_virtual_display('virtual-gpu', False, kwargs)
         with mock.patch.object(utils, '_host_os_key', lambda: 'lin'), mock.patch.object(
-            utils, 'host_gpu', probe
-        ), mock.patch.object(utils, 'installed_verstr', lambda: '150.0.2'), mock.patch.object(
-            utils, 'launch_path', lambda **kw: '/nonexistent/camoucat'
-        ):
+            utils, 'installed_verstr', lambda: '150.0.2'
+        ), mock.patch.object(utils, 'launch_path', lambda **kw: '/nonexistent/camoucat'):
             options = utils.launch_options(os='linux', headless=False, i_know_what_im_doing=True, **kwargs)
 
-        assert probes == [(':77', GPU_PREFS)]
         prefs = options['firefox_user_prefs']
+        assert {k: prefs.get(k) for k in GPU_PREFS} == GPU_PREFS
         assert not host_rendering.has_canvas_placeholder(prefs)
-
-    def test_the_probe_reads_with_the_launch_rendering_prefs_only(self, monkeypatch):
-        calls = []
-        monkeypatch.setattr(host_rendering, '_host_gpu', lambda *args: calls.append(args))
-        host_rendering.host_gpu('/x/camoucat', False, {'DISPLAY': ':77'}, {**GPU_PREFS, 'intl.locale.requested': 'en-US'})
-
-        assert calls == [('/x/camoucat', False, (('DISPLAY', ':77'),), tuple(sorted(GPU_PREFS.items())), None)]
+        config = ''.join(v for k, v in sorted(options['env'].items()) if k.startswith('CAMOU_CONFIG_'))
+        assert 'webGl:' not in config
 
     def test_a_failed_launch_tears_the_display_down(self, monkeypatch):
         display = mock.Mock()
@@ -115,6 +103,12 @@ class TestLaunch:
         with pytest.raises(RuntimeError, match='boom'):
             sync_api.NewBrowser(mock.Mock(), headless='virtual-gpu')
         display.kill.assert_called_once()
+
+    @pytest.mark.parametrize('name', PRODUCT.names)
+    def test_native_headless_is_read_under_every_name_a_build_ships(self, tmp_path, name):
+        pref = 'defaultPref("layers.gpu-process.allow-headless", true);'
+        (tmp_path / f'{name}.cfg').write_text(pref)
+        assert utils._draws_headless_on_gpu(tmp_path / f'{name}-bin')
 
     @pytest.mark.parametrize('native, display, warned', [
         (True, True, True),
@@ -172,9 +166,16 @@ class TestHeadlessGpu:
         assert (display, headless, picked) == (None, True, ['01:00.0'])
         assert kwargs == {'env': {'HOME': '/home/u', utils.HEADLESS_RENDER_NODE_ENV: '/dev/dri/renderD129'}}
 
-    def test_software_sets_nothing(self, monkeypatch):
+    def test_software_hands_the_browser_an_empty_name(self, monkeypatch):
         monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: None)
         kwargs = {'gpu': 'software', 'env': {}}
+        utils.start_virtual_display(True, False, kwargs)
+        # Empty, not unset: launch_options picks a card for a launch that names none.
+        assert kwargs == {'env': {utils.HEADLESS_RENDER_NODE_ENV: ''}}
+
+    def test_a_host_with_no_gpu_is_handed_nothing(self, monkeypatch):
+        monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: None)
+        kwargs = {'env': {}}
         utils.start_virtual_display(True, False, kwargs)
         assert kwargs == {'env': {}}
 
