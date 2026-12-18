@@ -296,13 +296,14 @@ export function requireKey(what: string, explicit?: string | null): void {
 }
 
 /** The Pro launch options, each with what it is called in a refusal, in the
- * order they are checked. A value that asks for nothing (undefined, null, and
- * `managed: false`) is not asking for Pro. `farm_gpu: false` is not one of
- * them: this machine's own GPU is what every launch draws on. */
+ * order they are checked. A value that asks for nothing (undefined, null,
+ * `managed: false`, and `farm_gpu: false`, this machine's own GPU) is not
+ * asking for Pro. */
 const PRO_OPTIONS: readonly string[] = [
 	"profile",
 	"warm_plan",
 	"managed",
+	"farm_gpu",
 	"pool_profile",
 ];
 
@@ -313,12 +314,15 @@ export function checkProOptions(
 ): void {
 	const asked = PRO_OPTIONS.find((name) => {
 		const value = options[name];
-		return value != null && !(name === "managed" && value === false);
+		return (
+			value != null &&
+			!((name === "managed" || name === "farm_gpu") && value === false)
+		);
 	});
 	if (asked) requireKey(asked, explicit);
 }
 
-// ── which identities Pro supports on this machine────────────────────────────────
+// ── which identities Pro supports on this machine ───────────────────────────
 
 const OS_TITLE: Record<string, string> = {
 	win: "Windows",
@@ -326,25 +330,54 @@ const OS_TITLE: Record<string, string> = {
 	lin: "Linux",
 };
 
-/** The identity OSes (`os` option names) Pro supports on this machine: its
- * own, first, and Windows. A Pro launch that leaves `os` out draws from these. */
+/** The identity OSes (`os` option names) Pro supports on this machine
+ * (identitySupported), its own first. A Pro launch that leaves `os` out draws
+ * from these. */
 export function identityOses(
 	hostOs: "win" | "mac" | "lin" = OS_NAME,
 ): string[] {
-	return [...new Set([TARGET_OS[hostOs], "windows"])];
+	return [...new Set([hostOs, "win"])]
+		.filter((code) => identitySupported(code, hostOs))
+		.map((code) => TARGET_OS[code]);
 }
 
 /**
  * Whether Pro supports an identity of `targetOs` on this machine: its own OS,
- * which it renders as that OS does, or Windows, which Pro draws on any
- * machine. Any other still launches, as it does on a standard build
- * (warnIdentityOs), rendered here.
+ * which it renders as that OS does, or Windows, which Pro draws on a Linux or
+ * Windows machine. A Mac supports macOS only: it renders on its own GPU, and
+ * the render farm is not reached from a Mac. Any other identity still
+ * launches, as it does on a standard build (warnIdentityOs), rendered here.
  */
 export function identitySupported(
 	targetOs: string,
 	hostOs: "win" | "mac" | "lin" = OS_NAME,
 ): boolean {
-	return targetOs === hostOs || targetOs === "win";
+	return targetOs === hostOs || (targetOs === "win" && hostOs !== "mac");
+}
+
+/**
+ * Whether a Pro launch that leaves farm_gpu unset renders on the render farm:
+ * only a Windows identity (the one the farm draws) launched from Linux. On a
+ * Mac or a Windows machine, and for any other identity, it renders here.
+ */
+export function farmByDefault(
+	targetOs: string,
+	hostOs: "win" | "mac" | "lin" = OS_NAME,
+): boolean {
+	return hostOs === "lin" && targetOs === "win";
+}
+
+/** Throw ValueError for `farm_gpu: true` on a Mac: Pro on a Mac renders on its own GPU. */
+export function checkFarmGpu(
+	farmGpu: boolean | null | undefined,
+	hostOs: "win" | "mac" | "lin" = OS_NAME,
+): void {
+	if (farmGpu === true && hostOs === "mac") {
+		throw new ValueError(
+			`farm_gpu: true asks for the render farm, which is not available from a Mac: ${PRODUCT.title} Pro ` +
+				"on a Mac renders on the Mac's own GPU. Leave farm_gpu out, or pass farm_gpu: false.",
+		);
+	}
 }
 
 /**

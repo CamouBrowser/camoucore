@@ -217,8 +217,8 @@
   },
   "farm_gpu": {
     "default": null,
-    "about": "Camoucat Pro: false renders WebGL, WebGPU and canvas on this machine's GPU instead of on the Pro render farm's, and needs no key (a standard build always renders here).",
-    "examples": [false]
+    "about": "Camoucat Pro: where WebGL, WebGPU and canvas are drawn. false: this machine's GPU (needs no key; a standard build always renders here). true: the Pro render farm's GPU (raises on a Mac). Unset: the farm for a Windows identity launched from Linux, this machine for every other launch.",
+    "examples": [false, true]
   },
   "i_know_what_im_doing": {
     "default": false,

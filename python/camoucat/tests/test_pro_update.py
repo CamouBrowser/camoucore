@@ -18,7 +18,16 @@ from nacl.signing import SigningKey
 
 from camoucore.camoucat import pro, pro_update
 from camoucore.camoucat.exceptions import UpdateRefused
-from test_pro import KEY, api, build, launch, pro_build  # noqa: F401 - fixtures
+from camoucore.camoucat import utils
+from test_pro import KEY, api, build, pro_build  # noqa: F401 - fixtures
+
+
+def launch(default_build, monkeypatch, **kwargs):
+    """A launch of the default build (no executable_path), which follows Pro releases."""
+    monkeypatch.setattr(utils, "get_env_vars", lambda *a, **k: {})
+    monkeypatch.setattr(utils, "resolve_verstr", lambda *a: "156.0.1-beta.32")
+    monkeypatch.setattr(utils, "launch_path", lambda *a, **k: str(default_build))
+    return utils.launch_options(os="windows", headless=True, **kwargs)
 
 # The released browser's config keys (tests/data), so a fake build reads what a real one does.
 PROPERTIES = _Path(__file__).resolve().parent / "data" / "properties.json"
@@ -141,6 +150,15 @@ def test_a_launch_of_an_older_release_launches_the_newest(api, pro_build, channe
     assert len(api.calls(CATALOGUE)) == 2
     assert len(api.calls(RESOLVE)) == len(channel.downloads) == 1
     assert installed() == [NEWER]
+
+
+def test_a_named_build_is_launched_exactly_and_follows_no_release(api, pro_build, channel, monkeypatch):  # noqa: F811
+    from test_pro import launch as launch_named
+
+    channel.publish(archive_of(build_files()))
+    assert launch_named(pro_build, monkeypatch)["executable_path"] == str(pro_build)
+    assert api.calls(CATALOGUE) == [] and api.calls(RESOLVE) == []
+    assert installed() == []
 
 
 @pytest.mark.parametrize("latest", [None, "156.0.1-pro.1", "156.0.1-pro.0", "156.0.1-pro.next"])

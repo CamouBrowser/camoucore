@@ -1800,11 +1800,14 @@ export interface LaunchOptions {
 	 * `profile` gets the default and a launch without one goes direct. With
 	 * your own `proxy` there is none, and passing both throws. */
 	managed?: boolean | Managed;
-	/** `false` renders WebGL, WebGPU and canvas on this machine's GPU instead of
-	 * on the Pro render farm's, and sets the Pro build's
-	 * camoufox.pro.render_local pref. A standard build always renders here, so
-	 * it needs no key. `headless: "virtual-gpu"` sets it. */
-	farm_gpu?: false;
+	/** Camoucat Pro: where WebGL, WebGPU and canvas are drawn. `false` draws
+	 * them on this machine's GPU and sets the Pro build's
+	 * camoufox.pro.render_local pref; it needs no key, and a standard build,
+	 * which always renders here, takes it. `true` draws them on the Pro render
+	 * farm's GPU, and throws on a Mac. Left out, a Windows identity launched
+	 * from Linux uses the farm, and every other launch renders here.
+	 * `headless: "virtual-gpu"` sets `false`. */
+	farm_gpu?: boolean;
 	/** Camoucat Pro's own pool warmer only: the pool profile ('prf_<uuid>') this
 	 * launch presents, so its lease draws on the GPU that profile is pinned to.
 	 * Any other account's mint is refused. */
@@ -1814,17 +1817,26 @@ export interface LaunchOptions {
 }
 
 /**
- * An identity Pro does not support on this machine (pro.identitySupported)
- * launches all the same, with a warning, rendered here as a standard build
- * renders it: its lease asks for no farm GPU.
+ * Where a Pro lease's identity renders. An identity Pro does not support on
+ * this machine (pro.identitySupported) launches all the same, with a warning,
+ * rendered here as a standard build renders it. A supported one renders on the
+ * farm with `farm_gpu: true`, or with farm_gpu unset when pro.farmByDefault (a
+ * Windows identity from Linux); otherwise here. Here means the lease asks for
+ * no farm GPU and the build's render_local pref is set (a caller's own value
+ * of the pref wins).
  */
-function renderHereUnlessSupported(
+function chooseRendering(
 	targetOs: string,
+	farmGpu: boolean | undefined,
 	proRequest: pro.LeaseRequest,
 	firefoxUserPrefs: Record<string, unknown>,
 	iKnowWhatImDoing: boolean | undefined,
 ): void {
-	if (pro.warnIdentityOs(targetOs, undefined, iKnowWhatImDoing)) return;
+	const supported = pro.warnIdentityOs(targetOs, undefined, iKnowWhatImDoing);
+	const farm =
+		supported &&
+		(farmGpu === true || (farmGpu == null && pro.farmByDefault(targetOs)));
+	if (farm) return;
 	proRequest.gpu = false;
 	if (!(pro.RENDER_LOCAL_PREF in firefoxUserPrefs))
 		firefoxUserPrefs[pro.RENDER_LOCAL_PREF] = true;
@@ -1837,12 +1849,13 @@ function renderHereUnlessSupported(
  * documented on {@link LaunchOptions}.
  *
  * Camoucat Pro has not opened yet: without a Camoucat Pro key (pro_key,
- * CAMOUCAT_PRO_KEY or `camoucat login`), profile, warm_plan, managed and
- * pool_profile, and a Pro build, throw ProNotLaunched, before anything is
- * downloaded (`managed: false` asks for nothing). `farm_gpu: false` needs no
- * key: every launch can draw on this machine's GPU. Pro
- * supports an identity of this machine's OS, or Windows from any machine; any
- * other launches too, with a warning, rendered on this machine.
+ * CAMOUCAT_PRO_KEY or `camoucat login`), profile, warm_plan, managed,
+ * farm_gpu and pool_profile, and a Pro build, throw ProNotLaunched, before
+ * anything is downloaded (`managed: false` and `farm_gpu: false` ask for
+ * nothing: every launch can draw on this machine's GPU). Pro supports an
+ * identity of this machine's OS, or Windows from Linux or Windows; any other
+ * launches too, with a warning, rendered on this machine. A Mac never renders
+ * remotely.
  */
 export async function launchOptions(
 	options: LaunchOptions = {},
@@ -1933,6 +1946,7 @@ async function buildLaunchOptions(
 		{ profile, warm_plan, managed, farm_gpu, pool_profile },
 		pro_key,
 	);
+	pro.checkFarmGpu(farm_gpu);
 	// The launch fills these in, so it works on copies: a caller's object
 	// reused for a second launch would otherwise carry the first identity's
 	// values in, as if the caller had set them.
@@ -2032,9 +2046,6 @@ async function buildLaunchOptions(
 	} else if (wire !== undefined && (leased || managed !== undefined)) {
 		proRequest.managed = wire;
 	}
-	// Rendering on this machine is what a standard build does: only a Pro
-	// build's lease is told so.
-	if (farm_gpu === false && leased) proRequest.gpu = false;
 	if (pool_profile != null) {
 		if (profile != null) {
 			throw new ValueError(
@@ -2042,6 +2053,13 @@ async function buildLaunchOptions(
 			);
 		}
 		proRequest.pool_profile = pool_profile;
+	}
+	if (farm_gpu === true && !leased) {
+		throw new ValueError(
+			proBuild
+				? `farm_gpu: true is a lease option, and this launch carries its own ${pro.LEASE_FILE_ENV}.`
+				: `farm_gpu: true needs a ${PRODUCT.title} Pro build: a standard build renders on this machine.`,
+		);
 	}
 	if (Object.keys(proRequest).length && !leased) {
 		throw new ValueError(
@@ -2059,10 +2077,6 @@ async function buildLaunchOptions(
 		// launches as on a standard build, with a warning, once it is drawn.
 		if (targetOsOption == null && cpu == null)
 			targetOsOption = pro.identityOses();
-		// Rendering here: the Pro build reads this pref to draw the identity on
-		// this machine's GPU rather than refuse a GPU it cannot draw.
-		if (farm_gpu === false && !(pro.RENDER_LOCAL_PREF in firefox_user_prefs))
-			firefox_user_prefs[pro.RENDER_LOCAL_PREF] = true;
 	}
 
 	if (profile != null && proBuild) {
@@ -2084,8 +2098,9 @@ async function buildLaunchOptions(
 					"fingerprint_preset or user_data_dir with it.",
 			);
 		}
-		renderHereUnlessSupported(
+		chooseRendering(
 			OS_CODE[targetOsOption],
+			farm_gpu,
 			proRequest,
 			firefox_user_prefs,
 			i_know_what_im_doing,
@@ -2288,8 +2303,9 @@ async function buildLaunchOptions(
 	}
 
 	if (leased && !held.lease) {
-		renderHereUnlessSupported(
+		chooseRendering(
 			targetOs,
+			farm_gpu,
 			proRequest,
 			firefox_user_prefs,
 			i_know_what_im_doing,

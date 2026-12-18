@@ -4,7 +4,7 @@
  * downloaded or asked of an API. A launch that asks for nothing Pro reads no
  * key and calls no one, and `farm_gpu: false` (this machine's own GPU) asks
  * for nothing Pro. Pro supports an identity of this machine's OS, or Windows
- * from any machine; any other launches all the same, with a warning, rendered
+ * from Linux or Windows; any other launches all the same, with a warning, rendered
  * here as a standard build renders it. Twin of
  * python/camoucat/tests/test_pro_gate.py.
  */
@@ -48,6 +48,7 @@ const PRO_OPTIONS: Record<string, unknown> = {
 	profile: "shop-account-1",
 	warm_plan: "standard",
 	managed: true,
+	farm_gpu: true,
 	pool_profile: "prf_00000000-0000-0000-0000-000000000000",
 };
 
@@ -292,7 +293,7 @@ it("starts the device flow as camoucat", async () => {
 
 const SUPPORTED: Record<string, string[]> = {
 	lin: ["lin", "win"],
-	mac: ["mac", "win"],
+	mac: ["mac"],
 	win: ["win"],
 };
 
@@ -316,8 +317,8 @@ describe.each(Object.keys(SUPPORTED))("on a %s host", (host) => {
 	});
 });
 
-it("a machine draws its own OS or Windows", () => {
-	expect(pro.identityOses("mac")).toEqual(["macos", "windows"]);
+it("a machine draws from the OSes Pro supports there", () => {
+	expect(pro.identityOses("mac")).toEqual(["macos"]);
 	expect(pro.identityOses("lin")).toEqual(["linux", "windows"]);
 	expect(pro.identityOses("win")).toEqual(["windows"]);
 });
@@ -382,6 +383,55 @@ it.runIf(modelReady && OS_NAME === "lin")(
 	},
 );
 
+// ── where a Pro launch renders ──────────────────────────────────────────────
+
+it("an unset farm_gpu uses the farm only for a Windows identity from Linux", () => {
+	const farm: string[] = [];
+	for (const host of ["lin", "mac", "win"] as const)
+		for (const identity of ["lin", "mac", "win"])
+			if (pro.farmByDefault(identity, host))
+				farm.push(`${identity} on ${host}`);
+	expect(farm).toEqual(["win on lin"]);
+});
+
+it("farm_gpu: true is refused on a Mac only", () => {
+	expect(() => pro.checkFarmGpu(true, "mac")).toThrow(
+		"not available from a Mac",
+	);
+	for (const host of ["lin", "win"] as const)
+		expect(() => pro.checkFarmGpu(true, host)).not.toThrow();
+	for (const value of [false, undefined])
+		expect(() => pro.checkFarmGpu(value, "mac")).not.toThrow();
+});
+
+describe.runIf(modelReady && OS_NAME === "lin")(
+	"farm_gpu left out, on Linux",
+	() => {
+		beforeEach(() => {
+			process.env.CAMOUCAT_PRO_KEY = KEY;
+		});
+
+		it("a Windows identity asks for the farm", async () => {
+			const options = await launch(build(true), { os: "windows" });
+			expect("gpu" in api.calls("/api/v1/leases")[0].body).toBe(false);
+			expect(pro.RENDER_LOCAL_PREF in options.firefoxUserPrefs).toBe(false);
+		});
+
+		it("a Linux identity renders here", async () => {
+			const options = await launch(build(true), { os: "linux" });
+			expect(api.calls("/api/v1/leases")[0].body.gpu).toBe(false);
+			expect(options.firefoxUserPrefs[pro.RENDER_LOCAL_PREF]).toBe(true);
+		});
+	},
+);
+
+it.runIf(modelReady)("farm_gpu: true needs a Pro build", async () => {
+	process.env.CAMOUCAT_PRO_KEY = KEY;
+	await expect(launch(build(false), { farm_gpu: true })).rejects.toThrow(
+		"farm_gpu: true needs a Camoucat Pro build",
+	);
+});
+
 // ── rendering on this machine ───────────────────────────────────────────────
 
 describe.runIf(modelReady)("farm_gpu: false", () => {
@@ -404,7 +454,7 @@ describe.runIf(modelReady)("farm_gpu: false", () => {
 		expect(options.firefoxUserPrefs[pro.RENDER_LOCAL_PREF]).toBe(false);
 	});
 
-	it("is not set on a farm launch", async () => {
+	it.runIf(OS_NAME === "lin")("is not set on a farm launch", async () => {
 		const options = await launch(build(true));
 		expect(pro.RENDER_LOCAL_PREF in options.firefoxUserPrefs).toBe(false);
 	});

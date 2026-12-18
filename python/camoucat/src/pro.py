@@ -284,21 +284,44 @@ def host_os_code() -> str:
 
 
 def identity_oses(host: Optional[str] = None) -> List[str]:
-    """The identity OSes (as `os` takes them) Pro supports on this machine: its
-    own, and Windows. A Pro launch that leaves `os` out draws from these."""
+    """The identity OSes (as `os` takes them) Pro supports on this machine
+    (identity_supported), its own first. A Pro launch that leaves `os` out draws
+    from these."""
     host = host or host_os_code()
-    return list(dict.fromkeys([TARGET_OS[host], "windows"]))
+    return [TARGET_OS[code] for code in dict.fromkeys([host, "win"]) if identity_supported(code, host)]
 
 
 def identity_supported(target_os: str, host: Optional[str] = None) -> bool:
     """
     Whether Pro supports an identity of `target_os` ('win', 'mac', 'lin') on
     this machine: its own OS, which it renders as that OS does, or Windows,
-    which Pro draws on any machine. Any other still launches, as it does on a
-    standard build (warn_identity_os), rendered here.
+    which Pro draws on a Linux or Windows machine. A Mac supports macOS only:
+    it renders on its own GPU, and the render farm is not reached from a Mac.
+    Any other identity still launches, as it does on a standard build
+    (warn_identity_os), rendered here.
     """
     host = host or host_os_code()
-    return target_os in (host, "win")
+    return target_os == host or (target_os == "win" and host != "mac")
+
+
+def farm_by_default(target_os: str, host: Optional[str] = None) -> bool:
+    """
+    Whether a Pro launch that leaves farm_gpu unset renders on the render farm:
+    only a Windows identity (the one the farm draws) launched from Linux. On a
+    Mac or a Windows machine, and for any other identity, it renders here.
+    """
+    host = host or host_os_code()
+    return host == "lin" and target_os == "win"
+
+
+def check_farm_gpu(farm_gpu: Optional[bool], host: Optional[str] = None) -> None:
+    """Raise ValueError for farm_gpu=True on a Mac: Pro on a Mac renders on its own GPU."""
+    host = host or host_os_code()
+    if farm_gpu is True and host == "mac":
+        raise ValueError(
+            f"farm_gpu=True asks for the render farm, which is not available from a Mac: {PRODUCT.title} Pro "
+            "on a Mac renders on the Mac's own GPU. Leave farm_gpu out, or pass farm_gpu=False."
+        )
 
 
 def warn_identity_os(

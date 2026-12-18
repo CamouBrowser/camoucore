@@ -87,4 +87,4 @@ virtual_display_deprecated: >-
 pro_cross_os: >-
     Camoucat Pro does not support a {identity} identity on this {host} machine: it renders as this machine
     does, with no Pro rendering for {identity} and no render farm, as a standard build would launch it.
-    Pro supports this machine's own OS and Windows.
+    Pro supports this machine's own OS, and Windows from Linux or Windows; a Mac supports macOS only.

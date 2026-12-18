@@ -396,17 +396,21 @@ caller that brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
 - **Nothing a standard build does is taken away.** A Pro build launches any
   `os` from any machine, draws on this machine's GPU, and takes
   `passthrough=True`, as a standard build does.
-- **The identity's OS**: Pro supports this machine's own OS and Windows from
-  any machine: a Mac presents macOS (drawn on its own GPU) or Windows, a Linux
-  machine Linux or Windows, a Windows machine Windows. An `os` left out is
-  drawn from those. Any other `os` still launches, as it would on a standard
-  build, with a `LeakWarning` that Pro does not support it: it is rendered on
-  this machine, with no Pro rendering for that OS and no render farm.
-- **Rendering**: a supported identity's WebGL, WebGPU and canvas are drawn on
-  the render farm's GPU when the lease grants one, and the identity claims that
-  GPU. `farm_gpu=False` draws them on this machine instead, and sets the Pro build's
-  `camoufox.pro.render_local` pref (a value you set yourself wins). It needs no
-  key, and `headless='virtual-gpu'` sets it.
+- **The identity's OS**: Pro supports this machine's own OS, and Windows
+  from Linux or Windows: a Mac presents macOS on its own GPU, a Linux machine
+  Linux or Windows, a Windows machine Windows. An `os` left out is drawn from
+  those. Any other `os` (a Windows identity on a Mac included) still launches,
+  as it would on a standard build, with a `LeakWarning` that Pro does not
+  support it: it is rendered on this machine, with no Pro rendering for that OS
+  and no render farm.
+- **Rendering**: with `farm_gpu` left out, a Windows identity launched from
+  Linux has its WebGL, WebGPU and canvas drawn on the render farm's GPU (when
+  the lease grants one, and the identity claims that GPU); every other launch
+  draws them on this machine. `farm_gpu=True` asks for the farm from Linux or
+  Windows. A Mac never renders remotely: `farm_gpu=True` on a Mac raises `ValueError`.
+  `farm_gpu=False` always draws here. Drawing here sets the Pro build's
+  `camoufox.pro.render_local` pref (a value you set yourself wins).
+  `farm_gpu=False` needs no key, and `headless='virtual-gpu'` sets it.
 - **Passthrough**: `passthrough=True` on a Pro build mints a lease for this
   machine's own OS, rendered here, and the page sees this machine.
 - **Profiles**: `profile="name"` (with `os`) launches a stored profile as a
@@ -418,8 +422,10 @@ caller that brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
 - **Pro releases**: `camoucat fetch pro [VERSION]` installs a Pro release for
   this machine (Linux x86-64, macOS arm64, ...), checks its signature with the
   public keys this package ships before it downloads, and makes it the build
-  every launch uses. A newer release of the same kind is installed and launched
-  when the API publishes one.
+  every launch uses. When a launch uses that default build, a newer release of
+  the same kind is installed and launched when the API publishes one. A build
+  you name (`executable_path`, `browser=` or `CAMOUCAT_EXECUTABLE_PATH`) is
+  launched exactly as named.
 
 ### Telemetry
 
@@ -496,7 +502,7 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 | `pro_key` | `str` | `CAMOUCAT_PRO_KEY`, then the `camoucat login` key | Camoucat Pro key, for a Pro build's lease and the Pro options. See [Camoucat Pro](#camoucat-pro). |
 | `profile`, `warm_plan` | `str` | none | Camoucat Pro: a stored profile (needs `os`), and the warm plan a new one is made with (`"none"`, `"standard"`, `"continuous"`). |
 | `managed` | `bool` or `Managed` | none | Camoucat Pro: a managed proxy on any build. `False` asks for none. Raises `ValueError` with `proxy`. |
-| `farm_gpu` | `False` | none | Camoucat Pro: render on this machine's GPU, not the render farm's. Needs no key. |
+| `farm_gpu` | `bool` | the farm for a Windows identity from Linux, else this machine | Camoucat Pro: `False` renders on this machine's GPU (needs no key); `True` on the render farm's (not on a Mac). |
 | `pool_profile` | `str` | none | Camoucat Pro's own pool warmer only. |
 
 `NewBrowser` and `AsyncNewBrowser` also take `persistent_context` and

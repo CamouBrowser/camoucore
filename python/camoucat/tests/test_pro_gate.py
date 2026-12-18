@@ -4,7 +4,7 @@ commands need a Pro key, and without one they stop with the waitlist message,
 before anything is downloaded or asked of an API. A launch that asks for
 nothing Pro reads no key and calls no one, and farm_gpu=False (this
 machine's own GPU) asks for nothing Pro. Pro supports an identity of this
-machine's OS, or Windows from any machine; any other launches all the same,
+machine's OS, or Windows from Linux or Windows; any other launches all the same,
 with a warning, rendered here as a standard build renders it.
 """
 
@@ -28,6 +28,7 @@ PRO_OPTIONS = {
     "profile": "shop-account-1",
     "warm_plan": "standard",
     "managed": True,
+    "farm_gpu": True,
     "pool_profile": "prf_00000000-0000-0000-0000-000000000000",
 }
 
@@ -150,7 +151,7 @@ def test_every_call_sends_camoucat_as_its_user_agent(monkeypatch):
 
 SUPPORTED = {
     "lin": {"lin", "win"},
-    "mac": {"mac", "win"},
+    "mac": {"mac"},
     "win": {"win"},
 }
 
@@ -178,12 +179,15 @@ def test_pro_supports_this_machines_os_or_windows_and_warns_for_any_other(host, 
         assert "no render farm" in str(leak.message)
 
 
-def test_a_mac_draws_its_own_os_or_windows():
-    assert pro.identity_oses("mac") == ["macos", "windows"]
+def test_a_machine_draws_from_the_oses_pro_supports_there():
+    assert pro.identity_oses("lin") == ["linux", "windows"]
+    assert pro.identity_oses("mac") == ["macos"]
     assert pro.identity_oses("win") == ["windows"]
 
 
-@pytest.mark.parametrize("host, identity", [("linux", "macos"), ("macos", "linux"), ("windows", "macos")])
+@pytest.mark.parametrize(
+    "host, identity", [("linux", "macos"), ("macos", "linux"), ("macos", "windows"), ("windows", "macos")]
+)
 def test_a_cross_os_identity_launches_with_a_warning_rendered_here(api, pro_build, monkeypatch, host, identity):  # noqa: F811
     with pytest.warns(LeakWarning, match="Camoucat Pro does not support"):
         options = keyed_launch(pro_build, monkeypatch, host, os=identity)
@@ -216,6 +220,52 @@ def test_an_unnamed_os_is_drawn_from_the_ones_pro_supports_here(api, pro_build, 
     for _ in range(6):
         keyed_launch(pro_build, monkeypatch, "linux", farm_gpu=False, i_know_what_im_doing=True)
     assert {call["body"]["os"] for call in api.calls("/api/v1/leases")} <= {"linux", "windows"}
+
+
+# ── where a Pro launch renders ───────────────────────────────────────────────
+
+# farm_gpu left out: the farm only for a Windows identity launched from Linux.
+DEFAULT_RENDERING = [
+    ("linux", "windows", "farm"),
+    ("linux", "linux", "here"),
+    ("windows", "windows", "here"),
+    ("macos", "macos", "here"),
+]
+
+
+@pytest.mark.parametrize("host, identity, where", DEFAULT_RENDERING)
+def test_an_unset_farm_gpu_uses_the_farm_only_for_windows_from_linux(
+    api, pro_build, monkeypatch, host, identity, where  # noqa: F811
+):
+    options = keyed_launch(pro_build, monkeypatch, host, os=identity, i_know_what_im_doing=True)
+    (mint,) = api.calls("/api/v1/leases")
+    if where == "farm":
+        assert "gpu" not in mint["body"]
+        assert pro.RENDER_LOCAL_PREF not in options["firefox_user_prefs"]
+    else:
+        assert mint["body"]["gpu"] is False
+        assert options["firefox_user_prefs"][pro.RENDER_LOCAL_PREF] is True
+
+
+@pytest.mark.parametrize("host", ["linux", "windows"])
+def test_farm_gpu_true_asks_for_the_farm_off_a_mac(api, pro_build, monkeypatch, host):  # noqa: F811
+    options = keyed_launch(pro_build, monkeypatch, host, os="windows", farm_gpu=True, i_know_what_im_doing=True)
+    (mint,) = api.calls("/api/v1/leases")
+    assert "gpu" not in mint["body"]
+    assert pro.RENDER_LOCAL_PREF not in options["firefox_user_prefs"]
+
+
+@pytest.mark.parametrize("identity", ["macos", "windows"])
+def test_farm_gpu_true_on_a_mac_is_refused_before_anything_is_asked(api, pro_build, monkeypatch, identity):  # noqa: F811
+    with pytest.raises(ValueError, match="not available from a Mac"):
+        keyed_launch(pro_build, monkeypatch, "macos", os=identity, farm_gpu=True)
+    assert api.requests == []
+
+
+def test_farm_gpu_true_needs_a_pro_build(api, build, monkeypatch):  # noqa: F811
+    monkeypatch.setenv(pro.KEY_ENV, KEY)
+    with pytest.raises(ValueError, match="farm_gpu=True needs a Camoucat Pro build"):
+        launch(build, monkeypatch, farm_gpu=True)
 
 
 # ── passthrough ──────────────────────────────────────────────────────────────
@@ -254,6 +304,7 @@ def test_the_callers_own_render_local_pref_wins(api, pro_build, monkeypatch):  #
 
 def test_a_farm_launch_sets_no_render_local_pref(api, pro_build, monkeypatch):  # noqa: F811
     monkeypatch.setenv(pro.KEY_ENV, KEY)
+    monkeypatch.setattr(pro, "HOST_OS", "linux")
     options = launch(pro_build, monkeypatch)
     assert pro.RENDER_LOCAL_PREF not in options["firefox_user_prefs"]
 

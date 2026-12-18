@@ -396,17 +396,21 @@ brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
 - **Nothing a standard build does is taken away.** A Pro build launches any
   `os` from any machine and draws on this machine's GPU, as a standard build
   does.
-- **The identity's OS**: Pro supports this machine's own OS and Windows from
-  any machine: a Mac presents macOS (drawn on its own GPU) or Windows, a Linux
-  machine Linux or Windows, a Windows machine Windows. An `os` left out is
-  drawn from those. Any other `os` still launches, as it would on a standard
-  build, with a `LeakWarning` that Pro does not support it: it is rendered on
-  this machine, with no Pro rendering for that OS and no render farm.
-- **Rendering**: a supported identity's WebGL, WebGPU and canvas are drawn on
-  the render farm's GPU when the lease grants one, and the identity claims that
-  GPU. `farm_gpu: false` draws them on this machine instead, and sets the Pro build's
-  `camoufox.pro.render_local` pref (a value you set yourself wins). It needs no
-  key, and `headless: "virtual-gpu"` sets it.
+- **The identity's OS**: Pro supports this machine's own OS, and Windows
+  from Linux or Windows: a Mac presents macOS on its own GPU, a Linux machine
+  Linux or Windows, a Windows machine Windows. An `os` left out is drawn from
+  those. Any other `os` (a Windows identity on a Mac included) still launches,
+  as it would on a standard build, with a `LeakWarning` that Pro does not
+  support it: it is rendered on this machine, with no Pro rendering for that OS
+  and no render farm.
+- **Rendering**: with `farm_gpu` left out, a Windows identity launched from
+  Linux has its WebGL, WebGPU and canvas drawn on the render farm's GPU (when
+  the lease grants one, and the identity claims that GPU); every other launch
+  draws them on this machine. `farm_gpu: true` asks for the farm from Linux or
+  Windows. A Mac never renders remotely: `farm_gpu: true` on a Mac throws `ValueError`.
+  `farm_gpu: false` always draws here. Drawing here sets the Pro build's
+  `camoufox.pro.render_local` pref (a value you set yourself wins).
+  `farm_gpu: false` needs no key, and `headless: "virtual-gpu"` sets it.
 - **Profiles**: `profile: "name"` (with `os`) launches a stored profile as a
   persistent context: its identity is the same on every launch, and its
   cookies and storage are restored before the launch and synced back when it
@@ -470,7 +474,7 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 | `pro_key` | `string` | `CAMOUCAT_PRO_KEY`, then the `camoucat login` key | Camoucat Pro key, for a Pro build's lease and the Pro options. See [Camoucat Pro](#camoucat-pro). |
 | `profile`, `warm_plan` | `string` | none | Camoucat Pro: a stored profile (needs `os`), and the warm plan a new one is made with (`"none"`, `"standard"`, `"continuous"`). |
 | `managed` | `boolean \| Managed` | none | Camoucat Pro: a managed proxy on any build. `false` asks for none. Throws `ValueError` with `proxy`. |
-| `farm_gpu` | `false` | none | Camoucat Pro: render on this machine's GPU, not the render farm's. Needs no key. |
+| `farm_gpu` | `boolean` | the farm for a Windows identity from Linux, else this machine | Camoucat Pro: `false` renders on this machine's GPU (needs no key); `true` on the render farm's (not on a Mac). |
 | `pool_profile` | `string` | none | Camoucat Pro's own pool warmer only. |
 
 `Camoucat()` and `NewBrowser()` also take `persistent_context`, `user_data_dir`
