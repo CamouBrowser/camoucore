@@ -79,6 +79,7 @@ import {
 	WINDOWS_11_MARKER_FONTS,
 } from "./fingerprints.js";
 import {
+	enumerateGpus,
 	GPU_PREFS,
 	GpuDisplay,
 	headlessRenderNode,
@@ -372,6 +373,7 @@ export const utilsDeps = {
 	setMediaDevicesDefaults,
 	selectGpu,
 	headlessRenderNode,
+	enumerateGpus: () => enumerateGpus(),
 	// The WebGL draws read fpgen's model, fetched on first use like Python's.
 	firefoxGpus: async (targetOs: string) => {
 		await ensureModel();
@@ -1578,10 +1580,13 @@ export async function startVirtualDisplay(
 		);
 	} else if (headless === "virtual") {
 		// A host profile presents the display's own size, so its display is a
-		// common monitor rather than the 1x1 root an injected screen hides.
+		// common monitor rather than the 1x1 root an injected screen hides. Only
+		// the lease says whether a profile is one, and it is minted after this
+		// display starts, so every profile gets that monitor: a drawn one injects
+		// its own screen over it.
 		const screen =
-			options.hardware === "host" && !PRODUCT.getenv(SCREEN_KEY)
-				? HOST_PROFILE_SCREEN
+			options.profile != null && !PRODUCT.getenv(SCREEN_KEY)
+				? PROFILE_SCREEN
 				: undefined;
 		display = new VirtualDisplay(PRODUCT, debug ?? false, screen);
 	} else {
@@ -1590,6 +1595,11 @@ export async function startVirtualDisplay(
 	options.virtual_display = await display.get();
 	if (Array.isArray(display.size))
 		DISPLAY_SIZES.set(options.virtual_display as string, display.size);
+	// Set for every display: a number is reused once its server is gone.
+	DISPLAY_GPUS.set(
+		options.virtual_display as string,
+		display instanceof GpuDisplay ? display.gpu.pciAddress : null,
+	);
 	return [display, false];
 }
 
@@ -1788,9 +1798,8 @@ export interface LaunchOptions {
 	 * hardware is the machine it launches on. Pro draws and keeps its fonts and
 	 * voices, and syncs its state; the browser presents this machine's own
 	 * platform, user agent, cores, screen, GPU and media devices, never
-	 * rendered on the farm. Pass it on every launch of a host profile with
-	 * `headless: "virtual"`, so the virtual display has a real screen size.
-	 * screen, webgl_config, cpu or `canvas_noise: true` draw that hardware
+	 * rendered on the farm. Later launches need not pass it: the profile says
+	 * what it is. screen, webgl_config, cpu or `canvas_noise: true` draw that hardware
 	 * again, as a standard launch does, with a warning: the profile then no
 	 * longer presents its machine. */
 	hardware?: "drawn" | "host";
@@ -1868,11 +1877,33 @@ const OS_CODE: Record<string, "win" | "mac" | "lin"> = {
 	linux: "lin",
 };
 
-/** A host profile's virtual display: a common monitor, since the browser presents its own screen. */
-export const HOST_PROFILE_SCREEN = "1920x1080x24";
+/** A profile's virtual display: a common monitor, since a host profile's browser presents its own screen. */
+export const PROFILE_SCREEN = "1920x1080x24";
 
 /** The size of each virtual display startVirtualDisplay started, by its DISPLAY. */
 export const DISPLAY_SIZES = new Map<string, [number, number]>();
+/** And the PCI address of the card each draws on: null for Xvfb, which has none. */
+const DISPLAY_GPUS = new Map<string, string | null>();
+
+/**
+ * The PCI address of the card a browser launched with these options draws on:
+ * `headless: "virtual-gpu"`'s, or the one a display-less headless launch on
+ * Linux was handed. null when the launch picks none.
+ */
+function renderingGpu(
+	headless: unknown,
+	virtualDisplay: string | undefined,
+	env: Record<string, unknown>,
+): string | null {
+	if (virtualDisplay) return DISPLAY_GPUS.get(virtualDisplay) ?? null;
+	const node = env[HEADLESS_RENDER_NODE_ENV];
+	// With a display, headless Firefox uses that display's GL instead.
+	if (!headless || !node || env.DISPLAY || env.WAYLAND_DISPLAY) return null;
+	return (
+		utilsDeps.enumerateGpus().find((gpu) => gpu.renderNode === node)
+			?.pciAddress ?? null
+	);
+}
 
 /**
  * The screen a browser launched with these options presents when nothing is
@@ -2114,7 +2145,10 @@ async function buildLaunchOptions(
 
 	// This machine's class, sent with every mint (host_machine): read once, before the first.
 	const machine = leased
-		? utilsDeps.machineClass(presentedScreen(headless, virtual_display, env))
+		? utilsDeps.machineClass(
+				presentedScreen(headless, virtual_display, env),
+				renderingGpu(headless, virtual_display, env),
+			)
 		: null;
 	// A host profile presents this machine's hardware: nothing of it is drawn, unless the caller names some.
 	let hostHardware = false;

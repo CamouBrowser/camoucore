@@ -57,13 +57,20 @@ const WINDOWS_STAND_INS = [
 const WINDOWS_DISPLAY_CLASS =
 	"HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}";
 
-/** The machine object of a mint: this machine, presenting `screen` ([width, height, scale]). */
-export function machineClass(screen: readonly number[]): MachineClass | null {
+/**
+ * The machine object of a mint: this machine, presenting `screen` ([width,
+ * height, scale]) and drawing on the GPU at PCI address `gpu`, or on its
+ * primary one when the launch picks none.
+ */
+export function machineClass(
+	screen: readonly number[],
+	gpu: string | null = null,
+): MachineClass | null {
 	try {
 		return {
 			os: HOST_OS,
 			arch: arch(),
-			gpu: gpuName(),
+			gpu: gpuName(gpu),
 			cores: Math.max(1, Math.min(1024, os.cpus().length || 1)),
 			memory_gb: Math.max(
 				1,
@@ -84,24 +91,29 @@ export function arch(machine: string = process.arch): string {
 	return name.slice(0, 32) || "unknown";
 }
 
-let gpuCache: string | null = null;
+const gpuCache = new Map<string | null, string>();
 
-/** The primary GPU's model name, as the OS reports it. */
-export function gpuName(): string {
-	if (gpuCache === null) {
+/**
+ * The model name of the GPU at PCI address `address` (Linux, where a launch
+ * picks its card), or of the primary GPU, as the OS reports it.
+ */
+export function gpuName(address: string | null = null): string {
+	let cached = gpuCache.get(address);
+	if (cached === undefined) {
 		let name: string | null;
 		if (HOST_OS === "macos") name = macGpu(macDisplays());
 		else if (HOST_OS === "windows") name = windowsGpu();
-		else name = linuxGpu(hostMachineDeps.sysfs);
+		else name = linuxGpu(hostMachineDeps.sysfs, address);
 		// A machine with no GPU the OS can name (a VM with no display adapter) still has a class.
-		gpuCache = (name ?? "none").trim().slice(0, 128) || "none";
+		cached = (name ?? "none").trim().slice(0, 128) || "none";
+		gpuCache.set(address, cached);
 	}
-	return gpuCache;
+	return cached;
 }
 
 /** Forget what was read once per process (tests). */
 export function forgetHostMachine(): void {
-	gpuCache = null;
+	gpuCache.clear();
 	macCache = null;
 }
 
@@ -159,8 +171,11 @@ function read(file: string): string {
 	}
 }
 
-/** The boot GPU (the one the firmware drew with), else the first display controller. */
-export function linuxGpu(root: string): string | null {
+/** The GPU at `address`, else the boot GPU (the one the firmware drew with), else the first display controller. */
+export function linuxGpu(
+	root: string,
+	address: string | null = null,
+): string | null {
 	let entries: string[];
 	try {
 		entries = fs.readdirSync(root);
@@ -170,9 +185,10 @@ export function linuxGpu(root: string): string | null {
 	const devices = entries
 		.filter((name) => read(path.join(root, name, "class")).startsWith("0x03"))
 		.sort((a, b) => {
+			const named = Number(b === address) - Number(a === address);
 			const bootA = read(path.join(root, a, "boot_vga")) === "1" ? 0 : 1;
 			const bootB = read(path.join(root, b, "boot_vga")) === "1" ? 0 : 1;
-			return bootA - bootB || (a < b ? -1 : a > b ? 1 : 0);
+			return named || bootA - bootB || (a < b ? -1 : a > b ? 1 : 0);
 		});
 	if (!devices.length) return null;
 	const device = devices[0];
@@ -200,7 +216,7 @@ export function nvidiaName(address: string): string | null {
 		if (comma < 0) continue;
 		// nvidia-smi writes the domain with eight digits: 00000000:01:00.0
 		const bus = line.slice(0, comma).trim().toLowerCase();
-		if (bus.endsWith(address.toLowerCase().slice(-7)))
+		if (bus.endsWith(address.toLowerCase()))
 			return line.slice(comma + 1).trim();
 	}
 	return null;

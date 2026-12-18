@@ -25,6 +25,8 @@ HOST_OS = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(sys.plat
 # Firefox's headless widget reports this screen unless MOZ_HEADLESS_WIDTH/HEIGHT say otherwise.
 HEADLESS_SCREEN = (1366, 768)
 
+# Where Linux lists the PCI devices, by address.
+PCI_DEVICES = Path("/sys/bus/pci/devices")
 # Where lspci reads PCI names from.
 PCI_IDS = ("/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids")
 # The display adapters Windows lists that draw nothing of their own.
@@ -35,13 +37,17 @@ _RUN_TIMEOUT_S = 5
 Screen = List[Union[int, float]]
 
 
-def machine_class(screen: Sequence[Union[int, float]]) -> Optional[Dict[str, Any]]:
-    """The machine object of a mint: this machine, presenting `screen` ([width, height, scale])."""
+def machine_class(screen: Sequence[Union[int, float]], gpu: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """
+    The machine object of a mint: this machine, presenting `screen` ([width,
+    height, scale]) and drawing on the GPU at PCI address `gpu`, or on its
+    primary one when the launch picks none.
+    """
     try:
         return {
             "os": HOST_OS,
             "arch": arch(),
-            "gpu": gpu_name(),
+            "gpu": gpu_name(gpu),
             "cores": max(1, min(1024, os.cpu_count() or 1)),
             "memory_gb": memory_gb(),
             "screen": _screen(screen),
@@ -98,14 +104,17 @@ def _memory_bytes() -> int:
 
 
 @functools.lru_cache(maxsize=None)
-def gpu_name() -> str:
-    """The primary GPU's model name, as the OS reports it."""
+def gpu_name(address: Optional[str] = None) -> str:
+    """
+    The model name of the GPU at PCI address `address` (Linux, where a launch
+    picks its card), or of the primary GPU, as the OS reports it.
+    """
     if HOST_OS == "macos":
         name = _mac_gpu(_mac_displays())
     elif HOST_OS == "windows":
         name = _windows_gpu()
     else:
-        name = _linux_gpu(Path("/sys/bus/pci/devices"))
+        name = _linux_gpu(PCI_DEVICES, address)
     # A machine with no GPU the OS can name (a VM with no display adapter) still has a class.
     return (name or "none").strip()[:128] or "none"
 
@@ -151,11 +160,11 @@ def _pair(text: Any) -> Optional[Tuple[int, int]]:
 # ── Linux ────────────────────────────────────────────────────────────────────
 
 
-def _linux_gpu(root: Path) -> Optional[str]:
-    """The boot GPU (the one the firmware drew with), else the first display controller."""
+def _linux_gpu(root: Path, address: Optional[str] = None) -> Optional[str]:
+    """The GPU at `address`, else the boot GPU (the one the firmware drew with), else the first display controller."""
     devices = sorted(
         (path for path in root.glob("*") if _read(path / "class").startswith("0x03")),
-        key=lambda path: (_read(path / "boot_vga") != "1", path.name),
+        key=lambda path: (path.name != address, _read(path / "boot_vga") != "1", path.name),
     )
     if not devices:
         return None
@@ -176,14 +185,14 @@ def _nvidia_name(address: str) -> Optional[str]:
     for line in listing.splitlines():
         bus, _, name = line.partition(",")
         # nvidia-smi writes the domain with eight digits: 00000000:01:00.0
-        if bus.strip().lower().endswith(address.lower()[-7:]):
+        if bus.strip().lower().endswith(address.lower()):
             return name.strip()
     return None
 
 
-def pci_name(vendor: str, device: str, sources: Sequence[str] = PCI_IDS) -> Optional[str]:
+def pci_name(vendor: str, device: str, sources: Optional[Sequence[str]] = None) -> Optional[str]:
     """The device's name in pci.ids, as lspci prints it."""
-    for source in sources:
+    for source in PCI_IDS if sources is None else sources:
         try:
             lines = Path(source).read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:

@@ -6,11 +6,23 @@ import * as fs from "node:fs";
 import type { AddressInfo } from "node:net";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { restoreDeps, SCRATCH, utils } from "./launch-host.js";
+import {
+	BUNDLE,
+	HOME,
+	quietly,
+	restoreDeps,
+	SCRATCH,
+	stubHost,
+	utils,
+} from "./launch-host.js";
 import { BUILD, FakeApi, KEY } from "./pro-api.js";
 
 const hostMachine = await import("../src/host_machine.js");
 const pro = await import("../src/pro.js");
+const { GpuDisplay } = await import("../src/gpudisplay.js");
+const { VirtualDisplay } = await import("../../core/src/virtdisplay.js");
+const modelReady = (await import("./fpgen-setup.js")).MODEL.ok;
+type GpuDevice = import("../src/gpudisplay.js").GpuDevice;
 
 const FIELDS = ["arch", "cores", "gpu", "memory_gb", "os", "screen"];
 
@@ -184,5 +196,148 @@ describe("every mint", () => {
 		expect(first.machine).toEqual(machine);
 		expect("key" in first.machine).toBe(false);
 		expect("machine" in second).toBe(false);
+	});
+});
+
+// ── the card the launch draws on ────────────────────────────────────────────
+
+const BOOT = "0000:00:02.0";
+const RTX_5060 = "0000:01:00.0";
+const RTX_5090 = "0000:41:00.0";
+const SMI =
+	"00000000:01:00.0, NVIDIA GeForce RTX 5060\n00000000:41:00.0, NVIDIA GeForce RTX 5090\n";
+
+const card = (
+	pciAddress: string,
+	node: string,
+	vendorId = "0x10de",
+	bootVga = false,
+): GpuDevice => ({
+	pciAddress,
+	renderNode: `/dev/dri/${node}`,
+	cardNode: null,
+	vendorId,
+	deviceId: "0x2d05",
+	kernelDriver: vendorId === "0x10de" ? "nvidia" : "i915",
+	nvidiaNode: null,
+	bootVga,
+});
+
+describe("the card the launch draws on", () => {
+	/** A Linux machine that booted on its Intel GPU and has an RTX 5060 and an RTX 5090. */
+	const gpus = [
+		card(BOOT, "renderD128", "0x8086", true),
+		card(RTX_5060, "renderD129"),
+		card(RTX_5090, "renderD130"),
+	];
+	beforeEach(() => {
+		const root = fs.mkdtempSync(path.join(SCRATCH, "pci-"));
+		for (const gpu of gpus) {
+			const dir = path.join(root, gpu.pciAddress);
+			fs.mkdirSync(dir);
+			for (const [name, value] of [
+				["class", "0x030000"],
+				["vendor", gpu.vendorId],
+				["device", gpu.deviceId],
+				["boot_vga", gpu.bootVga ? "1" : "0"],
+			])
+				fs.writeFileSync(path.join(dir, name), `${value}\n`);
+		}
+		const ids = path.join(root, "pci.ids");
+		fs.writeFileSync(ids, "8086  Intel Corporation\n\t2d05  Boot Graphics\n");
+		hostMachine.forgetHostMachine();
+		Object.assign(hostMachine.hostMachineDeps, {
+			pciIds: [ids],
+			sysfs: root,
+			run: () => SMI,
+		});
+		const deps = utils.utilsDeps as Record<string, any>;
+		deps.hostOsKey = () => "lin";
+		deps.enumerateGpus = () => gpus;
+		deps.selectGpu = (selector: string) =>
+			gpus.find((gpu) => gpu.pciAddress.includes(selector));
+		deps.headlessRenderNode = (selector?: string) =>
+			gpus.find((gpu) => gpu.pciAddress.includes(selector ?? BOOT))?.renderNode;
+		vi.spyOn(GpuDisplay.prototype, "get").mockResolvedValue(":77");
+		vi.spyOn(VirtualDisplay.prototype, "get").mockResolvedValue(":77");
+	});
+
+	/** The GPU the mint of a launch with these options names. */
+	async function mintedGpu(headless: any, options: Record<string, any> = {}) {
+		const kwargs: Record<string, any> = { env: { HOME }, ...options };
+		const [, launched] = await utils.startVirtualDisplay(
+			headless,
+			false,
+			kwargs,
+		);
+		stubHost();
+		const dir = fs.mkdtempSync(path.join(SCRATCH, "build-"));
+		fs.cpSync(BUNDLE, dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, "pro-build.json"), JSON.stringify(BUILD));
+		const api = new FakeApi();
+		await new Promise<void>((resolve) =>
+			api.server.listen(0, "127.0.0.1", resolve),
+		);
+		const saved = process.env[pro.API_ENV];
+		const { port } = api.server.address() as AddressInfo;
+		process.env[pro.API_ENV] = `http://127.0.0.1:${port}`;
+		try {
+			await quietly(() =>
+				utils.launchOptions({
+					...kwargs,
+					executable_path: path.join(dir, "camoucat-bin"),
+					os: "linux",
+					headless: launched,
+					farm_gpu: false,
+					pro_key: KEY,
+					i_know_what_im_doing: true,
+				}),
+			);
+			return api.requests.filter((r) => r.path === "/api/v1/leases").at(-1)
+				?.body.host.capability.host.machine.gpu;
+		} finally {
+			await pro.releaseAll();
+			if (saved === undefined) delete process.env[pro.API_ENV];
+			else process.env[pro.API_ENV] = saved;
+			await new Promise((resolve) => api.server.close(resolve));
+		}
+	}
+
+	it.runIf(process.platform === "linux" && modelReady).each([
+		[true, RTX_5060, "NVIDIA GeForce RTX 5060"],
+		[true, RTX_5090, "NVIDIA GeForce RTX 5090"],
+		["virtual-gpu", RTX_5060, "NVIDIA GeForce RTX 5060"],
+		["virtual-gpu", RTX_5090, "NVIDIA GeForce RTX 5090"],
+	])(
+		"is named by the class: headless %s on %s",
+		async (headless, gpu, name) => {
+			expect(await mintedGpu(headless, { gpu })).toBe(name);
+		},
+	);
+
+	it.runIf(process.platform === "linux" && modelReady)(
+		"is the boot one when the launch picks none",
+		async () => {
+			expect(await mintedGpu(true)).toBe("Boot Graphics");
+			expect(await mintedGpu(true, { env: { HOME, DISPLAY: ":0" } })).toBe(
+				"Boot Graphics",
+			);
+			// A display number an earlier launch's card had, now Xvfb's.
+			await mintedGpu("virtual-gpu", { gpu: RTX_5090 });
+			expect(await mintedGpu("virtual")).toBe("Boot Graphics");
+		},
+	);
+});
+
+describe("a profile's virtual display", () => {
+	it("is a common screen, whether or not the launch says it is a host profile", async () => {
+		vi.spyOn(VirtualDisplay.prototype, "get").mockResolvedValue(":78");
+		const [display] = await utils.startVirtualDisplay("virtual", false, {
+			profile: "studio-01",
+		});
+		expect(display?.size).toEqual([1920, 1080]);
+		expect(utils.presentedScreen(false, ":78", {})).toEqual([1920, 1080, 1]);
+		const [plain] = await utils.startVirtualDisplay("virtual", false, {});
+		expect(plain?.size).toEqual([1, 1]);
 	});
 });

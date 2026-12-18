@@ -73,7 +73,7 @@ from .pkgman import (
     selected_launch_path,
     warn_if_package_outdated,
 )
-from .gpudisplay import GPU_PREFS, GpuDisplay, headless_render_node, select_gpu
+from .gpudisplay import GPU_PREFS, GpuDisplay, enumerate_gpus, headless_render_node, select_gpu
 from ._warnings import WARNINGS_DATA, FallbackWarning, LeakWarning, _warn_from_caller
 from .host_rendering import Gpu, add_canvas_placeholder, has_canvas_placeholder, set_webgpu
 from .webgl import firefox_gpus, sample_webgl_for_screen, webgl_for_gpu
@@ -1174,8 +1174,10 @@ def start_virtual_display(
     elif headless == 'virtual':
         # A passthrough browser reports the display's own size, so its display is a
         # common monitor rather than the 1x1 root an injected screen hides.
-        # So does a host profile's, which presents this machine's.
-        presents_display = kwargs.get('passthrough') or kwargs.get('hardware') == 'host'
+        # So does a host profile's. Only the lease says whether a profile is one, and
+        # it is minted after this display starts, so every profile gets that monitor:
+        # a drawn one injects its own screen over it.
+        presents_display = kwargs.get('passthrough') or kwargs.get('profile') is not None
         screen = PASSTHROUGH_SCREEN if presents_display and not PRODUCT.getenv(SCREEN_KEY) else None
         display = VirtualDisplay(PRODUCT, debug=debug, screen=screen)
     else:
@@ -1183,6 +1185,8 @@ def start_virtual_display(
     kwargs['virtual_display'] = display.get()
     if isinstance(getattr(display, 'size', None), tuple):
         _DISPLAY_SIZES[kwargs['virtual_display']] = display.size
+    # Set for every display: a number is reused once its server is gone.
+    _DISPLAY_GPUS[kwargs['virtual_display']] = display.gpu.pci_address if isinstance(display, GpuDisplay) else None
     return display, False
 
 
@@ -1286,6 +1290,8 @@ _OS_CODE = {"windows": "win", "macos": "mac", "linux": "lin"}
 
 # The size of each virtual display start_virtual_display started, by its DISPLAY.
 _DISPLAY_SIZES: Dict[str, Tuple[int, int]] = {}
+# And the PCI address of the card each draws on: None for Xvfb, which has none.
+_DISPLAY_GPUS: Dict[str, Optional[str]] = {}
 
 
 def presented_screen(
@@ -1307,6 +1313,21 @@ def presented_screen(
             pass
         return [width, height, 1]
     return host_machine.primary_display() or [*host_machine.HEADLESS_SCREEN, 1]
+
+
+def rendering_gpu(headless: Any, virtual_display: Optional[str], env: Mapping[str, Any]) -> Optional[str]:
+    """
+    The PCI address of the card a browser launched with these options draws on:
+    headless='virtual-gpu''s, or the one a display-less headless launch on Linux
+    was handed. None when the launch picks none.
+    """
+    if virtual_display:
+        return _DISPLAY_GPUS.get(virtual_display)
+    node = env.get(HEADLESS_RENDER_NODE_ENV)
+    # With a display, headless Firefox uses that display's GL instead.
+    if not headless or not node or env.get('DISPLAY') or env.get('WAYLAND_DISPLAY'):
+        return None
+    return next((gpu.pci_address for gpu in enumerate_gpus() if gpu.render_node == node), None)
 
 
 def host_overrides(**options: Any) -> List[str]:
@@ -1624,9 +1645,8 @@ def launch_options(
             whose hardware is the machine it launches on. Pro draws and keeps
             its fonts and voices, and syncs its state; the browser presents this
             machine's own platform, user agent, cores, screen, GPU and media
-            devices, never rendered on the farm. Pass it on every launch of a
-            host profile with headless='virtual', so the virtual display has a
-            real screen size. screen, webgl_config, cpu or canvas_noise=True
+            devices, never rendered on the farm. Later launches need not pass
+            it: the profile says what it is. screen, webgl_config, cpu or canvas_noise=True
             draw that hardware again, as a standard launch does, with a warning:
             the profile then no longer presents its machine.
         display_profile (Optional[Union[bytes, str, Path, bool]]):
@@ -1842,7 +1862,9 @@ def launch_options(
             pro_build = pro.read_build(build_file(browser_binary, "pro-build.json"))
     # This machine's class, sent with every mint (host_machine): read once, before the first.
     machine = (
-        host_machine.machine_class(presented_screen(headless, virtual_display, env))
+        host_machine.machine_class(
+            presented_screen(headless, virtual_display, env), rendering_gpu(headless, virtual_display, env)
+        )
         if leased
         else None
     )

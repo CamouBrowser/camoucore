@@ -6,6 +6,7 @@ from unittest import mock
 import pytest
 
 from camoucore.camoucat import host_machine, utils
+from camoucore.camoucat.gpudisplay import GpuDevice, GpuDisplay
 
 from test_pro import KEY, launch, pro  # noqa: F401  (the fake API and its fixtures)
 from test_pro import api, build, pro_build  # noqa: F401
@@ -29,7 +30,7 @@ MAC_DISPLAYS = [
 
 @pytest.fixture
 def known(monkeypatch):
-    monkeypatch.setattr(host_machine, "gpu_name", lambda: "NVIDIA GeForce RTX 3060")
+    monkeypatch.setattr(host_machine, "gpu_name", lambda address=None: "NVIDIA GeForce RTX 3060")
     monkeypatch.setattr(host_machine, "memory_gb", lambda: 64)
     monkeypatch.setattr(host_machine.os, "cpu_count", lambda: 16)
 
@@ -104,7 +105,7 @@ def test_a_host_profile_s_virtual_display_is_a_common_screen(monkeypatch):
     started = []
     display = SimpleNamespace(get=lambda: ":91", size=(1920, 1080))
     monkeypatch.setattr(utils, "VirtualDisplay", lambda product, debug, screen: started.append(screen) or display)
-    utils.start_virtual_display("virtual", False, {"hardware": "host"})
+    utils.start_virtual_display("virtual", False, {"profile": "studio-01", "hardware": "host"})
     assert started == [utils.PASSTHROUGH_SCREEN]
     assert utils._DISPLAY_SIZES[":91"] == (1920, 1080)
 
@@ -123,3 +124,90 @@ def test_a_mint_without_a_class_sends_none(api, pro_build, monkeypatch):
     monkeypatch.setattr(host_machine, "gpu_name", mock.Mock(side_effect=OSError("no sysfs")))
     launch(pro_build, monkeypatch, i_know_what_im_doing=True)
     assert "machine" not in api.calls("/api/v1/leases")[-1]["body"]["host"]["capability"]["host"]
+
+
+# ── the card the launch draws on ─────────────────────────────────────────────
+
+BOOT, RTX_5060, RTX_5090 = "0000:00:02.0", "0000:01:00.0", "0000:41:00.0"
+SMI = "00000000:01:00.0, NVIDIA GeForce RTX 5060\n00000000:41:00.0, NVIDIA GeForce RTX 5090\n"
+
+
+def card(address, node, vendor="0x10de", boot=False):
+    return GpuDevice(
+        pci_address=address, render_node=f"/dev/dri/{node}", card_node=None, vendor_id=vendor, device_id="0x2d05",
+        kernel_driver="nvidia" if vendor == "0x10de" else "i915", boot_vga=boot,
+    )  # fmt: skip
+
+
+@pytest.fixture
+def cards(tmp_path, monkeypatch):
+    """A Linux machine that booted on its Intel GPU and has an RTX 5060 and an RTX 5090."""
+    gpus = [card(BOOT, "renderD128", "0x8086", True), card(RTX_5060, "renderD129"), card(RTX_5090, "renderD130")]
+    root = tmp_path / "pci"
+    for gpu in gpus:
+        (root / gpu.pci_address).mkdir(parents=True)
+        for name, value in (("class", "0x030000"), ("vendor", gpu.vendor_id), ("device", gpu.device_id),
+                            ("boot_vga", str(int(gpu.boot_vga)))):  # fmt: skip
+            (root / gpu.pci_address / name).write_text(value + "\n")
+    ids = tmp_path / "pci.ids"
+    ids.write_text("8086  Intel Corporation\n\t2d05  Boot Graphics\n")
+    monkeypatch.setattr(host_machine, "HOST_OS", "linux")
+    monkeypatch.setattr(host_machine, "PCI_IDS", (str(ids),))
+    monkeypatch.setattr(host_machine, "PCI_DEVICES", root, raising=False)
+    monkeypatch.setattr(host_machine, "_run", lambda command: SMI)
+    monkeypatch.setattr(utils, "_host_os_key", lambda: "lin")
+    monkeypatch.setattr(utils, "enumerate_gpus", lambda: gpus, raising=False)
+    monkeypatch.setattr(utils, "select_gpu", lambda selector: next(g for g in gpus if selector in g.pci_address))
+    monkeypatch.setattr(
+        utils, "headless_render_node",
+        lambda selector: None if selector == "software"
+        else next(g.render_node for g in gpus if (selector or BOOT) in g.pci_address),
+    )  # fmt: skip
+    monkeypatch.setattr(GpuDisplay, "get", lambda self: ":77")
+    monkeypatch.setattr(utils.VirtualDisplay, "get", lambda self: ":77")
+    host_machine.gpu_name.cache_clear()
+    yield gpus
+    host_machine.gpu_name.cache_clear()
+    utils._DISPLAY_SIZES.pop(":77", None)
+
+
+def minted_gpu(api, pro_build, monkeypatch, headless, **kwargs):
+    """The GPU the mint of a launch with these options names."""
+    monkeypatch.setenv(pro.KEY_ENV, KEY)
+    monkeypatch.setattr(utils, "get_env_vars", lambda *a, **k: {})
+    monkeypatch.setattr(utils, "resolve_verstr", lambda *a: "156.0.1-beta.32")
+    kwargs = {"env": {}, **kwargs}
+    _, headless = utils.start_virtual_display(headless, False, kwargs)
+    utils.launch_options(
+        executable_path=pro_build, os="linux", headless=headless, i_know_what_im_doing=True, farm_gpu=False, **kwargs
+    )
+    return api.calls("/api/v1/leases")[-1]["body"]["host"]["capability"]["host"]["machine"]["gpu"]
+
+
+@pytest.mark.parametrize("headless", [True, "virtual-gpu"])
+@pytest.mark.parametrize("address, name", [(RTX_5060, "NVIDIA GeForce RTX 5060"), (RTX_5090, "NVIDIA GeForce RTX 5090")])
+def test_the_class_names_the_card_the_launch_draws_on(api, pro_build, monkeypatch, cards, headless, address, name):
+    assert minted_gpu(api, pro_build, monkeypatch, headless, gpu=address) == name
+
+
+def test_a_launch_that_picks_no_card_is_named_after_the_boot_one(api, pro_build, monkeypatch, cards):
+    assert minted_gpu(api, pro_build, monkeypatch, True) == "Boot Graphics"
+    # A display's GL draws here, whatever card an earlier launch picked.
+    assert minted_gpu(api, pro_build, monkeypatch, True, env={"DISPLAY": ":0"}) == "Boot Graphics"
+
+
+def test_a_display_number_reused_by_xvfb_names_no_earlier_card(api, pro_build, monkeypatch, cards):
+    assert minted_gpu(api, pro_build, monkeypatch, "virtual-gpu", gpu=RTX_5090) == "NVIDIA GeForce RTX 5090"
+    assert minted_gpu(api, pro_build, monkeypatch, "virtual") == "Boot Graphics"
+
+
+def test_any_profile_s_virtual_display_is_a_common_screen(monkeypatch):
+    """Whether a profile is a host profile is known only from its lease, minted after the display
+    starts; a host profile launched without hardware= presented a 1x1 screen."""
+    monkeypatch.delenv(utils.PRODUCT.env_var(utils.SCREEN_KEY), raising=False)
+    monkeypatch.setattr(utils.VirtualDisplay, "get", lambda self: ":78")
+    display, _ = utils.start_virtual_display("virtual", False, {"profile": "studio-01"})
+    assert display.size == (1920, 1080)
+    assert utils.presented_screen(False, ":78", {}) == [1920, 1080, 1]
+    plain, _ = utils.start_virtual_display("virtual", False, {})
+    assert plain.size == (1, 1)

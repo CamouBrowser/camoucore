@@ -203,7 +203,7 @@ software GPU. A native identity keeps the browser's own WebGPU, untouched.
 |---|---|---|
 | `false` (default) | A normal window | Needs a display. |
 | `true` | Firefox headless | Camoucat patches the headless tells it knows about. |
-| `"virtual"` (deprecated) | A headed browser on a private Xvfb display | Linux only, needs `Xvfb` and `setpriv` (util-linux). Handled by `Camoucat()`, `NewBrowser()` and `launchServer()`. The display is 1x1 unless `CAMOUCAT_VIRTUAL_DISPLAY_SIZE` (e.g. `1920x1080x24`) says otherwise. Xvfb has no GPU: canvas and WebGL render in software. |
+| `"virtual"` (deprecated) | A headed browser on a private Xvfb display | Linux only, needs `Xvfb` and `setpriv` (util-linux). Handled by `Camoucat()`, `NewBrowser()` and `launchServer()`. The display is 1x1 (1920x1080 for a Camoucat Pro `profile`) unless `CAMOUCAT_VIRTUAL_DISPLAY_SIZE` (e.g. `1920x1080x24`) says otherwise. Xvfb has no GPU: canvas and WebGL render in software. |
 | `"virtual-gpu"` (deprecated) | A headed browser on a private, headless Xorg server bound to one GPU | Linux only, needs Xorg and the card's driver. Canvas and WebGL render on the card. Handled like `"virtual"`. |
 
 The two virtual displays still work, and warn on a browser build whose own headless
@@ -416,14 +416,15 @@ brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
   its fonts and voices and syncs its state; the browser presents this machine's
   own platform, user agent, cores, screen, GPU and media devices, never drawn
   and never rendered on the farm. Every lease names this machine's class (OS,
-  CPU, GPU model, cores, memory, screen), read from the OS before the launch, and
+  CPU, cores, memory, screen, and the model of the GPU this launch draws on:
+  the card `gpu` names, else the primary one), read from the OS before the launch, and
   the first one binds the profile to it. On another machine the profile still
   launches with that machine's hardware, and a `LeakWarning` says so. The
   launcher reports once what the started browser presents. A `window` size is
   kept; `screen`, `webgl_config`, `cpu` or `canvas_noise: true` draw that hardware
   again, as a standard launch does, with a `LeakWarning` that the profile no
-  longer presents its machine. With `headless: "virtual"`, pass `hardware: "host"`
-  on every launch, so the virtual display is a 1920x1080 monitor.
+  longer presents its machine. With `headless: "virtual"`, every profile's
+  virtual display is a 1920x1080 monitor, which a host profile presents.
 - **Managed proxies**: `managed: true`, or a `Managed` object, runs the launch
   behind a proxy paid from the account; any build takes it with a key.
 - **Pro releases**: `camoucat fetch pro [version]` installs a Pro release for
