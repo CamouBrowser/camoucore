@@ -110,6 +110,15 @@ type Flow = (
 	args: any[],
 ) => Promise<any> | null;
 
+/**
+ * Where myuri last put the pointer on `page`, in CSS px of its viewport: what
+ * the MCP server's live view draws. Null on a page myuri drives none of, and
+ * until it first places the pointer.
+ */
+export function cursorOf(page: object): { x: number; y: number } | null {
+	return (page as any)[ACTIONS]?.cursor ?? null;
+}
+
 /** The clock myuri's waits are on. */
 export const clock = {
 	now: () => performance.now(),
