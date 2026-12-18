@@ -334,6 +334,22 @@ def test_the_probes_launch_has_the_probes_seconds(monkeypatch):
     browser.close.assert_called_once()
 
 
+def test_the_probed_browser_gets_the_pro_lease(tmp_path, monkeypatch):
+    """The probe runs in a child interpreter; the lease still reaches the
+    browser it launches, without which a Pro build exits before rendering."""
+    from camoucore.camoucat import host_rendering
+
+    seen = tmp_path / "lease"
+    browser = tmp_path / "firefox"
+    browser.write_text(f"#!/bin/sh\nprintf %s \"$CAMOU_LEASE_FILE\" > {seen}\nexec sleep 600\n")
+    browser.chmod(0o755)
+    monkeypatch.setattr(host_rendering, "HOST_GPU_PROBE_TIMEOUT_S", 5)
+    monkeypatch.setattr(host_rendering, "_PROBED", {})
+    with pytest.raises(TimeoutError):
+        host_gpu(str(browser), True, {"CAMOU_LEASE_FILE": "/run/camoucat-pro/a.json"}, {})
+    assert seen.read_text() == "/run/camoucat-pro/a.json"
+
+
 def test_the_host_gpu_probe_reports_why_the_browser_did_not_start(monkeypatch):
     monkeypatch.setattr(host_rendering, "_PROBED", {})
     failed = r"(?s)Host GPU probe failed while launching /nonexistent/firefox.*Failed to launch"
@@ -418,15 +434,15 @@ class TestHostIdentity:
         assert self.attach(False, canvas_noise) is None
 
 
-def test_the_probe_does_not_key_on_the_identity(monkeypatch):
+def test_the_probe_carries_the_pro_lease_without_keying_on_it(monkeypatch):
     from camoucore.camoucat import host_rendering
 
     reads = []
     monkeypatch.setattr(host_rendering, "_PROBED", {})
     monkeypatch.setattr(host_rendering, "_probe_host_gpu", lambda *args: reads.append(args) or HOST_GPU)
-    for config in ("{}", '{"a": 1}'):
-        env = {"DISPLAY": ":5", "CAMOU_CONFIG_1": config}
+    for lease in ("/run/camoucat-pro/a.json", "/run/camoucat-pro/b.json"):
+        env = {"DISPLAY": ":5", "CAMOU_CONFIG_1": "{}", "CAMOU_LEASE_FILE": lease}
         assert host_gpu("/x/camoucat", False, env, {}) == HOST_GPU
 
-    # Read once; the identity's CAMOU_ values stay out.
-    assert reads == [("/x/camoucat", False, (("DISPLAY", ":5"),), ())]
+    # Read once, under the first launch's lease; the identity's CAMOU_ values stay out.
+    assert reads == [("/x/camoucat", False, (("DISPLAY", ":5"),), (), "/run/camoucat-pro/a.json")]

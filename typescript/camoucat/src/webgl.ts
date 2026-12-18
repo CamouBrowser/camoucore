@@ -357,7 +357,8 @@ function cpuPair(
 
 /**
  * Draw a GPU for a synthetic identity, weighted as fpgen records Firefox on
- * `targetOs`, and its WebGL config.
+ * `targetOs`, and its WebGL config. With `renderers`, only those GPUs are
+ * drawn: the ones a Camoucat Pro render farm draws on.
  *
  * Only GPUs the rest of the identity can stand beside are drawn: never a
  * software rasteriser, a GPU the OS cannot report, the resistFingerprinting
@@ -376,6 +377,7 @@ export function sampleWebglForScreen(
 	seed?: Seed,
 	cores?: number | null,
 	cpu?: Record<string, any> | null,
+	renderers?: ReadonlySet<string> | null,
 ): WebGLData {
 	const [arch, maker] = cpuPair(cpu);
 	const fits = (
@@ -387,7 +389,8 @@ export function sampleWebglForScreen(
 		gpuFitsOs(result.value.renderer, targetOs) &&
 		gpuFitsMachine(result.value.renderer, targetOs, cores, width, height) &&
 		gpuScreenIsPlausible(result.value.renderer, width, height) &&
-		gpuFitsCpu(result.value.renderer, targetOs, arch, maker);
+		gpuFitsCpu(result.value.renderer, targetOs, arch, maker) &&
+		(renderers == null || renderers.has(result.value.renderer));
 	let candidates = trace("gpu", targetOs).filter((r) => fits(r, false));
 	// Beside some CPUs fpgen records no hardware GPU at all: an ARM CPU in
 	// Firefox on Linux reports only llvmpipe. Such an identity draws what that
@@ -405,6 +408,12 @@ export function sampleWebglForScreen(
 		candidates = trace("gpu", targetOs).filter((r) => fits(r, true));
 	}
 	if (!candidates.length) {
+		if (renderers != null) {
+			throw new ValueError(
+				`No GPU the render farm draws on (${[...renderers].sort().join(", ")}) fits this ` +
+					`${targetOs} identity's ${pyStr(width)}x${pyStr(height)} screen, ${pyStr(cores)} cores and CPU`,
+			);
+		}
 		if (
 			cpu &&
 			Object.keys(cpu).length &&

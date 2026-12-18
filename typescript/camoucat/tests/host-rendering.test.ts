@@ -496,6 +496,31 @@ it("the probe does not key on the identity", () => {
 	expect(launch.mock.calls[0][0]?.env).toEqual({ DISPLAY: ":0" });
 });
 
+it("the probe carries the Pro lease without keying on it", () => {
+	const launch = vi
+		.spyOn(firefox, "launch")
+		.mockImplementation(() => new Promise(() => undefined));
+	const [first, second] = ["a", "b"].map((lease) =>
+		hostGpu(
+			"/nonexistent/camoucat-lease",
+			true,
+			{
+				DISPLAY: ":0",
+				CAMOU_CONFIG_1: "{}",
+				CAMOU_LEASE_FILE: `/run/camoucat-pro/${lease}.json`,
+			},
+			{},
+		),
+	);
+
+	expect(second).toBe(first);
+	expect(launch).toHaveBeenCalledTimes(1);
+	expect(launch.mock.calls[0][0]?.env).toEqual({
+		DISPLAY: ":0",
+		CAMOU_LEASE_FILE: "/run/camoucat-pro/a.json",
+	});
+});
+
 function browserOnHost(gpu: Gpu | null) {
 	const calls: { script?: string } = {};
 	const browser = {

@@ -73,6 +73,10 @@ dependencies = [
 
 [project.optional-dependencies]
 geoip = ["maxminddb"]
+# Camoucat Pro (needs a Pro key): a profile's state sync (XChaCha20-Poly1305,
+# zstd, FastCDC) and `camoucat fetch pro`'s signature check (pynacl). A leased
+# launch behind its own proxy, or of a stored profile, turns geoip on.
+pro = ["maxminddb", "pynacl>=1.5", "zstandard>=0.22", "pyfastcdc>=0.3"]
 
 [project.urls]
 Repository = "https://github.com/CamouBrowser/camoucore"

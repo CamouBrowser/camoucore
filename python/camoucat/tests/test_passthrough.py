@@ -8,7 +8,7 @@ import pytest
 from camoucore.passthrough import IDENTITY_OPTIONS
 from camoucore.virtdisplay import SCREEN_KEY
 
-from camoucore.camoucat import sync_api, utils
+from camoucore.camoucat import pro, pro_update, sync_api, utils
 from camoucore.camoucat.product import PRODUCT
 
 from test_identity_salt import config_of, host
@@ -55,6 +55,30 @@ def test_a_proxy_warns_that_the_machine_shows_through():
 def test_an_identity_option_raises(option, value):
     with pytest.raises(ValueError, match='passthrough'):
         passthrough(**{option: value})
+
+
+def test_a_pro_build_takes_it_with_a_lease_for_this_machine(monkeypatch, tmp_path):
+    monkeypatch.setenv('CAMOUCAT_PRO_KEY', 'cfp_live_' + 'a' * 32)
+    monkeypatch.setattr(pro, 'read_build', lambda path: object())
+    monkeypatch.setattr(pro_update, 'newest', lambda build, binary, key: binary)
+    minted = []
+
+    class Lease:
+        path = tmp_path / 'lease.json'
+        grants: dict = {}
+
+        def release(self, outcome):
+            pass
+
+    def acquire(build, target_os, key, request):
+        minted.append((target_os, dict(request)))
+        return Lease()
+
+    monkeypatch.setattr(pro, 'acquire', acquire)
+    options = passthrough(i_know_what_im_doing=True)
+    assert minted == [(pro.host_os_code(), {'gpu': False})]
+    assert options['env'][pro.LEASE_FILE_ENV] == str(tmp_path / 'lease.json')
+    assert options['firefox_user_prefs'][pro.RENDER_LOCAL_PREF] is True
 
 
 def test_every_identity_option_camoufox_takes_is_checked():

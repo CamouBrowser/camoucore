@@ -68,6 +68,7 @@ class Server:
         prove_gpu: Callable[[Any, Any], None],
         prepare: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
         check_display: Optional[Callable[[Optional[VirtualDisplay], Dict[str, Any]], None]] = None,
+        claim: Optional[Callable[[Dict[str, Any], Optional[VirtualDisplay]], Any]] = None,
     ) -> None:
         self.product = product
         # The launcher's utils.launch_options and utils.start_virtual_display.
@@ -84,6 +85,10 @@ class Server:
         # What the launcher says about the display it started, once the launch
         # options name the build (a deprecation warning).
         self.check_display = check_display
+        # What the launch options opened beside the browser and the server
+        # holds while it serves (a lease), taken once the options are built:
+        # an object with release(), or None. Released when serving stops.
+        self.claim = claim
         self.script = LAUNCH_SCRIPT
 
     def launch_server(self, **kwargs: Any) -> NoReturn:
@@ -118,12 +123,17 @@ class Server:
         virtual_display, kwargs['headless'] = self.start_virtual_display(
             kwargs.get('headless'), kwargs.get('debug'), kwargs
         )
+        held = None
         try:
             config = self.launch_options(**kwargs)
             if self.check_display:
                 self.check_display(virtual_display, config)
+            if self.claim:
+                held = self.claim(config, virtual_display)
             self._serve(config, virtual_display)
         finally:
+            if held is not None:
+                held.release()
             if virtual_display:
                 virtual_display.kill()
 

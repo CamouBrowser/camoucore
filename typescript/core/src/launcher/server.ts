@@ -86,6 +86,14 @@ export interface ServerHooks<Options extends ServerOptions> {
 		display: VirtualDisplay | null,
 		config: Record<string, any>,
 	) => void;
+	/** What the launch options opened beside the browser and the server holds
+	 * while it serves (a lease), taken once the options are built: an object
+	 * with release(), or null. Released when the server closes, or when it
+	 * fails to start. */
+	claim?: (
+		config: Record<string, any>,
+		display: VirtualDisplay | null,
+	) => Promise<{ release(reason?: string): unknown } | null>;
 }
 
 /** A launcher's launchServer(), bound to its Product and its own modules. */
@@ -137,17 +145,23 @@ export class Server<Options extends ServerOptions> {
 		);
 
 		const type = browserType(this.product.engine);
+		let held: { release(reason?: string): unknown } | null = null;
 		try {
 			const config = await this.hooks.launchOptions({
 				...rest,
 				headless: headlessBool,
 			});
 			this.hooks.checkDisplay?.(virtualDisplay, config);
+			held = (await this.hooks.claim?.(config, virtualDisplay)) ?? null;
 			// The server's browser is spawned from this process too, so it must not
 			// start inside another launch's CPU pin.
 			const server = await withUnpinnedLaunch(() =>
 				type.launchServer(toCamelCaseDict(config)),
 			);
+			if (held) {
+				const claimed = held;
+				server.on("close", () => void claimed.release());
+			}
 
 			if (virtualDisplay) {
 				// BrowserServer has no "disconnected" event; "close" fires on shutdown.
@@ -171,6 +185,7 @@ export class Server<Options extends ServerOptions> {
 			return server;
 		} catch (error) {
 			virtualDisplay?.kill();
+			await held?.release("error");
 			throw error;
 		}
 	};
