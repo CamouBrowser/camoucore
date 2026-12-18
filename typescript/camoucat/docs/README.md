@@ -352,6 +352,67 @@ What each channel drives:
 - `ElementHandle` methods, `tap`, `dragAndDrop` and `dragTo` are Playwright's own.
 - The wrappers belong to the browser `Camoucat()` launched. For a browser from `connect()`, launch it without humanize and call `attach(browser, humanize, os)` with its identity's OS. Over a network each event is a round trip, so the launcher warns. `launchServer()` refuses any engine but `raw()`.
 
+### Camoucat Pro
+
+Camoucat Pro is a paid service run beside the free launcher: a Pro build of the
+browser, stored profiles whose identity and state follow them from machine to
+machine, managed proxies, and WebGL drawn on a remote GPU. It needs a Camoucat
+Pro key (`cfp_live_...`), and Pro has not opened to everyone yet. Without a key,
+every Pro option, a Pro build and the Pro commands throw `ProNotLaunched`
+before anything is downloaded or sent, and the message ends:
+
+    We will be launching soon! Please join the waitlist here: camoubrowser.com
+
+A launch that asks for nothing Pro is unchanged: it reads no key and calls no
+Pro API.
+
+The key comes from the `pro_key` option, then `CAMOUCAT_PRO_KEY`, then the one
+`camoucat login` stored (`pro-credentials.json` in the launcher's config folder,
+`~/.config/camoucat` on Linux; one stored under the old `camoufox` name is still
+read). `camoucat login` signs in with a device code: it runs for an installed
+Pro build, with `CAMOUCAT_PRO_API` set, or with a key already at hand. The API
+is `CAMOUCAT_PRO_API`, else the one the Pro build names in its
+`pro-build.json`. Every request names the launcher as `camoucat-js/<version>`.
+Each `CAMOUCAT_PRO_*` variable is also read under its old `CAMOUFOX_PRO_*` name.
+
+```ts
+import { Camoucat } from "camoucat";
+
+const browser = await Camoucat({
+	executable_path: "/opt/camoucat-pro/camoufox-bin", // a Pro build: pro-build.json beside it
+	pro_key: "cfp_live_...",
+	os: "windows",
+	farm_gpu: false, // draw on this machine's GPU, not the render farm's
+	headless: true,
+});
+console.log(browser.pro?.leaseId);
+await browser.close();
+```
+
+A Pro build starts only with a lease, which the launcher mints, renews while
+the browser runs and releases when it closes (`browser.pro`). A caller that
+brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
+
+- **The identity's OS** is this machine's, or Windows from any machine: a Mac
+  presents macOS (drawn on its own GPU) or Windows, a Linux machine Linux or
+  Windows, a Windows machine Windows. Any other `os` throws `ValueError` before
+  a lease is minted, and an `os` left out is drawn from those.
+- **Rendering**: a Windows identity's WebGL, WebGPU and canvas are drawn on the
+  render farm's GPU when the lease grants one, and the identity claims that
+  GPU. `farm_gpu: false` draws them on this machine instead, and sets the Pro
+  build's `camoufox.pro.render_local` pref (a value you set yourself wins).
+- **Profiles**: `profile: "name"` (with `os`) launches a stored profile as a
+  persistent context: its identity is the same on every launch, and its
+  cookies and storage are restored before the launch and synced back when it
+  closes. `warm_plan` is the plan a new profile is made with.
+  `launchServer()` refuses `profile`.
+- **Managed proxies**: `managed: true`, or a `Managed` object, runs the launch
+  behind a proxy paid from the account; any build takes it with a key.
+- **Pro releases**: `camoucat fetch pro [version]` installs a Pro release for
+  this machine (Linux x86-64, macOS arm64, ...), checks its signature with the
+  public keys this package ships before it downloads, and makes it the build
+  every launch uses.
+
 ## Launch options
 
 `Camoucat()`, `NewBrowser()`, `launchServer()` and `launchOptions()` take one
@@ -400,6 +461,11 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 | `virtual_display` | `string` | none | Use an existing X display, e.g. `":99"`. |
 | `i_know_what_im_doing` | `boolean` | `false` | Silence the leak warnings above. |
 | `debug` | `boolean` | `false` | Print the config sent to the browser. |
+| `pro_key` | `string` | `CAMOUCAT_PRO_KEY`, then the `camoucat login` key | Camoucat Pro key, for a Pro build's lease and the Pro options. See [Camoucat Pro](#camoucat-pro). |
+| `profile`, `warm_plan` | `string` | none | Camoucat Pro: a stored profile (needs `os`), and the warm plan a new one is made with (`"none"`, `"standard"`, `"continuous"`). |
+| `managed` | `boolean \| Managed` | none | Camoucat Pro: a managed proxy on any build. `false` asks for none. Throws `ValueError` with `proxy`. |
+| `farm_gpu` | `false` | none | Camoucat Pro: render on this machine's GPU, not the render farm's. |
+| `pool_profile` | `string` | none | Camoucat Pro's own pool warmer only. |
 
 `Camoucat()` and `NewBrowser()` also take `persistent_context`, `user_data_dir`
 and `from_options` (an object from `launchOptions()` to use as is).
@@ -414,7 +480,7 @@ and `from_options` (an object from `launchOptions()` to use as is).
 |---|---|---|
 | `fetch [version]` | | Install the paired build (or, after `set`, the latest in the chosen channel), or `version` without making it active. A named or paired build is read from its own release; anything else syncs first. Exits non-zero when nothing is installed. |
 | `sync` | `--spoof-os auto\|mac\|win\|lin`, `--spoof-arch auto\|x86_64\|i686\|arm64` | Refresh the list of available builds. |
-| `set [specifier]` | `--geoip`, `--release` | Pin a build (`official/stable/134.0.2-beta.20`) or follow a channel (`official/stable`). No specifier opens a picker. `--geoip` picks the GeoIP database instead; `--release` goes back to the paired build. |
+| `set [specifier]` | `--geoip`, `--release` | Pin a build (`official/stable/134.0.2-beta.20`, or an installed Pro release as `pro/stable/<version>`) or follow a channel (`official/stable`). No specifier opens a picker. `--geoip` picks the GeoIP database instead; `--release` goes back to the paired build. |
 | `active` | | Print the active build. A build that is chosen but not downloaded is marked `(not fetched)`. |
 | `list [installed\|all]` | `--path` | List installed builds, or every available one. |
 | `remove [version]` | `--select`, `-y/--yes` | Remove one build, pick one interactively, or (with no argument) everything. |
@@ -424,6 +490,10 @@ and `from_options` (an object from `launchOptions()` to use as is).
 | `server` | | Start a Playwright server and print its websocket endpoint. |
 | `gpu-setup [gpu]` | | Print the root script that sets this machine up for `headless: "virtual-gpu"` on the card `gpu` names (or `CAMOUCAT_GPU`). Run it with `\| sudo sh`. |
 | `gpu-xorg-config [gpu]` | | Print the Xorg config `headless: "virtual-gpu"` needs for the card `gpu` names (or `CAMOUCAT_GPU`). |
+| `fetch pro [version]` | | Install the newest Camoucat Pro release for this machine, or `version`, and make it the build every launch uses; a plain `fetch` then follows Pro releases. Needs a Pro key ([Camoucat Pro](#camoucat-pro)). |
+| `login` | | Sign in to Camoucat Pro with a device code and store a key for this machine. Without a Pro build, `CAMOUCAT_PRO_API` or a key it prints the waitlist and exits 1. |
+| `logout` | | Delete the stored Camoucat Pro key. |
+| `pro` | `--activate`, `--executable-path <path>`, `--os` | `--activate` mints a lease for the local Pro build, prints what it grants, and releases it; exits 0 only when granted. Needs a Pro key. |
 
 Each release is paired with the one browser build it was built and tested with,
 the same build as the Python release of the same version, and every launch uses

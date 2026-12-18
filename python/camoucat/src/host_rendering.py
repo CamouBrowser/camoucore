@@ -49,6 +49,10 @@ _LAUNCHER_ENV = ('CAMOU_', 'FONTCONFIG_FILE')
 # without it the probe reads the software rasterizer, and the identity claims
 # llvmpipe over the card's pixels.
 _RENDER_NODE_ENV = 'CAMOU_HEADLESS_RENDER_NODE'
+# And the Camoucat Pro lease (pro.LEASE_FILE_ENV), without which a Pro build
+# exits before it renders anything. It is not part of the cache key: a new
+# lease does not move the GPU.
+_LEASE_ENV = 'CAMOU_LEASE_FILE'
 
 _READ_GPU = """() => {
     const gl = document.createElement('canvas').getContext('webgl');
@@ -101,6 +105,7 @@ def host_gpu(
         bool(headless),
         tuple(sorted((k, str(v)) for k, v in env.items() if k == _RENDER_NODE_ENV or not k.startswith(_LAUNCHER_ENV))),
         tuple(sorted((k, prefs[k]) for k in GPU_PREFS if k in prefs)),
+        env.get(_LEASE_ENV),
     )
 
 
@@ -112,10 +117,11 @@ def _host_gpu(
     headless: bool,
     env: Tuple[Tuple[str, str], ...],
     prefs: Tuple[Tuple[str, Any], ...],
+    lease: Optional[str] = None,
 ) -> Optional[Gpu]:
     key = (executable_path, headless, env, prefs)
     if key not in _PROBED:
-        _PROBED[key] = _probe_host_gpu(executable_path, headless, env, prefs)
+        _PROBED[key] = _probe_host_gpu(executable_path, headless, env, prefs, lease)
     return _PROBED[key]
 
 
@@ -124,8 +130,14 @@ def _probe_host_gpu(
     headless: bool,
     env: Tuple[Tuple[str, str], ...],
     prefs: Tuple[Tuple[str, Any], ...],
+    lease: Optional[str] = None,
 ) -> Optional[Gpu]:
-    request = {'executable_path': executable_path, 'headless': headless, 'env': dict(env), 'prefs': dict(prefs)}
+    request = {
+        'executable_path': executable_path,
+        'headless': headless,
+        'env': {**dict(env), **({_LEASE_ENV: lease} if lease else {})},
+        'prefs': dict(prefs),
+    }
     return probe_host_gpu(PRODUCT, __name__, request, HOST_GPU_PROBE_TIMEOUT_S)
 
 

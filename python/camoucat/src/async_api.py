@@ -14,7 +14,7 @@ from camoucore.launcher.async_api import AsyncBrowserManager
 from camoucore.launcher.async_api import pin_lock as _pin_lock
 from camoucore.virtdisplay import VirtualDisplay
 
-from . import _humanize_playwright, driver_defaults, telemetry
+from . import _humanize_playwright, driver_defaults, pro, telemetry
 from .defaults import with_defaults
 from .fingerprints import generate_context_fingerprint
 from .utils import (
@@ -196,14 +196,18 @@ async def _launch(
     reporter: Optional[telemetry.Telemetry],
     passthrough: bool,
 ) -> Union[Browser, BrowserContext]:
+    lease = pro.claim(from_options, virtual_display)
+    # A Camoucat Pro profile runs in its own user-data directory.
+    persistent_context = persistent_context or bool(lease and lease.grants.get('profile'))
     try:
         return await _launch_browser(
             playwright, from_options, persistent_context, no_viewport_default, virtual_display, canvas_noise,
-            reporter, passthrough,
+            reporter, passthrough, lease,
         )
-    except Exception:
+    except Exception as error:
         if reporter:
             reporter.close()
+        pro.launch_failed(lease, error)
         raise
 
 
@@ -216,17 +220,22 @@ async def _launch_browser(
     canvas_noise: Optional[bool],
     reporter: Optional[telemetry.Telemetry],
     passthrough: bool,
+    lease: Any = None,
 ) -> Union[Browser, BrowserContext]:
     if persistent_context:
         context = await playwright.firefox.launch_persistent_context(
             **persistent_context_options(from_options, no_viewport_default)
         )
         driver_defaults.mark(context)
+        if lease:
+            pro.attach_lease(lease, context, 'close', is_async=True)
         telemetry.attach(context, reporter, is_async=True)
         return await async_attach_vd(context, virtual_display)
 
     identity = await asyncio.get_running_loop().run_in_executor(None, host_identity, from_options, canvas_noise)
     browser = await playwright.firefox.launch(**from_options)
+    if lease:
+        pro.attach_lease(lease, browser, 'disconnected', is_async=True)
     attach_context_defaults(browser, no_viewport_default, launch_proxy=bool(from_options.get('proxy')))
     browser._camoucat_host_identity = identity
     browser._camoucat_passthrough = passthrough

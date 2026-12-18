@@ -98,6 +98,7 @@ import {
 	publicIPv6,
 	socks5Auth,
 } from "./ip.js";
+import { type Managed, managedRequest } from "./managed.js";
 import {
 	HEADLESS_DESKTOP,
 	INSTALL_DIR,
@@ -117,7 +118,10 @@ import {
 	Version,
 	warnIfPackageOutdated,
 } from "./pkgman.js";
+import * as pro from "./pro.js";
+import { openProfile } from "./pro-profile.js";
 import { PRODUCT } from "./product.js";
+import { ProxySession } from "./proxy_session.js";
 import {
 	comparePyStr,
 	formatPyFloatRepr,
@@ -1426,7 +1430,14 @@ export async function hostIdentity(
 	canvasNoise: boolean | undefined,
 ): Promise<HostIdentity | null> {
 	const prefs = fromOptions.firefoxUserPrefs ?? {};
-	if (canvasNoise != null || hasCanvasPlaceholder(prefs)) return null;
+	// A farm-rendered browser draws there, not on this host.
+	const env = fromOptions.env ?? {};
+	if (
+		canvasNoise != null ||
+		hasCanvasPlaceholder(prefs) ||
+		pro.RENDER_FILE_ENV in env
+	)
+		return null;
 	// Without the placeholder, the launch claimed the host's OS and no named GPU.
 	const hostOs = utilsDeps.hostOsKey();
 	const [covered, gpu] = await planRendering(
@@ -1767,6 +1778,36 @@ export interface LaunchOptions {
 	 * one recorded with GetICMProfileW on a real machine. Default (undefined or
 	 * false): the browser's own, the host display's as stock Firefox uses. */
 	display_profile?: DisplayProfileOption;
+	/** Camoucat Pro key (cfp_live_...). Defaults to CAMOUCAT_PRO_KEY, then the
+	 * key `camoucat login` stored. A Pro build is launched with a lease minted
+	 * with it (see the README's "Camoucat Pro"); the lease is released when the
+	 * browser closes, or at exit when these options are launched without
+	 * NewBrowser/Camoucat. */
+	pro_key?: string;
+	/** A Camoucat Pro profile's key (any name up to 64 characters). The browser
+	 * presents the profile's identity, the same on every launch, and its state
+	 * (cookies, storage, logins) is restored before the launch and synced back
+	 * when it closes. Needs `os`; the launch is a persistent context. */
+	profile?: string;
+	/** The warm plan a new `profile` is created with: `"none"` (the default
+	 * with your own `proxy`) is the only plan whose state syncs to this
+	 * machine; `"standard"` and `"continuous"` profiles are kept warm in the
+	 * cloud and launch with their identity only. Left out, the API decides. */
+	warm_plan?: "none" | "standard" | "continuous";
+	/** A managed proxy, paid from the account's wallet: a `Managed` naming the
+	 * provider, type, network and country wanted, `true` for the defaults, or
+	 * `false` for none. Any build takes it with a Camoucat Pro key. Left out, a
+	 * `profile` gets the default and a launch without one goes direct. With
+	 * your own `proxy` there is none, and passing both throws. */
+	managed?: boolean | Managed;
+	/** `false` renders WebGL, WebGPU and canvas on this machine's GPU instead of
+	 * on the Pro render farm's, and sets the Pro build's
+	 * camoufox.pro.render_local pref. */
+	farm_gpu?: false;
+	/** Camoucat Pro's own pool warmer only: the pool profile ('prf_<uuid>') this
+	 * launch presents, so its lease draws on the GPU that profile is pinned to.
+	 * Any other account's mint is refused. */
+	pool_profile?: string;
 	/** Additional Firefox launch options, passed straight through to Playwright. */
 	[key: string]: any;
 }
@@ -1776,55 +1817,102 @@ export interface LaunchOptions {
  *
  * Accepts all Playwright Firefox launch options, along with the Camoucat ones
  * documented on {@link LaunchOptions}.
+ *
+ * Camoucat Pro has not opened yet: without a Camoucat Pro key (pro_key,
+ * CAMOUCAT_PRO_KEY or `camoucat login`), profile, warm_plan, managed,
+ * farm_gpu, pool_profile and a Pro build throw ProNotLaunched, before anything
+ * is downloaded. A Pro identity presents this machine's OS, or Windows from
+ * any machine.
  */
 export async function launchOptions(
 	options: LaunchOptions = {},
 ): Promise<Record<string, any>> {
-	// buildLaunchOptions names its Firefox (setFirefoxMajor) for every GPU it draws or checks.
-	return coherence.withFirefoxRelease(null, () => buildLaunchOptions(options));
+	// A Pro lease or proxy session opened along the way goes back if the build fails.
+	const held: Held = { lease: null, proxy: null };
+	try {
+		// buildLaunchOptions names its Firefox (setFirefoxMajor) for every GPU it draws or checks.
+		return await coherence.withFirefoxRelease(null, () =>
+			buildLaunchOptions(options, held),
+		);
+	} catch (error) {
+		await held.lease?.release("error");
+		await held.proxy?.release("error");
+		throw error;
+	}
 }
 
-async function buildLaunchOptions({
-	config,
-	os: targetOsOption,
-	block_images,
-	block_webrtc,
-	block_webgl,
-	disable_coop,
-	webgl_config,
-	cpu,
-	geoip,
-	geoip_db,
-	humanize,
-	locale,
-	addons,
-	fonts,
-	custom_fonts_only,
-	exclude_addons,
-	screen,
-	window,
-	fingerprint,
-	fingerprint_preset,
-	ff_version,
-	headless,
-	main_world_eval,
-	allow_addon_new_tab,
-	executable_path,
-	browser,
-	firefox_user_prefs,
-	proxy,
-	proxy_dns,
-	enable_cache,
-	args,
-	env,
-	i_know_what_im_doing,
-	debug,
-	virtual_display,
-	pin_cpu_cores,
-	canvas_noise,
-	display_profile,
-	...passthrough
-}: LaunchOptions): Promise<Record<string, any>> {
+/** What a launch opened along the way: a Pro lease, a managed proxy session. */
+interface Held {
+	lease: pro.Lease | null;
+	proxy: ProxySession | null;
+}
+
+const OS_CODE: Record<string, "win" | "mac" | "lin"> = {
+	windows: "win",
+	macos: "mac",
+	linux: "lin",
+};
+
+/** The Firefox version of the build at `executablePath`, without the build's release suffix. */
+function firefoxVersion(executablePath: string): string {
+	return resolveVerstr(executablePath).split("-", 1)[0];
+}
+
+async function buildLaunchOptions(
+	{
+		config,
+		os: targetOsOption,
+		block_images,
+		block_webrtc,
+		block_webgl,
+		disable_coop,
+		webgl_config,
+		cpu,
+		geoip,
+		geoip_db,
+		humanize,
+		locale,
+		addons,
+		fonts,
+		custom_fonts_only,
+		exclude_addons,
+		screen,
+		window,
+		fingerprint,
+		fingerprint_preset,
+		ff_version,
+		headless,
+		main_world_eval,
+		allow_addon_new_tab,
+		executable_path,
+		browser,
+		firefox_user_prefs,
+		proxy,
+		proxy_dns,
+		enable_cache,
+		args,
+		env,
+		i_know_what_im_doing,
+		debug,
+		virtual_display,
+		pin_cpu_cores,
+		canvas_noise,
+		display_profile,
+		pro_key,
+		profile,
+		warm_plan,
+		managed,
+		farm_gpu,
+		pool_profile,
+		...passthrough
+	}: LaunchOptions,
+	held: Held,
+): Promise<Record<string, any>> {
+	// Before anything is downloaded, written or leased.
+	pro.checkProOptions(
+		{ profile, warm_plan, managed, farm_gpu, pool_profile },
+		pro_key,
+	);
 	// The launch fills these in, so it works on copies: a caller's object
 	// reused for a second launch would otherwise carry the first identity's
 	// values in, as if the caller had set them.
@@ -1891,6 +1979,123 @@ async function buildLaunchOptions({
 		: utilsDeps.launchPath();
 	// Before anything else reads the build: the directory it probes is named after it.
 	utilsDeps.ensureBrowserProfileDir(env, resolvedExecutable);
+
+	// A Pro build does not start without a lease. The caller's own lease file,
+	// if they hold one, wins, as every other variable in the environment does.
+	const proBuild = pro.readBuild(
+		buildFile(resolvedExecutable, "pro-build.json"),
+	);
+	const leased = Boolean(proBuild) && !(pro.LEASE_FILE_ENV in env);
+	// A caller who brings their own lease file already holds one; any other
+	// launch of a Pro build mints one, with a key.
+	if (leased) {
+		pro.requireKey(
+			`The ${PRODUCT.title} Pro build at ${resolvedExecutable}`,
+			pro_key,
+		);
+	}
+	const proRequest: pro.LeaseRequest = {};
+	if (profile != null) proRequest.profile = profile;
+	if (warm_plan != null) {
+		if (profile == null) {
+			throw new ValueError("warm_plan applies to a profile: pass profile too.");
+		}
+		proRequest.warm_plan = warm_plan;
+	}
+	const wire = managedRequest(managed, { profile, proxy });
+	// A Pro build's managed proxy is a section of its lease, and your own proxy tells the lease to
+	// add none. A standard build has no lease: it opens a proxy session of its own, below, and only
+	// when the launch asked for one, so nobody is put on a metered proxy they did not choose.
+	let proxyWire: Managed | boolean | undefined;
+	if (!proBuild) {
+		if (wire !== undefined && wire !== false) proxyWire = wire;
+	} else if (wire !== undefined && (leased || managed !== undefined)) {
+		proRequest.managed = wire;
+	}
+	// Rendering on this machine is what a standard build does: only a Pro build,
+	// or a launch against a Pro API, tells its lease so.
+	if (
+		farm_gpu === false &&
+		(proBuild || (pro.readEnv(pro.API_ENV) ?? "").trim())
+	)
+		proRequest.gpu = false;
+	if (pool_profile != null) {
+		if (profile != null) {
+			throw new ValueError(
+				"pool_profile and profile conflict: a warm launch presents a pool profile.",
+			);
+		}
+		proRequest.pool_profile = pool_profile;
+	}
+	if (Object.keys(proRequest).length && !leased) {
+		throw new ValueError(
+			proBuild
+				? `profile, warm_plan, managed and farm_gpu are lease options, and this launch carries its own ${pro.LEASE_FILE_ENV}.`
+				: `profile, warm_plan and farm_gpu need a ${PRODUCT.title} Pro build.`,
+		);
+	}
+	// What the lease adds to the environment, after every launch rule.
+	const proEnv: EnvVars = {};
+
+	if (leased) {
+		// The identity is one this machine may present (pro.checkIdentityOs): left
+		// open, it is drawn from those.
+		if (targetOsOption == null && cpu == null)
+			targetOsOption = pro.identityOses();
+		for (const name of typeof targetOsOption === "string"
+			? [targetOsOption]
+			: (targetOsOption ?? [])) {
+			checkValidOs(name);
+			pro.checkIdentityOs(OS_CODE[name]);
+		}
+		// Rendering here: the Pro build reads this pref to draw the identity on
+		// this machine's GPU rather than refuse a GPU it cannot draw.
+		if (farm_gpu === false && !(pro.RENDER_LOCAL_PREF in firefox_user_prefs))
+			firefox_user_prefs[pro.RENDER_LOCAL_PREF] = true;
+	}
+
+	if (profile != null && proBuild) {
+		if (typeof targetOsOption !== "string") {
+			throw new ValueError(
+				"A profile launch needs `os`: the one OS its identity presents.",
+			);
+		}
+		checkValidOs(targetOsOption);
+		if (
+			fingerprint != null ||
+			pyTruthy(fingerprint_preset) ||
+			Object.keys(config).length ||
+			passthrough.user_data_dir !== undefined ||
+			passthrough.userDataDir !== undefined
+		) {
+			throw new ValueError(
+				"A profile carries its own identity and browser state: pass no config, fingerprint, " +
+					"fingerprint_preset or user_data_dir with it.",
+			);
+		}
+		held.lease = await pro.acquire(
+			proBuild,
+			OS_CODE[targetOsOption],
+			pro_key,
+			proRequest,
+		);
+		const { identity, userDataDir } = await openProfile(
+			held.lease,
+			firefoxVersion(resolvedExecutable),
+		);
+		// The identity is the bundle's, whole: nothing is drawn for it here.
+		config = identity.config;
+		fingerprint = identity.fingerprint;
+		targetOsOption = identity.os;
+		ff_version = identity.ff_version;
+		exclude_addons = identity.exclude_addons as DefaultAddon[];
+		i_know_what_im_doing = true;
+		Object.assign(firefox_user_prefs, identity.firefox_user_prefs);
+		for (const key of Object.keys(identity.firefox_user_prefs)) {
+			userPrefKeys.add(key);
+		}
+		passthrough.user_data_dir = userDataDir;
+	}
 
 	// Handle virtual display
 	if (virtual_display) {
@@ -2063,6 +2268,82 @@ async function buildLaunchOptions({
 				callerScale > 0 ? callerScale : undefined,
 			);
 		}
+	}
+
+	if (leased && !held.lease && proRequest.gpu !== false && !block_webgl) {
+		// The farm draws only the GPUs it has, so the identity claims one of them, and the mint names
+		// it: the lease is drawn on that GPU, never on one the page's WebGL strings do not claim.
+		const served = await pro.servedGpus(
+			proBuild as pro.ProBuild,
+			targetOs,
+			pro_key,
+		);
+		if (served.size) {
+			if (
+				!pyTruthy(webgl_config) &&
+				!(
+					pyTruthy(config["webGl:vendor"]) && pyTruthy(config["webGl:renderer"])
+				)
+			) {
+				const drawn = await utilsDeps.sampleWebglForScreen(
+					targetOs,
+					config["screen.width"],
+					config["screen.height"],
+					utilsDeps.identitySeed(config, salt),
+					config["navigator.hardwareConcurrency"],
+					config,
+					served,
+				);
+				config["webGl:vendor"] = drawn["webGl:vendor"];
+				config["webGl:renderer"] = drawn["webGl:renderer"];
+			}
+			// A caller's or a preset's pair the farm does not serve is refused by the mint, loudly.
+			proRequest.persona = pyTruthy(webgl_config)
+				? [(webgl_config as Gpu)[0], (webgl_config as Gpu)[1]]
+				: [config["webGl:vendor"], config["webGl:renderer"]];
+		}
+	}
+	if (leased) {
+		held.lease ??= await pro.acquire(
+			proBuild as pro.ProBuild,
+			targetOs,
+			pro_key,
+			proRequest,
+		);
+		proEnv[pro.LEASE_FILE_ENV] = held.lease.path;
+		const grants = held.lease.grants;
+		if (grants.egress) {
+			proxy = {
+				server: grants.egress.server,
+				username: grants.egress.username,
+				password: grants.egress.password,
+				// The managed proxy refuses local destinations, so they go direct.
+				bypass: "localhost,127.0.0.1,::1,*.local",
+			};
+			geoip ??= grants.egress.exit_ip ?? true;
+		}
+		// A profile's bundle leaves timezone and locale to the exit it runs behind.
+		if (grants.profile) geoip ??= true;
+		if (grants.gpu) {
+			proEnv[pro.RENDER_FILE_ENV] = held.lease.renderPath as string;
+			Object.assign(firefox_user_prefs, grants.gpu.prefs);
+			for (const key of Object.keys(grants.gpu.prefs)) userPrefKeys.add(key);
+			// The farm draws the canvas on the identity's own OS, so there is nothing to cover.
+			canvas_noise ??= false;
+			// The farm is reached directly: the page's proxy is for the page, and one that cannot reach
+			// the render gateway leaves every farm call waiting on a route that never opens.
+			if (proxy) {
+				const farmHost = new URL(grants.gpu.render.endpoint).hostname;
+				const bypass = (proxy.bypass ?? "").split(",").filter(Boolean);
+				proxy = { ...proxy, bypass: [...bypass, farmHost].join(",") };
+			}
+		}
+	}
+
+	if (proxyWire !== undefined) {
+		held.proxy ??= await ProxySession.open(proxyWire, pro_key);
+		proxy = held.proxy.proxy();
+		geoip ??= held.proxy.egress.exit_ip ?? true;
 	}
 
 	// A preset whose screen is a phone viewport is not a real desktop device.
@@ -2495,8 +2776,16 @@ async function buildLaunchOptions({
 		canvas_noise,
 		named.every(pyTruthy) ? [named[0], named[1]] : null,
 		Boolean(block_webgl),
+		// With the lease this launch carries (minted above): a Pro build will not start without one.
 		() =>
-			utilsDeps.hostGpu(resolvedExecutable, headless, env, firefox_user_prefs),
+			utilsDeps.hostGpu(
+				resolvedExecutable,
+				headless,
+				pro.LEASE_FILE_ENV in proEnv
+					? { ...env, [pro.LEASE_FILE_ENV]: proEnv[pro.LEASE_FILE_ENV] }
+					: env,
+				firefox_user_prefs,
+			),
 	);
 	if (coverCanvas) {
 		addCanvasPlaceholder(firefox_user_prefs);
@@ -2646,6 +2935,7 @@ async function buildLaunchOptions({
 		...(proxyAuth ? proxyAuthEnv(proxyAuth) : {}),
 		...env,
 	};
+	Object.assign(envVars, proEnv);
 
 	const result: Record<string, any> = {
 		executablePath: resolvedExecutable,

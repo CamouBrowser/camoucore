@@ -11,7 +11,7 @@ from camoucore.ip import ExitGeo, Proxy, proxy_exit_geo
 from camoucore.launcher.sync_api import BrowserManager
 from camoucore.virtdisplay import VirtualDisplay
 
-from . import _humanize_playwright, driver_defaults, telemetry
+from . import _humanize_playwright, driver_defaults, pro, telemetry
 from .defaults import with_defaults
 from .fingerprints import generate_context_fingerprint
 from .utils import (
@@ -158,6 +158,9 @@ def _launch(
     from camoucore import cpu_affinity
     from .utils import driver_pid, pinned_core_count
 
+    lease = pro.claim(from_options, virtual_display)
+    # A Camoucat Pro profile runs in its own user-data directory.
+    persistent_context = persistent_context or bool(lease and lease.grants.get('profile'))
     pin_to = pinned_core_count(from_options)
     pid = driver_pid(playwright) if pin_to else None
     previous = cpu_affinity.pin_driver(pid, pin_to) if pin_to else None
@@ -167,16 +170,23 @@ def _launch(
                 **persistent_context_options(from_options, no_viewport_default)
             )
             driver_defaults.mark(context)
+            if lease:
+                pro.attach_lease(lease, context, 'close')
             telemetry.attach(context, telemetry.start(from_options, telemetry_setting, passthrough), is_async=False)
             return sync_attach_vd(context, virtual_display), launch_os(from_options)
 
         identity = host_identity(from_options, canvas_noise)
         browser = playwright.firefox.launch(**from_options)
+        if lease:
+            pro.attach_lease(lease, browser, 'disconnected')
         attach_context_defaults(browser, no_viewport_default, launch_proxy=bool(from_options.get('proxy')))
         browser._camoucat_host_identity = identity
         browser._camoucat_passthrough = passthrough
         telemetry.attach(browser, telemetry.start(from_options, telemetry_setting, passthrough), is_async=False)
         return sync_attach_vd(browser, virtual_display), launch_os(from_options)
+    except Exception as error:
+        pro.launch_failed(lease, error)
+        raise
     finally:
         if pid:
             cpu_affinity.restore(pid, previous)
