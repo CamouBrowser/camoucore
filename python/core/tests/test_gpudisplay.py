@@ -119,6 +119,25 @@ class TestEnumeration:
     def test_no_dri_directory_is_no_gpus(self, tmp_path):
         assert enumerate_gpus(tmp_path) == []
 
+    def test_a_server_or_vm_without_a_gpu_is_no_gpus(self, tmp_path):
+        """A display-only adapter (ASPEED, QXL) has no render node, and virtio-gpu's is no PCI card's."""
+        (tmp_path / 'dev/dri').mkdir(parents=True)
+        (tmp_path / 'sys/class/drm').mkdir(parents=True)
+        bmc = _device(tmp_path, '0000:02:00.0', '0x1a03', '0x2000', 'ast')
+        (bmc / 'boot_vga').write_text('1\n')
+        _node(tmp_path, 'card0', bmc)
+        virtio = tmp_path / 'sys/devices/pci0000:00/0000:00:02.0/virtio0'
+        virtio.mkdir(parents=True)
+        _node(tmp_path, 'card1', virtio)
+        _node(tmp_path, 'renderD128', virtio)
+        assert enumerate_gpus(tmp_path) == []
+
+    def test_a_container_without_the_host_gpu_is_no_gpus(self, host):
+        """sysfs shows the host's cards in a container that was given none of their nodes."""
+        for node in (host / 'dev/dri').iterdir():
+            node.unlink()
+        assert enumerate_gpus(host) == []
+
     def test_bus_id_is_decimal_without_the_domain(self):
         assert NVIDIA.bus_id == 'PCI:1:0:0'
         assert AMD.bus_id == 'PCI:111:0:0'
@@ -135,7 +154,7 @@ class TestEnumeration:
 
 
 class TestHeadlessRenderNode:
-    """Which GPU a display-less headless launch draws with."""
+    """Which GPU a headless launch draws with."""
 
     @pytest.fixture(autouse=True)
     def _no_env(self, launcher, monkeypatch):
@@ -156,14 +175,22 @@ class TestHeadlessRenderNode:
         assert launcher.virtual_gpu.headless_render_node(None, [AMD]) == AMD.render_node
 
     def test_software_is_mesa(self, launcher, host):
-        assert launcher.virtual_gpu.headless_render_node('software', enumerate_gpus(host)) is None
+        assert launcher.virtual_gpu.headless_render_node('software', enumerate_gpus(host)) == ''
 
     def test_no_gpu_is_software(self, launcher):
         assert launcher.virtual_gpu.headless_render_node(None, []) is None
 
-    def test_several_gpus_and_no_boot_card_is_ambiguous(self, launcher):
-        with pytest.raises(AmbiguousGpuSelection, match="gpu='software'"):
-            launcher.virtual_gpu.headless_render_node(None, [NVIDIA, AMD])
+    def test_several_gpus_and_no_boot_card_warns_and_draws_in_software(self, launcher):
+        """An error took down multi-GPU servers whose headless launches had run in software."""
+        with pytest.warns(LeakWarning) as caught:
+            assert launcher.virtual_gpu.headless_render_node(None, [NVIDIA, AMD]) == ''
+        (warning,) = caught
+        for part in ('2 GPUs', launcher.virtual_gpu.gpu_env_var, "gpu='software'", str(NVIDIA), str(AMD)):
+            assert part in str(warning.message)
+
+    def test_a_name_matching_several_gpus_still_raises(self, launcher, host):
+        with pytest.raises(AmbiguousGpuSelection):
+            launcher.virtual_gpu.headless_render_node('amd', enumerate_gpus(host))
 
 
 class TestSelection:
