@@ -203,6 +203,31 @@ it("opens a database with the installed maxmind", async () => {
 	);
 	const reader = await g.geoipDeps.openDatabase(mmdb);
 	expect(reader.get("1.2.3.4")).toBeNull();
+
+	// The file is read once: later lookups, also ones under way at the same
+	// time, get the reader already built, until the file on disk changes.
+	const read = vi.spyOn(fs.promises, "readFile");
+	try {
+		const again = await Promise.all([
+			g.geoipDeps.openDatabase(mmdb),
+			g.geoipDeps.openDatabase(mmdb),
+		]);
+		expect(again[0]).toBe(reader);
+		expect(again[1]).toBe(reader);
+		expect(read).not.toHaveBeenCalled();
+
+		const later = new Date(Date.now() + 60_000);
+		fs.utimesSync(mmdb, later, later);
+		const [fresh, same] = await Promise.all([
+			g.geoipDeps.openDatabase(mmdb),
+			g.geoipDeps.openDatabase(mmdb),
+		]);
+		expect(fresh).not.toBe(reader);
+		expect(same).toBe(fresh);
+		expect(read).toHaveBeenCalledOnce();
+	} finally {
+		read.mockRestore();
+	}
 });
 
 function offline(): Promise<void> {
