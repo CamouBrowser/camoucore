@@ -159,8 +159,29 @@ export class Server<Options extends ServerOptions> {
 				type.launchServer(toCamelCaseDict(config)),
 			);
 			if (held) {
+				// A browser that goes away by itself still releases; a caller that
+				// closes the server gets a close() that resolves only once the
+				// release has gone out, so it may exit straight after. release()
+				// is called twice then, and answers both from one request.
 				const claimed = held;
-				server.on("close", () => void claimed.release());
+				const release = async () => {
+					try {
+						await claimed.release();
+					} catch {
+						// What holds it has already said why; the server is closed.
+					}
+				};
+				server.on("close", () => void release());
+				for (const stop of ["close", "kill"] as const) {
+					const stopServer = server[stop].bind(server);
+					server[stop] = async () => {
+						try {
+							await stopServer();
+						} finally {
+							await release();
+						}
+					};
+				}
 			}
 
 			if (virtualDisplay) {
