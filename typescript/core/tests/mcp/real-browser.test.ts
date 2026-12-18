@@ -37,6 +37,23 @@ const PAGES: Record<string, string> = {
 <iframe src="{other}/frame"></iframe>
 <a href="{other}/">Elsewhere</a>`,
 	"/frame": `<!doctype html><label>Card password <input type="password"></label>`,
+	// A widget as Turnstile's: a frame in a closed shadow root, whose button is
+	// in another. Firefox's snapshot reaches neither (Chromium's reaches both).
+	// A press tells the page.
+	"/widget": `<!doctype html><title>Widget</title><h1>Widget</h1><div id="host"></div>
+<script>
+const frame = document.createElement("iframe");
+frame.src = "/widget-frame";
+frame.style.cssText = "width: 300px; height: 65px; border: 0";
+document.getElementById("host").attachShadow({ mode: "closed" }).append(frame);
+addEventListener("message", (event) => { if (event.data === "pressed") document.title = "Pressed"; });
+</script>`,
+	"/widget-frame": `<!doctype html><body style="margin: 0"><div id="box"></div>
+<script>
+const root = document.getElementById("box").attachShadow({ mode: "closed" });
+root.innerHTML = '<button style="width: 300px; height: 65px">Verify</button>';
+root.querySelector("button").addEventListener("click", () => parent.postMessage("pressed", "*"));
+</script>`,
 	// A dashboard in a frame, drawn as React draws: a re-render swaps every node
 	// for an identical new one, and the bucket picker's list redraws its options
 	// whenever the pointer moves onto one, as Downshift-style lists do.
@@ -205,6 +222,23 @@ describe.runIf(
 		expect(await tool("session_close", { session_id })).toEqual({
 			closed: true,
 		});
+	});
+
+	it("clicks a point inside a frame in a closed shadow root, as the snapshot lists it", async () => {
+		const { session_id } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}widget` });
+		const { frames } = await tool("snapshot", { session_id });
+		const widget = frames.find(
+			(frame: { url: string }) => frame.url === `${url}widget-frame`,
+		);
+		expect(widget.box.width).toBe(300);
+		await tool("click_at", {
+			session_id,
+			x: widget.box.x + widget.box.width / 2,
+			y: widget.box.y + widget.box.height / 2,
+		});
+		expect((await tool("snapshot", { session_id })).title).toBe("Pressed");
+		await tool("session_close", { session_id });
 	});
 
 	it("reads one part of the page, and acts on the refs it gives", async () => {
