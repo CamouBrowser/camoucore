@@ -217,7 +217,7 @@
   },
   "farm_gpu": {
     "default": null,
-    "about": "Camoucat Pro (needs a Pro key; without one it raises ProNotLaunched): false renders WebGL, WebGPU and canvas on this machine's GPU instead of on the Pro render farm's.",
+    "about": "Camoucat Pro: false renders WebGL, WebGPU and canvas on this machine's GPU instead of on the Pro render farm's, and needs no key (a standard build always renders here).",
     "examples": [false]
   },
   "i_know_what_im_doing": {

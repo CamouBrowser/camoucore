@@ -1143,8 +1143,8 @@ def test_lease_options_need_a_pro_build(cloud, launch, pro_exe):
     (pro_exe.parent / "pro-build.json").unlink()
     with pytest.raises(ValueError, match="Camoucat Pro build"):
         launch(profile="p")
-    with pytest.raises(ValueError, match="Camoucat Pro build"):
-        launch(farm_gpu=False)
+    # This machine's own GPU is what a standard build always draws on.
+    assert pro.RENDER_LOCAL_PREF not in launch(farm_gpu=False)["firefox_user_prefs"]
 
 
 def test_the_lease_is_released_when_the_rest_of_the_launch_fails(cloud, launch, monkeypatch):

@@ -14,6 +14,7 @@ from camoucore.virtdisplay import VirtualDisplay
 from . import _humanize_playwright, driver_defaults, pro, telemetry
 from .defaults import with_defaults
 from .fingerprints import generate_context_fingerprint
+from .gpudisplay import GpuDisplay
 from .utils import (
     attach_context_defaults,
     attach_socks5_auth,
@@ -145,6 +146,10 @@ def _launch(
         # machine. Off, the host's own snapped count is reported, so reported
         # and measurable still agree -- the identity just loses that one draw.
         kwargs.setdefault('pin_cpu_cores', False)
+        # headless='virtual-gpu' draws on this machine's GPU, so a Pro lease
+        # asks for no farm GPU unless the caller said otherwise.
+        if isinstance(virtual_display, GpuDisplay):
+            kwargs.setdefault('farm_gpu', False)
         from_options = launch_options(headless=headless, debug=debug, **kwargs)
 
     # Playwright's default viewport deadlocks Juggler when the window is spoofed

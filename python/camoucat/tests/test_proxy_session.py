@@ -252,7 +252,7 @@ def test_your_own_proxy_is_never_replaced(api, launch):
 
 
 def test_profiles_still_need_a_pro_build(api, launch):
-    with pytest.raises(ValueError, match="profile, warm_plan and farm_gpu need a Camoucat Pro build"):
+    with pytest.raises(ValueError, match="profile, warm_plan and pool_profile need a Camoucat Pro build"):
         launch(profile="shop-1")
 
 

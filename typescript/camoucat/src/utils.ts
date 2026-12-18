@@ -1802,7 +1802,8 @@ export interface LaunchOptions {
 	managed?: boolean | Managed;
 	/** `false` renders WebGL, WebGPU and canvas on this machine's GPU instead of
 	 * on the Pro render farm's, and sets the Pro build's
-	 * camoufox.pro.render_local pref. */
+	 * camoufox.pro.render_local pref. A standard build always renders here, so
+	 * it needs no key. `headless: "virtual-gpu"` sets it. */
 	farm_gpu?: false;
 	/** Camoucat Pro's own pool warmer only: the pool profile ('prf_<uuid>') this
 	 * launch presents, so its lease draws on the GPU that profile is pinned to.
@@ -1813,16 +1814,35 @@ export interface LaunchOptions {
 }
 
 /**
+ * An identity Pro does not support on this machine (pro.identitySupported)
+ * launches all the same, with a warning, rendered here as a standard build
+ * renders it: its lease asks for no farm GPU.
+ */
+function renderHereUnlessSupported(
+	targetOs: string,
+	proRequest: pro.LeaseRequest,
+	firefoxUserPrefs: Record<string, unknown>,
+	iKnowWhatImDoing: boolean | undefined,
+): void {
+	if (pro.warnIdentityOs(targetOs, undefined, iKnowWhatImDoing)) return;
+	proRequest.gpu = false;
+	if (!(pro.RENDER_LOCAL_PREF in firefoxUserPrefs))
+		firefoxUserPrefs[pro.RENDER_LOCAL_PREF] = true;
+}
+
+/**
  * Builds the Playwright Firefox launch options for Camoucat.
  *
  * Accepts all Playwright Firefox launch options, along with the Camoucat ones
  * documented on {@link LaunchOptions}.
  *
  * Camoucat Pro has not opened yet: without a Camoucat Pro key (pro_key,
- * CAMOUCAT_PRO_KEY or `camoucat login`), profile, warm_plan, managed,
- * farm_gpu, pool_profile and a Pro build throw ProNotLaunched, before anything
- * is downloaded. A Pro identity presents this machine's OS, or Windows from
- * any machine.
+ * CAMOUCAT_PRO_KEY or `camoucat login`), profile, warm_plan, managed and
+ * pool_profile, and a Pro build, throw ProNotLaunched, before anything is
+ * downloaded (`managed: false` asks for nothing). `farm_gpu: false` needs no
+ * key: every launch can draw on this machine's GPU. Pro
+ * supports an identity of this machine's OS, or Windows from any machine; any
+ * other launches too, with a warning, rendered on this machine.
  */
 export async function launchOptions(
 	options: LaunchOptions = {},
@@ -2012,13 +2032,9 @@ async function buildLaunchOptions(
 	} else if (wire !== undefined && (leased || managed !== undefined)) {
 		proRequest.managed = wire;
 	}
-	// Rendering on this machine is what a standard build does: only a Pro build,
-	// or a launch against a Pro API, tells its lease so.
-	if (
-		farm_gpu === false &&
-		(proBuild || (pro.readEnv(pro.API_ENV) ?? "").trim())
-	)
-		proRequest.gpu = false;
+	// Rendering on this machine is what a standard build does: only a Pro
+	// build's lease is told so.
+	if (farm_gpu === false && leased) proRequest.gpu = false;
 	if (pool_profile != null) {
 		if (profile != null) {
 			throw new ValueError(
@@ -2030,24 +2046,19 @@ async function buildLaunchOptions(
 	if (Object.keys(proRequest).length && !leased) {
 		throw new ValueError(
 			proBuild
-				? `profile, warm_plan, managed and farm_gpu are lease options, and this launch carries its own ${pro.LEASE_FILE_ENV}.`
-				: `profile, warm_plan and farm_gpu need a ${PRODUCT.title} Pro build.`,
+				? `profile, warm_plan, managed and pool_profile are lease options, and this launch carries its own ${pro.LEASE_FILE_ENV}.`
+				: `profile, warm_plan and pool_profile need a ${PRODUCT.title} Pro build.`,
 		);
 	}
 	// What the lease adds to the environment, after every launch rule.
 	const proEnv: EnvVars = {};
 
 	if (leased) {
-		// The identity is one this machine may present (pro.checkIdentityOs): left
-		// open, it is drawn from those.
+		// Left to the draw, the identity's OS is one Pro supports here: this
+		// machine's, or Windows (pro.identityOses). Any other the caller names
+		// launches as on a standard build, with a warning, once it is drawn.
 		if (targetOsOption == null && cpu == null)
 			targetOsOption = pro.identityOses();
-		for (const name of typeof targetOsOption === "string"
-			? [targetOsOption]
-			: (targetOsOption ?? [])) {
-			checkValidOs(name);
-			pro.checkIdentityOs(OS_CODE[name]);
-		}
 		// Rendering here: the Pro build reads this pref to draw the identity on
 		// this machine's GPU rather than refuse a GPU it cannot draw.
 		if (farm_gpu === false && !(pro.RENDER_LOCAL_PREF in firefox_user_prefs))
@@ -2073,6 +2084,12 @@ async function buildLaunchOptions(
 					"fingerprint_preset or user_data_dir with it.",
 			);
 		}
+		renderHereUnlessSupported(
+			OS_CODE[targetOsOption],
+			proRequest,
+			firefox_user_prefs,
+			i_know_what_im_doing,
+		);
 		held.lease = await pro.acquire(
 			proBuild,
 			OS_CODE[targetOsOption],
@@ -2270,6 +2287,14 @@ async function buildLaunchOptions(
 		}
 	}
 
+	if (leased && !held.lease) {
+		renderHereUnlessSupported(
+			targetOs,
+			proRequest,
+			firefox_user_prefs,
+			i_know_what_im_doing,
+		);
+	}
 	if (leased && !held.lease && proRequest.gpu !== false && !block_webgl) {
 		// The farm draws only the GPUs it has, so the identity claims one of them, and the mint names
 		// it: the lease is drawn on that GPU, never on one the page's WebGL strings do not claim.

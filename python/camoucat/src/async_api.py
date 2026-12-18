@@ -17,6 +17,7 @@ from camoucore.virtdisplay import VirtualDisplay
 from . import _humanize_playwright, driver_defaults, pro, telemetry
 from .defaults import with_defaults
 from .fingerprints import generate_context_fingerprint
+from .gpudisplay import GpuDisplay
 from .utils import (
     async_attach_vd,
     attach_context_defaults,
@@ -145,6 +146,10 @@ async def _new_browser(
         canvas_noise = False if passthrough else kwargs.get('canvas_noise')
         # Opt-in; see the note in sync_api.NewBrowser.
         kwargs.setdefault('pin_cpu_cores', False)
+        # headless='virtual-gpu' draws on this machine's GPU, so a Pro lease
+        # asks for no farm GPU unless the caller said otherwise.
+        if isinstance(virtual_display, GpuDisplay):
+            kwargs.setdefault('farm_gpu', False)
         from_options = await asyncio.get_event_loop().run_in_executor(
             None,
             partial(launch_options, headless=headless, debug=debug, **kwargs),

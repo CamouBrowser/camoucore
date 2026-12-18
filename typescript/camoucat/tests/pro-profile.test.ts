@@ -1580,9 +1580,9 @@ describe.runIf(modelReady)("launchOptions with a lease's sections", () => {
 		await expect(launch({ profile: "p" })).rejects.toThrow(
 			/Camoucat Pro build/,
 		);
-		await expect(launch({ farm_gpu: false })).rejects.toThrow(
-			/Camoucat Pro build/,
-		);
+		// This machine's own GPU is what a stock build always draws on.
+		const options = await launch({ farm_gpu: false });
+		expect(pro.RENDER_LOCAL_PREF in options.firefoxUserPrefs).toBe(false);
 	});
 
 	it("releases the lease when the rest of the launch fails", async () => {

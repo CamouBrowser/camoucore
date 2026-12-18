@@ -1242,7 +1242,9 @@ def _launches_pro_build(executable: str) -> Optional[pro.ProBuild]:
 
 # The options that ask for Camoucat Pro, each with the value that asks for
 # nothing: no managed proxy (managed=False) is what every launch does.
-_PRO_OPTIONS = ('profile', 'warm_plan', 'managed', 'farm_gpu', 'pool_profile')
+# farm_gpu=False is not one of them: this machine's own GPU is what every
+# launch draws on, so it needs no key.
+_PRO_OPTIONS = ('profile', 'warm_plan', 'managed', 'pool_profile')
 
 
 def check_pro_options(options: Dict[str, Any], pro_key: Optional[str]) -> None:
@@ -1252,6 +1254,33 @@ def check_pro_options(options: Dict[str, Any], pro_key: Optional[str]) -> None:
         if value is not None and not (name == 'managed' and value is False):
             pro.require_key(name, pro_key)
             return
+
+
+def _lease_proxy(grants: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """The managed proxy a lease grants, or None."""
+    egress = grants.get("egress")
+    if not egress:
+        return None
+    return {
+        "server": egress["server"],
+        "username": egress["username"],
+        "password": egress["password"],
+        # The managed proxy refuses local destinations, so they go direct.
+        "bypass": "localhost,127.0.0.1,::1,*.local",
+    }
+
+
+def _render_here_unless_supported(
+    target_os: str, pro_request: Dict[str, Any], firefox_user_prefs: Dict[str, Any],
+    i_know_what_im_doing: Optional[bool],
+) -> None:
+    """An identity Pro does not support on this machine (pro.identity_supported)
+    launches all the same, with a warning, rendered here as a standard build
+    renders it: its lease asks for no farm GPU."""
+    if pro.warn_identity_os(target_os, i_know_what_im_doing=i_know_what_im_doing):
+        return
+    pro_request["gpu"] = False
+    firefox_user_prefs.setdefault(pro.RENDER_LOCAL_PREF, True)
 
 
 _OS_CODE = {"windows": "win", "macos": "mac", "linux": "lin"}
@@ -1548,7 +1577,8 @@ def launch_options(
         farm_gpu (Optional[bool]):
             False renders WebGL, WebGPU and canvas on this machine's GPU instead
             of on the Pro render farm's, and sets the Pro build's
-            camoufox.pro.render_local pref.
+            camoufox.pro.render_local pref. A standard build always renders
+            here, so it needs no key. headless='virtual-gpu' sets it.
         pool_profile (Optional[str]):
             Camoucat Pro's own pool warmer only: the pool profile ('prf_<uuid>')
             this launch presents, so its lease draws on the GPU that profile is
@@ -1597,15 +1627,16 @@ def launch_options(
             Additional Firefox launch options.
 
     Camoucat Pro has not opened yet: without a Camoucat Pro key (pro_key,
-    CAMOUCAT_PRO_KEY or `camoucat login`), profile, warm_plan, managed,
-    farm_gpu, pool_profile and a Pro build raise ProNotLaunched, before
-    anything is downloaded. A Pro identity presents this machine's OS, or
-    Windows from any machine.
+    CAMOUCAT_PRO_KEY or `camoucat login`), profile, warm_plan, managed and
+    pool_profile, and a Pro build, raise ProNotLaunched, before anything is
+    downloaded (managed=False asks for nothing). farm_gpu=False needs no key:
+    every launch can draw on this machine's GPU.
+    Pro supports an identity of this machine's OS, or Windows from any
+    machine; any other launches too, with a warning, rendered on this machine.
     """
     # Before anything is downloaded, written or leased.
     check_pro_options(
-        {'profile': profile, 'warm_plan': warm_plan, 'managed': managed, 'farm_gpu': farm_gpu,
-         'pool_profile': pool_profile},
+        {'profile': profile, 'warm_plan': warm_plan, 'managed': managed, 'pool_profile': pool_profile},
         pro_key,
     )
     if passthrough:
@@ -1700,9 +1731,9 @@ def launch_options(
             proxy_wire = wire
     elif wire is not None and (leased or managed is not None):
         pro_request["managed"] = wire
-    # Rendering on this machine is what a standard build does: only a Pro build,
-    # or a launch against a Pro API, tells its lease so.
-    if farm_gpu is False and (pro_build is not None or pro._env(pro.API_ENV)):
+    # Rendering on this machine is what a standard build does: only a Pro
+    # build's lease is told so.
+    if farm_gpu is False and leased:
         pro_request["gpu"] = False
     if pool_profile is not None:
         if profile is not None:
@@ -1710,23 +1741,20 @@ def launch_options(
         pro_request["pool_profile"] = pool_profile
     if pro_request and not leased:
         raise ValueError(
-            "profile, warm_plan, managed and farm_gpu are lease options, and this launch carries its own "
+            "profile, warm_plan, managed and pool_profile are lease options, and this launch carries its own "
             f"{pro.LEASE_FILE_ENV}."
             if pro_build
-            else "profile, warm_plan and farm_gpu need a Camoucat Pro build."
+            else "profile, warm_plan and pool_profile need a Camoucat Pro build."
         )
     # What the lease adds to the environment, after every launch rule.
     pro_env: Dict[str, str] = {}
 
     if leased:
-        # The identity's OS is this machine's, or Windows (pro.check_identity_os):
-        # asked for, it is checked now, before a lease is minted; left to the
-        # draw, it is drawn from those.
+        # Left to the draw, the identity's OS is one Pro supports here: this
+        # machine's, or Windows (pro.identity_oses). Any other the caller names
+        # launches as on a standard build, with a warning, once it is drawn.
         if os is None and cpu is None:
             os = pro.identity_oses()
-        for name in [os] if isinstance(os, str) else list(os or []):
-            check_valid_os(name)
-            pro.check_identity_os(_OS_CODE[name])
         if farm_gpu is False:
             # The Pro build draws on this machine's GPU, and says so to no one: a
             # caller's own value of the pref wins.
@@ -1756,6 +1784,7 @@ def launch_options(
             executable_path, browser_binary = Path(newer), newer
             pro_build = pro.read_build(build_file(browser_binary, "pro-build.json"))
     if profiled:
+        _render_here_unless_supported(_OS_CODE[os], pro_request, firefox_user_prefs, i_know_what_im_doing)
         _HELD.lease = pro.acquire(pro_build, _OS_CODE[os], pro_key, pro_request)
         from .pro_profile import open_profile
 
@@ -1782,10 +1811,18 @@ def launch_options(
 
     if passthrough:
         if leased:
-            raise ValueError(
-                'passthrough=True needs a standard build: a Camoucat Pro build launches with the identity '
-                'its lease grants.'
-            )
+            # A Pro build starts with a lease, so a passthrough launch takes one
+            # for this machine's own OS, rendered here: the page sees this machine.
+            if profile is not None or pool_profile is not None:
+                raise ValueError(
+                    'passthrough=True presents this machine, and a profile presents its own identity: '
+                    'pass one of them.'
+                )
+            pro_request["gpu"] = False
+            firefox_user_prefs.setdefault(pro.RENDER_LOCAL_PREF, True)
+            _HELD.lease = pro.acquire(pro_build, pro.host_os_code(), pro_key, pro_request)
+            env[pro.LEASE_FILE_ENV] = str(_HELD.lease.path)
+            proxy = _lease_proxy(_HELD.lease.grants) or proxy
         return _passthrough_options(
             browser_binary=browser_binary, executable_path=executable_path, proxy_wire=proxy_wire,
             pro_key=pro_key, proxy=proxy, proxy_dns=proxy_dns,
@@ -1925,6 +1962,8 @@ def launch_options(
             config['window.devicePixelRatio'] = drawn_dpr
             coherence.repair_device_pixel_ratio(config, target_os, caller_scale if caller_scale > 0 else None)
 
+    if leased and _HELD.lease is None:
+        _render_here_unless_supported(target_os, pro_request, firefox_user_prefs, i_know_what_im_doing)
     if leased and _HELD.lease is None and pro_request.get("gpu") is not False and not block_webgl:
         # The farm draws only the GPUs it has, so the identity claims one of them, and the mint names
         # it: the lease is drawn on that GPU, never on one the page's WebGL strings do not claim.
@@ -1948,13 +1987,7 @@ def launch_options(
         pro_env[pro.LEASE_FILE_ENV] = str(lease.path)
         grants = lease.grants
         if grants.get("egress"):
-            proxy = {
-                "server": grants["egress"]["server"],
-                "username": grants["egress"]["username"],
-                "password": grants["egress"]["password"],
-                # The managed proxy refuses local destinations, so they go direct.
-                "bypass": "localhost,127.0.0.1,::1,*.local",
-            }
+            proxy = _lease_proxy(grants)
             if geoip is None:
                 geoip = grants["egress"].get("exit_ip") or True
         # A profile's bundle leaves timezone and locale to the exit it runs behind.

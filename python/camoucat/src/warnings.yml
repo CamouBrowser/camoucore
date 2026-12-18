@@ -83,3 +83,8 @@ virtual_display_deprecated: >-
     and will be removed in a future release. Pass `headless=True` instead: this browser build draws
     on the host's GPU there, if it has one, and looks to a page like a normal window, with no Xvfb or Xorg to install.
     `gpu=` still names the card.
+
+pro_cross_os: >-
+    Camoucat Pro does not support a {identity} identity on this {host} machine: it renders as this machine
+    does, with no Pro rendering for {identity} and no render farm, as a standard build would launch it.
+    Pro supports this machine's own OS and Windows.

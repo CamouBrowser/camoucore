@@ -45,6 +45,7 @@ import { OS_NAME, userConfigDir } from "./paths.js";
 import { PRODUCT } from "./product.js";
 import type { ProxySession } from "./proxy_session.js";
 import { ValueError } from "./pycompat.js";
+import { LeakWarning, warningText } from "./warnings.js";
 
 /** The variables below are named under the launcher's name (CAMOUCAT_PRO_API)
  * and read through readEnv, which falls back to its old names (CAMOUFOX_PRO_API). */
@@ -296,12 +297,12 @@ export function requireKey(what: string, explicit?: string | null): void {
 
 /** The Pro launch options, each with what it is called in a refusal, in the
  * order they are checked. A value that asks for nothing (undefined, null, and
- * `managed: false`) is not asking for Pro. */
+ * `managed: false`) is not asking for Pro. `farm_gpu: false` is not one of
+ * them: this machine's own GPU is what every launch draws on. */
 const PRO_OPTIONS: readonly string[] = [
 	"profile",
 	"warm_plan",
 	"managed",
-	"farm_gpu",
 	"pool_profile",
 ];
 
@@ -317,7 +318,7 @@ export function checkProOptions(
 	if (asked) requireKey(asked, explicit);
 }
 
-// ── which identity this machine may present ─────────────────────────────────
+// ── which identities Pro supports on this machine────────────────────────────────
 
 const OS_TITLE: Record<string, string> = {
 	win: "Windows",
@@ -325,27 +326,47 @@ const OS_TITLE: Record<string, string> = {
 	lin: "Linux",
 };
 
-/**
- * Refuse a Pro identity this machine cannot present: an identity's OS is the
- * host's, except a Windows identity, which any machine may present.
- */
-export function checkIdentityOs(
-	targetOs: "win" | "mac" | "lin",
-	hostOs: "win" | "mac" | "lin" = OS_NAME,
-): void {
-	if (targetOs === hostOs || targetOs === "win") return;
-	throw new ValueError(
-		`A ${OS_TITLE[targetOs]} identity cannot be presented from this ${OS_TITLE[hostOs]} machine ` +
-			`with ${PRODUCT.title} Pro: an identity's OS must be this machine's, except a Windows ` +
-			"identity, which any machine may present.",
-	);
-}
-
-/** The identity OSes (`os` option names) this machine may present with Pro, its own first. */
+/** The identity OSes (`os` option names) Pro supports on this machine: its
+ * own, first, and Windows. A Pro launch that leaves `os` out draws from these. */
 export function identityOses(
 	hostOs: "win" | "mac" | "lin" = OS_NAME,
 ): string[] {
 	return [...new Set([TARGET_OS[hostOs], "windows"])];
+}
+
+/**
+ * Whether Pro supports an identity of `targetOs` on this machine: its own OS,
+ * which it renders as that OS does, or Windows, which Pro draws on any
+ * machine. Any other still launches, as it does on a standard build
+ * (warnIdentityOs), rendered here.
+ */
+export function identitySupported(
+	targetOs: string,
+	hostOs: "win" | "mac" | "lin" = OS_NAME,
+): boolean {
+	return targetOs === hostOs || targetOs === "win";
+}
+
+/**
+ * Warn (LeakWarning) when Pro does not support an identity of `targetOs` on
+ * this machine, and return whether it does. An unsupported identity is
+ * launched all the same, with this machine's rendering, as a standard build
+ * launches it.
+ */
+export function warnIdentityOs(
+	targetOs: string,
+	hostOs: "win" | "mac" | "lin" = OS_NAME,
+	iKnowWhatImDoing?: boolean,
+): boolean {
+	if (identitySupported(targetOs, hostOs)) return true;
+	LeakWarning.warn(
+		warningText("pro_cross_os", {
+			identity: OS_TITLE[targetOs] ?? targetOs,
+			host: OS_TITLE[hostOs] ?? hostOs,
+		}),
+		iKnowWhatImDoing,
+	);
+	return false;
 }
 
 export function masked(key: string): string {
@@ -1197,7 +1218,6 @@ export async function acquire(
 	key?: string | null,
 	request: LeaseRequest = {},
 ): Promise<Lease> {
-	checkIdentityOs(targetOs as "win" | "mac" | "lin");
 	const resolved = resolveKey(key);
 	cleanStaleLeases();
 	return Lease.acquire(build, TARGET_OS[targetOs], resolved, request);

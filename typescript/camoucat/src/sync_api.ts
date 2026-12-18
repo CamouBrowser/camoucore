@@ -27,6 +27,7 @@ import type { VirtualDisplay } from "../../core/src/virtdisplay.js";
 import { attach } from "./_humanize_playwright.js";
 import { attachDriverDefaults } from "./driver_defaults.js";
 import { generateContextFingerprint } from "./fingerprints.js";
+import { GpuDisplay } from "./gpudisplay.js";
 import { normalize } from "./humanize.js";
 import { attachLease, claim, launchFailed, type ProSession } from "./pro.js";
 import {
@@ -141,6 +142,9 @@ export async function NewBrowser(
 			// needs a launch lock, and does nothing on macOS. Off, the host's own
 			// snapped count is reported, so reported and measurable still agree.
 			kwargs.pin_cpu_cores ??= false;
+			// headless: "virtual-gpu" draws on this machine's GPU, so a Pro lease
+			// asks for no farm GPU unless the caller said otherwise.
+			if (virtualDisplay instanceof GpuDisplay) kwargs.farm_gpu ??= false;
 			fromOptions = await launchOptions({
 				...kwargs,
 				headless: headlessBool,

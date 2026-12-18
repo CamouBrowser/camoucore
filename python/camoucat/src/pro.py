@@ -284,25 +284,43 @@ def host_os_code() -> str:
 
 
 def identity_oses(host: Optional[str] = None) -> List[str]:
-    """The identity OSes (as `os` takes them) a Pro launch on this machine may present."""
+    """The identity OSes (as `os` takes them) Pro supports on this machine: its
+    own, and Windows. A Pro launch that leaves `os` out draws from these."""
     host = host or host_os_code()
     return list(dict.fromkeys([TARGET_OS[host], "windows"]))
 
 
-def check_identity_os(target_os: str, host: Optional[str] = None) -> None:
+def identity_supported(target_os: str, host: Optional[str] = None) -> bool:
     """
-    A Pro identity presents this machine's own OS, which it renders as that OS
-    does, or Windows, which Pro draws on any machine. Raise ValueError for any
-    other: a Linux identity on a Mac, or a macOS one on Linux, is refused here
-    rather than shown with another OS's rendering.
+    Whether Pro supports an identity of `target_os` ('win', 'mac', 'lin') on
+    this machine: its own OS, which it renders as that OS does, or Windows,
+    which Pro draws on any machine. Any other still launches, as it does on a
+    standard build (warn_identity_os), rendered here.
     """
     host = host or host_os_code()
-    if target_os != host and target_os != "win":
-        raise ValueError(
-            f"A {_OS_TITLE.get(target_os, target_os)} identity cannot be presented from this "
-            f"{_OS_TITLE.get(host, host)} machine with {PRODUCT.title} Pro: an identity's OS must be "
-            "this machine's, except a Windows identity, which any machine may present."
-        )
+    return target_os in (host, "win")
+
+
+def warn_identity_os(
+    target_os: str, host: Optional[str] = None, i_know_what_im_doing: Optional[bool] = None
+) -> bool:
+    """
+    Warn (LeakWarning) when Pro does not support an identity of `target_os` on
+    this machine, and return whether it does. An unsupported identity is launched
+    all the same, with this machine's rendering, as a standard build launches it.
+    """
+    host = host or host_os_code()
+    if identity_supported(target_os, host):
+        return True
+    from ._warnings import WARNINGS_DATA, LeakWarning
+
+    LeakWarning.warn(
+        WARNINGS_DATA["pro_cross_os"].format(
+            identity=_OS_TITLE.get(target_os, target_os), host=_OS_TITLE.get(host, host)
+        ),
+        i_know_what_im_doing,
+    )
+    return False
 
 
 def masked(key: str) -> str:
@@ -889,7 +907,6 @@ def acquire(
     build: ProBuild, target_os: str, key: Optional[str] = None, request: Optional[Dict[str, Any]] = None
 ) -> Lease:
     """Mint a lease for a Pro build about to launch an identity of `target_os` ('win', 'mac', 'lin')."""
-    check_identity_os(target_os)
     resolved = resolve_key(key)
     clean_stale_leases()
     return Lease(build, TARGET_OS[target_os], resolved, request)

@@ -2,8 +2,10 @@
 Camoucat Pro before it opens: every Pro option, a Pro build and the Pro
 commands need a Pro key, and without one they stop with the waitlist message,
 before anything is downloaded or asked of an API. A launch that asks for
-nothing Pro reads no key and calls no one. A Pro identity presents this
-machine's OS, or Windows from any machine.
+nothing Pro reads no key and calls no one, and farm_gpu=False (this
+machine's own GPU) asks for nothing Pro. Pro supports an identity of this
+machine's OS, or Windows from any machine; any other launches all the same,
+with a warning, rendered here as a standard build renders it.
 """
 
 import json
@@ -14,16 +16,18 @@ from click.testing import CliRunner
 
 from camoucore.camoucat import pro, utils
 from camoucore.camoucat import __main__ as cli
+from camoucore.camoucat._warnings import LeakWarning
 from camoucore.camoucat.exceptions import ProNotLaunched
 from test_pro import KEY, api, build, launch, pro_build  # noqa: F401 - fixtures
 
 WAITLIST = "We will be launching soon! Please join the waitlist here: camoubrowser.com"
 
+POOL_PROFILE = "prf_00000000-0000-0000-0000-000000000000"
+
 PRO_OPTIONS = {
     "profile": "shop-account-1",
     "warm_plan": "standard",
     "managed": True,
-    "farm_gpu": False,
     "pool_profile": "prf_00000000-0000-0000-0000-000000000000",
 }
 
@@ -45,6 +49,13 @@ def test_each_pro_option_without_a_key_names_itself_and_the_waitlist(api, build,
 
 def test_no_managed_proxy_asks_for_nothing(api, build, monkeypatch):  # noqa: F811
     launch(build, monkeypatch, managed=False)
+    assert api.requests == []
+
+
+def test_rendering_on_this_machines_gpu_needs_no_key(api, build, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(pro, "resolve_key", lambda *_: pytest.fail("farm_gpu=False read a key"))
+    options = launch(build, monkeypatch, farm_gpu=False)
+    assert pro.RENDER_LOCAL_PREF not in options["firefox_user_prefs"]
     assert api.requests == []
 
 
@@ -137,21 +148,34 @@ def test_every_call_sends_camoucat_as_its_user_agent(monkeypatch):
 
 # ── the identity's OS ────────────────────────────────────────────────────────
 
-ALLOWED = {
+SUPPORTED = {
     "lin": {"lin", "win"},
     "mac": {"mac", "win"},
     "win": {"win"},
 }
 
 
-@pytest.mark.parametrize("host", ALLOWED)
+def keyed_launch(pro_build, monkeypatch, host, **kwargs):  # noqa: F811
+    monkeypatch.setenv(pro.KEY_ENV, KEY)
+    monkeypatch.setattr(pro, "HOST_OS", host)
+    monkeypatch.setattr(utils, "get_env_vars", lambda *a, **k: {})
+    monkeypatch.setattr(utils, "resolve_verstr", lambda *a: "156.0.1-beta.32")
+    return utils.launch_options(executable_path=pro_build, headless=True, **kwargs)
+
+
+@pytest.mark.parametrize("host", SUPPORTED)
 @pytest.mark.parametrize("identity", ["lin", "mac", "win"])
-def test_an_identity_presents_this_machines_os_or_windows(host, identity):
-    if identity in ALLOWED[host]:
-        pro.check_identity_os(identity, host)
+def test_pro_supports_this_machines_os_or_windows_and_warns_for_any_other(host, identity, recwarn):
+    supported = identity in SUPPORTED[host]
+    assert pro.identity_supported(identity, host) is supported
+    assert pro.warn_identity_os(identity, host) is supported
+    leaks = [w for w in recwarn if issubclass(w.category, LeakWarning)]
+    if supported:
+        assert leaks == []
     else:
-        with pytest.raises(ValueError, match="except a Windows identity, which any machine may present"):
-            pro.check_identity_os(identity, host)
+        (leak,) = leaks
+        assert "Camoucat Pro does not support" in str(leak.message)
+        assert "no render farm" in str(leak.message)
 
 
 def test_a_mac_draws_its_own_os_or_windows():
@@ -159,33 +183,56 @@ def test_a_mac_draws_its_own_os_or_windows():
     assert pro.identity_oses("win") == ["windows"]
 
 
-def test_a_cross_os_identity_is_refused_before_any_mint(api, pro_build, monkeypatch):  # noqa: F811
-    monkeypatch.setenv(pro.KEY_ENV, KEY)
-    monkeypatch.setattr(pro, "HOST_OS", "linux")
-    with pytest.raises(ValueError, match="A macOS identity cannot be presented from this Linux machine"):
-        utils.launch_options(executable_path=pro_build, os="macos", headless=True)
-    assert api.requests == []
+@pytest.mark.parametrize("host, identity", [("linux", "macos"), ("macos", "linux"), ("windows", "macos")])
+def test_a_cross_os_identity_launches_with_a_warning_rendered_here(api, pro_build, monkeypatch, host, identity):  # noqa: F811
+    with pytest.warns(LeakWarning, match="Camoucat Pro does not support"):
+        options = keyed_launch(pro_build, monkeypatch, host, os=identity)
+    (mint,) = api.calls("/api/v1/leases")
+    assert mint["body"]["os"] == identity
+    # No farm: drawn here, as a standard build draws it, with a standard build's canvas noise.
+    assert mint["body"]["gpu"] is False
+    assert options["firefox_user_prefs"][pro.RENDER_LOCAL_PREF] is True
+    assert pro.RENDER_FILE_ENV not in options["env"]
 
 
-def test_a_mac_launches_its_own_macos_identity(api, pro_build, monkeypatch):  # noqa: F811
-    monkeypatch.setenv(pro.KEY_ENV, KEY)
-    monkeypatch.setattr(pro, "HOST_OS", "macos")
-    launch_macos = dict(os="macos", farm_gpu=False)
-    monkeypatch.setattr(utils, "get_env_vars", lambda *a, **k: {})
-    monkeypatch.setattr(utils, "resolve_verstr", lambda *a: "156.0.1-beta.32")
-    utils.launch_options(executable_path=pro_build, headless=True, i_know_what_im_doing=True, **launch_macos)
+def test_a_cross_os_warning_is_silenced_like_any_leak_warning(api, pro_build, monkeypatch, recwarn):  # noqa: F811
+    keyed_launch(pro_build, monkeypatch, "linux", os="macos", i_know_what_im_doing=True)
+    assert not [w for w in recwarn if "Camoucat Pro does not support" in str(w.message)]
+
+
+def test_a_windows_identity_from_linux_is_supported_and_silent(api, pro_build, monkeypatch, recwarn):  # noqa: F811
+    keyed_launch(pro_build, monkeypatch, "linux", os="windows", farm_gpu=False, i_know_what_im_doing=True)
+    assert not [w for w in recwarn if "Camoucat Pro does not support" in str(w.message)]
+
+
+def test_a_mac_launches_its_own_macos_identity(api, pro_build, monkeypatch, recwarn):  # noqa: F811
+    keyed_launch(pro_build, monkeypatch, "macos", os="macos", farm_gpu=False, i_know_what_im_doing=True)
     (mint,) = api.calls("/api/v1/leases")
     assert mint["body"]["os"] == "macos" and mint["body"]["gpu"] is False
+    assert not [w for w in recwarn if "Camoucat Pro does not support" in str(w.message)]
 
 
-def test_an_unnamed_os_is_drawn_from_the_ones_this_machine_may_present(api, pro_build, monkeypatch):  # noqa: F811
-    monkeypatch.setenv(pro.KEY_ENV, KEY)
-    monkeypatch.setattr(pro, "HOST_OS", "linux")
-    monkeypatch.setattr(utils, "get_env_vars", lambda *a, **k: {})
-    monkeypatch.setattr(utils, "resolve_verstr", lambda *a: "156.0.1-beta.32")
+def test_an_unnamed_os_is_drawn_from_the_ones_pro_supports_here(api, pro_build, monkeypatch):  # noqa: F811
     for _ in range(6):
-        utils.launch_options(executable_path=pro_build, headless=True, farm_gpu=False, i_know_what_im_doing=True)
+        keyed_launch(pro_build, monkeypatch, "linux", farm_gpu=False, i_know_what_im_doing=True)
     assert {call["body"]["os"] for call in api.calls("/api/v1/leases")} <= {"linux", "windows"}
+
+
+# ── passthrough ──────────────────────────────────────────────────────────────
+
+
+def test_passthrough_works_on_a_pro_build_with_a_lease_for_this_machine(api, pro_build, monkeypatch):  # noqa: F811
+    options = keyed_launch(pro_build, monkeypatch, "linux", passthrough=True, i_know_what_im_doing=True)
+    (mint,) = api.calls("/api/v1/leases")
+    assert mint["body"]["os"] == "linux" and mint["body"]["gpu"] is False
+    assert options["env"][pro.LEASE_FILE_ENV]
+    assert options["firefox_user_prefs"][pro.RENDER_LOCAL_PREF] is True
+
+
+def test_passthrough_and_a_profile_are_two_identities(api, pro_build, monkeypatch):  # noqa: F811
+    with pytest.raises(ValueError, match="passthrough=True presents this machine"):
+        keyed_launch(pro_build, monkeypatch, "linux", passthrough=True, pool_profile=POOL_PROFILE)
+    assert api.calls("/api/v1/leases") == []
 
 
 # ── rendering on this machine ────────────────────────────────────────────────

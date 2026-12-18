@@ -2,8 +2,11 @@
  * Camoucat Pro before it opens: every Pro option and a Pro build need a Pro
  * key, and without one they stop with the waitlist message, before anything is
  * downloaded or asked of an API. A launch that asks for nothing Pro reads no
- * key and calls no one. A Pro identity presents this machine's OS, or Windows
- * from any machine. Twin of python/camoucat/tests/test_pro_gate.py.
+ * key and calls no one, and `farm_gpu: false` (this machine's own GPU) asks
+ * for nothing Pro. Pro supports an identity of this machine's OS, or Windows
+ * from any machine; any other launches all the same, with a warning, rendered
+ * here as a standard build renders it. Twin of
+ * python/camoucat/tests/test_pro_gate.py.
  */
 import * as fs from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -29,6 +32,8 @@ import {
 } from "./launch-host.js";
 import { BUILD_HASH, FakeApi, KEY } from "./pro-api.js";
 
+const { recordWarnings } = await import("../src/warnings.js");
+
 const pro = await import("../src/pro.js");
 const { ProNotLaunched, CamoucatNotInstalled } = await import(
 	"../src/exceptions.js"
@@ -43,7 +48,6 @@ const PRO_OPTIONS: Record<string, unknown> = {
 	profile: "shop-account-1",
 	warm_plan: "standard",
 	managed: true,
-	farm_gpu: false,
 	pool_profile: "prf_00000000-0000-0000-0000-000000000000",
 };
 
@@ -173,6 +177,18 @@ it.runIf(modelReady)("no managed proxy asks for nothing", async () => {
 	expect(api.requests).toEqual([]);
 });
 
+it.runIf(modelReady)(
+	"rendering on this machine's GPU needs no key",
+	async () => {
+		// A stored key others can read is refused when it is read: this launch
+		// never gets that far.
+		fs.chmodSync(pro.storeKey(KEY), 0o644);
+		const options = await launch(build(false), { farm_gpu: false });
+		expect(pro.RENDER_LOCAL_PREF in options.firefoxUserPrefs).toBe(false);
+		expect(api.requests).toEqual([]);
+	},
+);
+
 it("a Pro build without a key names the build and the waitlist", async () => {
 	const exe = build(true);
 	const refused = await launch(exe).catch((e: unknown) => e);
@@ -274,20 +290,29 @@ it("starts the device flow as camoucat", async () => {
 
 // ── the identity's OS ───────────────────────────────────────────────────────
 
-const ALLOWED: Record<string, string[]> = {
+const SUPPORTED: Record<string, string[]> = {
 	lin: ["lin", "win"],
 	mac: ["mac", "win"],
 	win: ["win"],
 };
 
-describe.each(Object.keys(ALLOWED))("on a %s host", (host) => {
-	it.each(["lin", "mac", "win"])("a %s identity", (identity) => {
-		const check = () => pro.checkIdentityOs(identity as any, host as any);
-		if (ALLOWED[host].includes(identity)) expect(check).not.toThrow();
-		else
-			expect(check).toThrow(
-				"except a Windows identity, which any machine may present",
-			);
+const UNSUPPORTED = "Camoucat Pro does not support";
+
+describe.each(Object.keys(SUPPORTED))("on a %s host", (host) => {
+	it.each(["lin", "mac", "win"])("a %s identity", async (identity) => {
+		const supported = SUPPORTED[host].includes(identity);
+		expect(pro.identitySupported(identity, host as any)).toBe(supported);
+		const { result, warnings } = await recordWarnings(() =>
+			pro.warnIdentityOs(identity, host as any),
+		);
+		expect(result).toBe(supported);
+		const leaks = warnings.filter((w) => w.category === "LeakWarning");
+		if (supported) expect(leaks).toEqual([]);
+		else {
+			expect(leaks).toHaveLength(1);
+			expect(leaks[0].message).toContain(UNSUPPORTED);
+			expect(leaks[0].message).toContain("no render farm");
+		}
 	});
 });
 
@@ -297,19 +322,53 @@ it("a machine draws its own OS or Windows", () => {
 	expect(pro.identityOses("win")).toEqual(["windows"]);
 });
 
-it.runIf(OS_NAME === "lin")(
-	"a cross-OS identity is refused before any mint",
+it.runIf(modelReady && OS_NAME === "lin")(
+	"a cross-OS identity launches with a warning, rendered here",
 	async () => {
 		process.env.CAMOUCAT_PRO_KEY = KEY;
-		await expect(launch(build(true), { os: "macos" })).rejects.toThrow(
-			"A macOS identity cannot be presented from this Linux machine",
+		stubHost();
+		const { result, error, warnings } = await recordWarnings(() =>
+			utils.launchOptions({
+				env: { HOME },
+				executable_path: build(true),
+				os: "macos",
+				headless: true,
+				i_know_what_im_doing: false,
+			}),
 		);
-		expect(api.requests).toEqual([]);
+		expect(error).toBeUndefined();
+		expect(warnings.some((w) => w.message.includes(UNSUPPORTED))).toBe(true);
+		const [mint] = api.calls("/api/v1/leases");
+		expect(mint.body.os).toBe("macos");
+		// No farm: drawn here, as a standard build draws it.
+		expect(mint.body.gpu).toBe(false);
+		const options = result as Record<string, any>;
+		expect(options.firefoxUserPrefs[pro.RENDER_LOCAL_PREF]).toBe(true);
+		expect(pro.RENDER_FILE_ENV in options.env).toBe(false);
 	},
 );
 
 it.runIf(modelReady && OS_NAME === "lin")(
-	"an unnamed OS is drawn from the ones this machine may present",
+	"a cross-OS warning is silenced like any leak warning",
+	async () => {
+		process.env.CAMOUCAT_PRO_KEY = KEY;
+		stubHost();
+		const { error, warnings } = await recordWarnings(() =>
+			utils.launchOptions({
+				env: { HOME },
+				executable_path: build(true),
+				os: "macos",
+				headless: true,
+				i_know_what_im_doing: true,
+			}),
+		);
+		expect(error).toBeUndefined();
+		expect(warnings.some((w) => w.message.includes(UNSUPPORTED))).toBe(false);
+	},
+);
+
+it.runIf(modelReady && OS_NAME === "lin")(
+	"an unnamed OS is drawn from the ones Pro supports here",
 	async () => {
 		process.env.CAMOUCAT_PRO_KEY = KEY;
 		for (let i = 0; i < 6; i++) {
