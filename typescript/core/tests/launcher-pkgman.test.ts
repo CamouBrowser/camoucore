@@ -181,6 +181,10 @@ describe.each(ENGINES)("%s", (name, engine) => {
 			expect(match?.groups?.version).toBe("152.0.4");
 			expect(match?.groups?.build).toBe("beta.28");
 			expect(pattern.exec(`${name}-152.0.4-beta.28-win.x86_64.zip`)).toBeNull();
+			// A release's checksum beside each package is not a package.
+			expect(
+				pattern.exec(`${name}-152.0.4-beta.28-lin.x86_64.zip.sha256`),
+			).toBeNull();
 		});
 
 		it("applies the stable channel's build floor", () => {
