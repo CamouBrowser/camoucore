@@ -286,8 +286,8 @@ def sample_webgl_for_screen(
     Software rasterisers cost fidelity -- real users do run without working
     drivers -- but "no consumer machine reports llvmpipe" is a live, standard
     check on a string every fingerprint script reads (sundial, 2026-09-14).
-    A host that really renders in software claims its renderer instead
-    (plan_rendering).
+    An identity on the host's OS that names no GPU is never drawn here: the
+    browser reports its own renderer, software or not (utils.plan_rendering).
     """
     def fits(result: Any, software: bool) -> bool:
         renderer = result.value['renderer']

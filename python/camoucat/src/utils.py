@@ -71,7 +71,7 @@ from .pkgman import (
 )
 from .gpudisplay import GPU_PREFS, GpuDisplay, headless_render_node, select_gpu
 from ._warnings import WARNINGS_DATA, FallbackWarning, LeakWarning, _warn_from_caller
-from .host_rendering import Gpu, add_canvas_placeholder, has_canvas_placeholder, host_gpu, set_webgpu
+from .host_rendering import Gpu, add_canvas_placeholder, has_canvas_placeholder, set_webgpu
 from .webgl import firefox_gpus, sample_webgl_for_screen, webgl_for_gpu
 
 
@@ -996,78 +996,63 @@ def plan_rendering(
     target_os: str,
     canvas_noise: Optional[bool],
     named_gpu: Optional[Gpu],
-    webgl_disabled: bool,
-    probe: Callable[[], Optional[Gpu]],
-) -> Tuple[bool, Optional[Gpu]]:
-    """Whether the canvas is covered, and the host GPU the identity claims.
+) -> Tuple[bool, bool]:
+    """Whether the canvas is covered, and whether the identity's GPU is native.
 
-    The canvas renders on the host, so the identity claims what Firefox reports
-    there when it can: on the host's OS, a GPU or software renderer fpgen has
-    recorded there, with no GPU named or that same one named. With WebGL off no
-    GPU is claimed. Any other identity contradicts the pixels, so the canvas is
-    covered unless the caller chose canvas_noise=False.
+    The canvas and WebGL render on the host. An identity on the host's OS that
+    names no GPU claims none: the browser reports its own GPU and WebGL
+    parameters, which match its pixels by construction, and nothing is read
+    or written for them (native). Any other identity contradicts the pixels,
+    so its canvas is covered unless the caller chose canvas_noise=False; a GPU
+    named on the host's OS is not checked against the host's, so it is covered
+    too. canvas_noise=True covers every canvas and draws a GPU.
     """
     if canvas_noise:
-        return True, None
-    if target_os == _host_os_key():
-        try:
-            host = None if webgl_disabled else probe()
-        except (TimeoutError, RuntimeError):
-            # A named GPU needs no probe to be claimed, only to be left uncovered.
-            if named_gpu is None:
-                raise
-            host = None
-        if host is None and named_gpu is None:
-            return False, None
-        if host in firefox_gpus(target_os) and named_gpu in (None, host):
-            return False, host
-    return canvas_noise is None, None
+        return True, False
+    if target_os == _host_os_key() and named_gpu is None:
+        return False, True
+    return canvas_noise is None, False
 
 
-def host_identity(from_options: Dict[str, Any], canvas_noise: Optional[bool]) -> Optional[Tuple[str, Optional[Gpu]]]:
-    """For a launch without the canvas placeholder, the machine its contexts must
-    claim: the host's OS, and the host GPU it claims (plan_rendering). Only for
+def host_identity(from_options: Dict[str, Any], canvas_noise: Optional[bool]) -> Optional[str]:
+    """For a launch without the canvas placeholder, the OS its contexts must
+    claim: the host's, with the browser's own GPU (plan_rendering). Only for
     the default canvas_noise=None; a caller who chose it, or built the options,
-    keeps their contexts as they ask. Read before the launch, so a failed probe
-    leaves no browser behind."""
+    keeps their contexts as they ask."""
     prefs = from_options.get('firefox_user_prefs', {})
     if canvas_noise is not None or has_canvas_placeholder(prefs):
         return None
     # Without the placeholder, the launch claimed the host's OS and no named GPU.
-    host_os = _host_os_key()
-    covered, gpu = plan_rendering(
-        host_os, None, None, bool(prefs.get('webgl.disabled')),
-        lambda: host_gpu(from_options['executable_path'], from_options['headless'], from_options['env'], prefs),
-    )
-    return None if covered else (host_os, gpu)
+    return _host_os_key()
 
 
 def context_identity(
     browser: Any, os: Optional[str], preset: Optional[Dict[str, Any]]
-) -> Tuple[Optional[str], Optional[Tuple[str, str]]]:
-    """The OS and GPU a new context on `browser` claims (None: drawn).
+) -> Tuple[Optional[str], bool]:
+    """The OS a new context on `browser` claims (None: drawn), and whether it
+    keeps the browser's own GPU (no GPU drawn or claimed for it).
 
-    On a browser without the canvas placeholder they are the host's, since the
-    canvas renders there; asking for anything else raises.
+    On a browser without the canvas placeholder they are the host's OS and
+    GPU, since the canvas renders there; asking for another OS, or a preset
+    that names a GPU, raises.
     """
-    host_identity = vars(browser).get('_camoucat_host_identity')
-    if host_identity is None:
-        return os, None
-    host_os, gpu = host_identity
+    host_os = vars(browser).get('_camoucat_host_identity')
+    if host_os is None:
+        return os, False
     host_name = OS_NAMES[host_os]
     preset_os = platform_to_os(preset.get('navigator', {}).get('platform', '')) if preset else None
     preset_gpu = preset.get('webgl', {}) if preset else {}
     if (
         (os or host_name) != host_name
         or (preset_os or host_name) != host_name
-        or (gpu and preset and (preset_gpu.get('unmaskedVendor'), preset_gpu.get('unmaskedRenderer')) != gpu)
+        or preset_gpu.get('unmaskedVendor')
+        or preset_gpu.get('unmaskedRenderer')
     ):
         raise ValueError(
-            f'This browser renders its canvas as this {host_name} machine, so its contexts claim it'
-            f'{" and its GPU " + repr(gpu) if gpu else ""}. Launch it with canvas_noise=True to give '
-            'a context another OS or GPU.'
+            f'This browser renders its canvas as this {host_name} machine, so its contexts claim it and '
+            'its own GPU. Launch it with canvas_noise=True to give a context another OS or a GPU.'
         )
-    return host_name, gpu
+    return host_name, True
 
 
 def needs_exit_geo(
@@ -1490,10 +1475,11 @@ def launch_options(
             Replace canvas and WebGL readback with random data, as
             privacy.resistFingerprinting does in LibreWolf, Tor Browser and
             Mullvad Browser. Stock Firefox does not, so it warns. By default
-            (None) the identity on the host's OS claims the GPU the host
-            renders with, uncovered; it is on whenever the identity claims
-            another OS or another GPU (webgl_config, a preset's, or a host GPU
-            fpgen never recorded), whose canvas would otherwise show the host.
+            (None) an identity on the host's OS that names no GPU claims none
+            and keeps the browser's own GPU and canvas, uncovered (native); it
+            is on whenever the identity claims another OS or names a GPU
+            (webgl_config, a preset's, or webGl:* config keys), whose canvas
+            would otherwise show the host.
         **launch_options (Dict[str, Any]):
             Additional Firefox launch options.
     """
@@ -2124,12 +2110,10 @@ def launch_options(
     warn_kept_incoherent(coherence.drop_incoherent_source_values(config, target_os, _caller_keys))
 
     named_gpu = webgl_config or (config.get('webGl:vendor'), config.get('webGl:renderer'))
-    cover_canvas, host = plan_rendering(
+    cover_canvas, native_gpu = plan_rendering(
         target_os,
         canvas_noise,
         (named_gpu[0], named_gpu[1]) if all(named_gpu) else None,
-        bool(block_webgl),
-        lambda: host_gpu(browser_binary, headless, env, firefox_user_prefs),
     )
     if cover_canvas:
         add_canvas_placeholder(firefox_user_prefs)
@@ -2138,6 +2122,10 @@ def launch_options(
     if block_webgl:
         firefox_user_prefs['webgl.disabled'] = True
         LeakWarning.warn(WARNINGS_DATA['block_webgl'], i_know_what_im_doing)
+    elif native_gpu:
+        # The browser reports its own GPU and WebGL parameters: no webGl:* key
+        # and no WebGL pref, as stock Firefox on this machine.
+        pass
     else:
         # A pair the caller named, or the preset's own GPU, keeps its name and
         # gets that device's recorded parameters. webgl_for_gpu raises for a GPU
@@ -2149,9 +2137,6 @@ def launch_options(
                 target_os, config['webGl:vendor'], config['webGl:renderer'],
                 seed=identity_seed(config, _identity_salt),
             )
-        elif host:
-            # Claim the GPU the canvas really renders on.
-            webgl_fp = webgl_for_gpu(target_os, *host, seed=identity_seed(config, _identity_salt))
         else:
             # Synthetic path: keep the GPU coherent with the screen fpgen
             # already picked. Sampling the two independently yields pairs no
@@ -2183,7 +2168,10 @@ def launch_options(
         _conflict = coherence.cpu_conflict(config, target_os)
         if _conflict:
             raise ValueError(f'cpu={cpu!r}: {_conflict}')
-    set_cpu_default(config, target_os, _identity_salt)
+    # A native identity computes as this machine's CPU does, as its GPU draws:
+    # no CPU is drawn for it (general.cpu_identity stays 0), unless named.
+    if not native_gpu or cpu is not None:
+        set_cpu_default(config, target_os, _identity_salt)
 
     # Every identity passes the whole-identity checks, whatever built it: a
     # generated fingerprint, a bundled preset, or a config the caller wrote.
@@ -2221,7 +2209,8 @@ def launch_options(
                     f'but this monitor has {cap}. Pass a smaller screen and window, or run headless.'
                 )
 
-    set_webgpu(firefox_user_prefs, target_os, (config.get('webGl:vendor'), config.get('webGl:renderer')), host)
+    if not native_gpu:
+        set_webgpu(firefox_user_prefs, target_os, (config.get('webGl:vendor'), config.get('webGl:renderer')))
 
     # Cache previous pages, requests, etc (uses more memory)
     if enable_cache:

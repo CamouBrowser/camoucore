@@ -228,7 +228,7 @@ async function launchWith(
 	}
 
 	// Browser
-	const identity = await hostIdentity(fromOptions, canvasNoise);
+	const identity = hostIdentity(fromOptions, canvasNoise);
 	const browser = await playwright.launch(fromOptions);
 	attachSocks5Auth(browser);
 	if (!fromOptions.proxy) attachSharedTrafficWarning(browser);
@@ -313,13 +313,13 @@ export async function NewContext(
 			).asString;
 	}
 
-	const [contextOs, webglConfig] = contextIdentity(browser, os, preset);
+	const [contextOs, nativeGpu] = contextIdentity(browser, os, preset);
 	const fp = generateContextFingerprint({
 		preset: preset as any,
 		os: contextOs,
 		ff_version: ffVersion,
 		webrtc_ip: webrtcIp,
-		webgl_config: webglConfig,
+		native_gpu: nativeGpu,
 	});
 
 	// Merge the generated context options with user overrides (user wins). They

@@ -1467,6 +1467,7 @@ def generate_context_fingerprint(
     locale: Optional[str] = None,
     config_overrides: Optional[Dict[str, Any]] = None,
     webgl_config: Optional[Tuple[str, str]] = None,
+    native_gpu: bool = False,
 ) -> Dict[str, Any]:
     """
     Generate fingerprint values for a single per-context identity.
@@ -1486,18 +1487,21 @@ def generate_context_fingerprint(
             is built but before init_script is rendered (e.g. {'timezone': 'UTC'}).
         webgl_config: The (vendor, renderer) a drawn identity claims, instead of
             drawing one.
+        native_gpu: Claim no GPU: the context keeps the browser's own, as on a
+            browser whose identity is this machine's OS (utils.plan_rendering).
     """
     # The GPU strings depend on the Firefox release (ANGLE Metal on macOS from 160): a context draws
     # them for its own, as a launch does.
     with firefox_release(ff_version):
         return _context_fingerprint(preset, os, ff_version, webrtc_ip, timezone, locale, config_overrides,
-                                    webgl_config)
+                                    webgl_config, native_gpu)
 
 
 def _context_fingerprint(
     preset: Optional[Dict], os: Optional[str], ff_version: Optional[str], webrtc_ip: Optional[str],
     timezone: Optional[str], locale: Optional[str], config_overrides: Optional[Dict[str, Any]],
     webgl_config: Optional[Tuple[str, str]],
+    native_gpu: bool = False,
 ) -> Dict[str, Any]:
     if preset is not None:
         # Use real fingerprint preset
@@ -1543,7 +1547,10 @@ def _context_fingerprint(
                 config['navigator.oscpu'] = oscpu
 
         # Draw the GPU and its WebGL data (fpgen.yml does not map these)
-        if not config.get('webGl:vendor') or not config.get('webGl:renderer'):
+        if native_gpu:
+            config.pop('webGl:vendor', None)
+            config.pop('webGl:renderer', None)
+        elif not config.get('webGl:vendor') or not config.get('webGl:renderer'):
             # Not at the top: camoucat.webgl imports this module.
             from .webgl import sample_webgl_for_screen, webgl_for_gpu
 

@@ -88,7 +88,6 @@ import {
 	addCanvasPlaceholder,
 	type Gpu,
 	hasCanvasPlaceholder,
-	hostGpu,
 	setWebgpu,
 } from "./host_rendering.js";
 import { type HumanizeSetting, normalize } from "./humanize.js";
@@ -360,7 +359,6 @@ export const utilsDeps = {
 	generateRandomVoiceSubset,
 	drawVoiceConfig,
 	setMediaDevicesDefaults,
-	hostGpu,
 	selectGpu,
 	headlessRenderNode,
 	// The WebGL draws read fpgen's model, fetched on first use like Python's.
@@ -1368,98 +1366,59 @@ export function attachSharedTrafficWarning<T>(target: T): T {
 	return target;
 }
 
-/** The machine a browser's contexts must claim: its OS and, if hardware, its GPU. */
-export type HostIdentity = [TargetOS | null, Gpu | null];
-
 /**
- * Whether the canvas is covered, and the host GPU the identity claims.
+ * Whether the canvas is covered, and whether the identity's GPU is native.
  *
- * The canvas renders on the host, so the identity claims the host's GPU when it
- * can: on the host's OS, a GPU or software renderer fpgen has recorded there,
- * with no GPU named or that same one named. With WebGL off no GPU is claimed.
- * Any other identity contradicts the pixels, so the canvas is covered unless
- * the caller chose canvas_noise: false.
+ * The canvas and WebGL render on the host. An identity on the host's OS that
+ * names no GPU claims none: the browser reports its own GPU and WebGL
+ * parameters, which match its pixels by construction, and nothing is read or
+ * written for them (native). Any other identity contradicts the pixels, so its
+ * canvas is covered unless the caller chose canvas_noise: false; a GPU named
+ * on the host's OS is not checked against the host's, so it is covered too.
+ * canvas_noise: true covers every canvas and draws a GPU.
  */
-export async function planRendering(
+export function planRendering(
 	targetOs: string | null,
 	canvasNoise: boolean | null | undefined,
 	namedGpu: Gpu | null,
-	webglDisabled: boolean,
-	probe: () => Promise<Gpu | null>,
-): Promise<[boolean, Gpu | null]> {
-	if (canvasNoise) return [true, null];
-	if (targetOs && targetOs === utilsDeps.hostOsKey()) {
-		let host: Gpu | null = null;
-		try {
-			if (!webglDisabled) host = await probe();
-		} catch (error) {
-			// A named GPU needs no probe to be claimed, only to be left uncovered.
-			// A bad CAMOUCAT_GPU_PROBE_TIMEOUT_S is the caller's mistake either way.
-			if (namedGpu === null || error instanceof ValueError) throw error;
-		}
-		if (host === null && namedGpu === null) return [false, null];
-		const recorded = await utilsDeps.firefoxGpus(targetOs);
-		const own =
-			!namedGpu || (namedGpu[0] === host?.[0] && namedGpu[1] === host[1]);
-		if (
-			host &&
-			own &&
-			recorded.some(
-				([vendor, renderer]) => vendor === host[0] && renderer === host[1],
-			)
-		) {
-			return [false, host];
-		}
-	}
-	return [canvasNoise == null, null];
+): [boolean, boolean] {
+	if (canvasNoise) return [true, false];
+	if (targetOs && targetOs === utilsDeps.hostOsKey() && namedGpu === null)
+		return [false, true];
+	return [canvasNoise == null, false];
 }
 
 /**
- * For a launch without the canvas placeholder, the machine its contexts must
- * claim: the host's OS, and the host GPU it claims (planRendering). Only for
- * the default `canvasNoise` (undefined); a caller who chose it, or built the
- * options, keeps their contexts as they ask. Read before the launch, so a
- * failed probe leaves no browser behind.
+ * For a launch without the canvas placeholder, the OS its contexts must
+ * claim: the host's, with the browser's own GPU (planRendering). Only for the
+ * default `canvasNoise` (undefined); a caller who chose it, or built the
+ * options, keeps their contexts as they ask.
  */
-export async function hostIdentity(
+export function hostIdentity(
 	fromOptions: Record<string, any>,
 	canvasNoise: boolean | undefined,
-): Promise<HostIdentity | null> {
+): TargetOS | null {
 	const prefs = fromOptions.firefoxUserPrefs ?? {};
 	if (canvasNoise != null || hasCanvasPlaceholder(prefs)) return null;
 	// Without the placeholder, the launch claimed the host's OS and no named GPU.
-	const hostOs = utilsDeps.hostOsKey();
-	const [covered, gpu] = await planRendering(
-		hostOs,
-		undefined,
-		null,
-		Boolean(prefs["webgl.disabled"]),
-		() =>
-			utilsDeps.hostGpu(
-				fromOptions.executablePath,
-				fromOptions.headless,
-				fromOptions.env,
-				prefs,
-			),
-	);
-	return covered ? null : [hostOs, gpu];
+	return utilsDeps.hostOsKey();
 }
 
 /**
- * The OS and GPU a new context on `browser` claims (null: drawn).
+ * The OS a new context on `browser` claims (undefined: drawn), and whether it
+ * keeps the browser's own GPU (no GPU drawn or claimed for it).
  *
- * On a browser without the canvas placeholder they are the host's, since the
- * canvas renders there; asking for anything else throws.
+ * On a browser without the canvas placeholder they are the host's OS and GPU,
+ * since the canvas renders there; asking for another OS, or a preset that
+ * names a GPU, throws.
  */
 export function contextIdentity(
 	browser: any,
 	os: string | undefined,
 	preset: Record<string, any> | undefined,
-): [string | undefined, Gpu | null] {
-	const hostIdentity: [TargetOS, Gpu | null] | undefined =
-		browser._camoucatHostIdentity;
-	if (!hostIdentity) return [os, null];
-	const [hostOs, gpu] = hostIdentity;
+): [string | undefined, boolean] {
+	const hostOs: TargetOS | null | undefined = browser._camoucatHostIdentity;
+	if (!hostOs) return [os, false];
 	const hostName = OS_NAMES[hostOs];
 	const hasPreset = pyTruthy(preset);
 	const presetGpu = preset?.webgl ?? {};
@@ -1467,18 +1426,15 @@ export function contextIdentity(
 		(os || hostName) !== hostName ||
 		(hasPreset &&
 			targetOsFromPlatform(preset?.navigator?.platform ?? "") !== hostName) ||
-		(gpu &&
-			hasPreset &&
-			(presetGpu.unmaskedVendor !== gpu[0] ||
-				presetGpu.unmaskedRenderer !== gpu[1]))
+		pyTruthy(presetGpu.unmaskedVendor) ||
+		pyTruthy(presetGpu.unmaskedRenderer)
 	) {
 		throw new ValueError(
-			`This browser renders its canvas as this ${hostName} machine, so its contexts claim it` +
-				`${gpu ? ` and its GPU ${JSON.stringify(gpu)}` : ""}. Launch it with canvas_noise: true ` +
-				"to give a context another OS or GPU.",
+			`This browser renders its canvas as this ${hostName} machine, so its contexts claim it and ` +
+				"its own GPU. Launch it with canvas_noise: true to give a context another OS or a GPU.",
 		);
 	}
-	return [hostName, gpu];
+	return [hostName, true];
 }
 
 /**
@@ -1756,11 +1712,11 @@ export interface LaunchOptions {
 	pin_cpu_cores?: boolean;
 	/** Replace canvas and WebGL readback with random data, as
 	 * privacy.resistFingerprinting does in LibreWolf, Tor Browser and Mullvad
-	 * Browser. Stock Firefox does not, so it warns. By default (undefined) the
-	 * identity on the host's OS claims the GPU the host renders with, uncovered;
-	 * it is on whenever the identity claims another OS or another GPU
-	 * (webgl_config, a preset's, or a host GPU fpgen never recorded), whose
-	 * canvas would otherwise show the host. */
+	 * Browser. Stock Firefox does not, so it warns. By default (undefined) an
+	 * identity on the host's OS that names no GPU claims none and keeps the
+	 * browser's own GPU and canvas, uncovered (native); it is on whenever the
+	 * identity claims another OS or names a GPU (webgl_config, a preset's, or
+	 * webGl:* config keys), whose canvas would otherwise show the host. */
 	canvas_noise?: boolean | null;
 	/** The display's ICC colour profile, which ICC-tagged images are converted
 	 * to (a page reads it from their decoded pixels): ICC bytes or a path, e.g.
@@ -2490,13 +2446,10 @@ async function buildLaunchOptions({
 	const named = pyTruthy(webgl_config)
 		? (webgl_config as Gpu)
 		: [config["webGl:vendor"], config["webGl:renderer"]];
-	const [coverCanvas, host] = await planRendering(
+	const [coverCanvas, nativeGpu] = planRendering(
 		targetOs,
 		canvas_noise,
 		named.every(pyTruthy) ? [named[0], named[1]] : null,
-		Boolean(block_webgl),
-		() =>
-			utilsDeps.hostGpu(resolvedExecutable, headless, env, firefox_user_prefs),
 	);
 	if (coverCanvas) {
 		addCanvasPlaceholder(firefox_user_prefs);
@@ -2506,6 +2459,9 @@ async function buildLaunchOptions({
 	if (block_webgl) {
 		firefox_user_prefs["webgl.disabled"] = true;
 		LeakWarning.warn(loadWarnings().block_webgl, i_know_what_im_doing);
+	} else if (nativeGpu) {
+		// The browser reports its own GPU and WebGL parameters: no webGl:* key
+		// and no WebGL pref, as stock Firefox on this machine.
 	} else {
 		let webglFp: Record<string, any>;
 		const seed = () =>
@@ -2526,9 +2482,6 @@ async function buildLaunchOptions({
 				config["webGl:renderer"],
 				seed(),
 			);
-		} else if (host) {
-			// Claim the GPU the canvas really renders on.
-			webglFp = await utilsDeps.webglForGpu(targetOs, ...host, seed());
 		} else {
 			// Synthetic path: keep the GPU coherent with the screen fpgen already
 			// picked. Sampling the two independently yields pairs no real machine
@@ -2561,7 +2514,10 @@ async function buildLaunchOptions({
 		const conflict = coherence.cpuConflict(config, targetOs);
 		if (conflict) throw new ValueError(`cpu=${pyRepr(cpu)}: ${conflict}`);
 	}
-	setCpuDefault(config, targetOs, salt);
+	// A native identity computes as this machine's CPU does, as its GPU draws:
+	// no CPU is drawn for it (general.cpu_identity stays 0), unless named.
+	if (!nativeGpu || (cpu !== undefined && cpu !== null))
+		setCpuDefault(config, targetOs, salt);
 
 	// Every identity passes the whole-identity checks, whatever built it. The
 	// pools are sampled independently, so a machine that never existed can be
@@ -2613,12 +2569,11 @@ async function buildLaunchOptions({
 		}
 	}
 
-	setWebgpu(
-		firefox_user_prefs,
-		targetOs,
-		[config["webGl:vendor"], config["webGl:renderer"]],
-		host,
-	);
+	if (!nativeGpu)
+		setWebgpu(firefox_user_prefs, targetOs, [
+			config["webGl:vendor"],
+			config["webGl:renderer"],
+		]);
 
 	// Cache previous pages, requests, etc (uses more memory)
 	if (enable_cache) {

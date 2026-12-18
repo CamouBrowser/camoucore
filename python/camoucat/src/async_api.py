@@ -225,7 +225,7 @@ async def _launch_browser(
         telemetry.attach(context, reporter, is_async=True)
         return await async_attach_vd(context, virtual_display)
 
-    identity = await asyncio.get_running_loop().run_in_executor(None, host_identity, from_options, canvas_noise)
+    identity = host_identity(from_options, canvas_noise)
     browser = await playwright.firefox.launch(**from_options)
     attach_context_defaults(browser, no_viewport_default, launch_proxy=bool(from_options.get('proxy')))
     browser._camoucat_host_identity = identity
@@ -291,11 +291,11 @@ async def AsyncNewContext(
             await _resolve_proxy_geo(proxy), webrtc_ip, geolocation, context_kwargs
         )
 
-    os, webgl_config = context_identity(browser, os, preset)
+    os, native_gpu = context_identity(browser, os, preset)
     fp = await asyncio.get_event_loop().run_in_executor(
         None,
         lambda: generate_context_fingerprint(
-            preset=preset, os=os, ff_version=ff_version, webrtc_ip=webrtc_ip, webgl_config=webgl_config,
+            preset=preset, os=os, ff_version=ff_version, webrtc_ip=webrtc_ip, native_gpu=native_gpu,
         ),
     )
 
