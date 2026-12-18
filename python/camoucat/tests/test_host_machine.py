@@ -1,5 +1,6 @@
 """This machine's class on every Camoucat Pro mint (SPEC-PROFILES § 13.3), read without a browser."""
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -171,8 +172,12 @@ def cards(tmp_path, monkeypatch):
     utils._DISPLAY_SIZES.pop(":77", None)
 
 
-def minted_gpu(api, pro_build, monkeypatch, headless, **kwargs):
-    """The GPU the mint of a launch with these options names."""
+NATIVE_HEADLESS = 'defaultPref("layers.gpu-process.allow-headless", true);\n'
+
+
+def minted_gpu(api, pro_build, monkeypatch, headless, draws_headless=True, **kwargs):
+    """The GPU the mint of a launch with these options names; `draws_headless`: the build draws headless on a GPU."""
+    (Path(pro_build).parent / "camoucat.cfg").write_text(NATIVE_HEADLESS if draws_headless else "// older build\n")
     monkeypatch.setenv(pro.KEY_ENV, KEY)
     monkeypatch.setattr(utils, "get_env_vars", lambda *a, **k: {})
     monkeypatch.setattr(utils, "resolve_verstr", lambda *a: "156.0.1-beta.32")
@@ -198,7 +203,64 @@ def test_a_launch_that_picks_no_card_is_named_after_the_boot_one(api, pro_build,
 
 def test_a_display_number_reused_by_xvfb_names_no_earlier_card(api, pro_build, monkeypatch, cards):
     assert minted_gpu(api, pro_build, monkeypatch, "virtual-gpu", gpu=RTX_5090) == "NVIDIA GeForce RTX 5090"
-    assert minted_gpu(api, pro_build, monkeypatch, "virtual") == "Boot Graphics"
+    assert minted_gpu(api, pro_build, monkeypatch, "virtual") == "software"
+
+
+# ── a launch that draws in software ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize("headless, options", [
+    ("virtual", {}),
+    (True, {"gpu": "software"}),
+    # A build from before headless drew on a GPU ignores the card it is handed.
+    (True, {"draws_headless": False}),
+    (True, {"draws_headless": False, "gpu": RTX_5090}),
+])  # fmt: skip
+def test_the_class_says_software_when_no_gpu_draws(api, pro_build, monkeypatch, cards, headless, options):
+    assert minted_gpu(api, pro_build, monkeypatch, headless, **options) == "software"
+
+
+def test_the_class_says_software_for_a_build_without_a_cfg(tmp_path, monkeypatch, cards):
+    env = {utils.HEADLESS_RENDER_NODE_ENV: "/dev/dri/renderD129"}
+    assert utils.rendering_gpu(True, None, env, str(tmp_path / "camoucat-bin")) == "software"
+
+
+def test_a_display_less_headless_launch_with_no_gpu_is_software(api, pro_build, monkeypatch, cards):
+    monkeypatch.setattr(utils, "headless_render_node", lambda selector: None)
+    assert minted_gpu(api, pro_build, monkeypatch, True) == "software"
+
+
+def test_a_machine_with_no_gpu_is_software(tmp_path, monkeypatch, cards):
+    monkeypatch.setattr(host_machine, "PCI_DEVICES", tmp_path / "none")
+    host_machine.gpu_name.cache_clear()
+    assert host_machine.machine_class([1920, 1080, 1])["gpu"] == "software"
+
+
+def test_a_display_the_launcher_did_not_start_keeps_the_primary_card(api, pro_build, monkeypatch, cards):
+    """What a caller's own X display draws with is not known here."""
+    assert minted_gpu(api, pro_build, monkeypatch, False, virtual_display=":55") == "Boot Graphics"
+    assert minted_gpu(api, pro_build, monkeypatch, False, env={"DISPLAY": ":0"}) == "Boot Graphics"
+
+
+@pytest.mark.parametrize("host", ["mac", "win"])
+@pytest.mark.parametrize("draws_headless", [True, False])
+def test_headless_on_macos_and_windows_names_the_card(api, pro_build, monkeypatch, cards, host, draws_headless):
+    monkeypatch.setattr(utils, "_host_os_key", lambda: host)
+    assert minted_gpu(api, pro_build, monkeypatch, True, draws_headless=draws_headless) == "Boot Graphics"
+
+
+def test_gpu_software_survives_to_the_browser(pro_build, monkeypatch, cards, api):
+    """launch_options picked the boot card again for a launch that had asked for software."""
+    monkeypatch.setenv(pro.KEY_ENV, KEY)
+    monkeypatch.setattr(utils, "get_env_vars", lambda *a, **k: {})
+    monkeypatch.setattr(utils, "resolve_verstr", lambda *a: "156.0.1-beta.32")
+    kwargs = {"gpu": "software", "env": {}}
+    utils.start_virtual_display(True, False, kwargs)
+    options = utils.launch_options(
+        executable_path=pro_build, os="linux", headless=True, i_know_what_im_doing=True, farm_gpu=False, **kwargs
+    )
+    # The browser reads an empty name as none.
+    assert not options["env"].get(utils.HEADLESS_RENDER_NODE_ENV)
 
 
 def test_any_profile_s_virtual_display_is_a_common_screen(monkeypatch):

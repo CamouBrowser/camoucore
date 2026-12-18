@@ -98,6 +98,8 @@ class FakeCloud:
         # What GET /api/v1/gpus answers: the renderers the farm draws on.
         self.renderers = []
         self.archive_commits = []
+        # The `notices` of the answer to a report; None leaves the field out, as an older server does.
+        self.observed_notices = None
         self.objects = {}
         self.head = 0
         self.versions = {}
@@ -210,7 +212,10 @@ class FakeCloud:
                 return 409, {"error": "not_a_host_profile", "message": "The lease holds no host profile."}
             if any(r["method"] == "PUT" and r["path"] == path for r in self.requests):
                 return 409, {"error": "observed_already_reported", "message": "This lease already reported."}
-            return 200, {"observed": {**body, "reported_at": now_iso()}, "stored": True}
+            answer = {"observed": {**body, "reported_at": now_iso()}, "stored": not self.observed_notices}
+            if self.observed_notices is not None:
+                answer["notices"] = self.observed_notices
+            return 200, answer
         match = re.fullmatch(r"/api/v1/leases/lse_([0-9a-f-]+)/(heartbeat|release)", path)
         if match and match.group(2) == "heartbeat":
             return 200, {
@@ -1309,6 +1314,30 @@ def test_what_the_browser_presents_is_reported_once_per_lease(host, launch):
     assert context.scripts == [pro.READ_OBSERVED]
     # close() waited for it: the report reached the API before the session's end did.
     assert host.requests.index(puts[0]) < len(host.requests) - 1
+
+
+@pytest.mark.parametrize("notices, warnings", [
+    ([{"code": "observed_mismatch", "message": "This browser drew on llvmpipe."},
+      {"code": "gpu_local_only", "message": "A host profile renders on its own machine."}],
+     ["Camoucat Pro: This browser drew on llvmpipe. (observed_mismatch)"]),
+    ([], []),
+    (None, []),
+])  # fmt: skip
+def test_the_report_s_answer_warns_of_another_renderer(host, launch, monkeypatch, caplog, notices, warnings):
+    from camoucore.camoucat import _warnings
+
+    launch(profile="studio-01", os="linux", hardware="host")
+    warned = []
+    monkeypatch.setattr(_warnings.LeakWarning, "warn", lambda message, *a: warned.append(message))
+    host.observed_notices = notices
+    lease = next(iter(pro._LIVE.values()))
+    with caplog.at_level(logging.WARNING, logger="camoucat.pro"):
+        pro.observe(lease, ObservingContext(READ))
+        lease.close()
+    assert len(host.calls("PUT", r".*/observed")) == 1
+    assert warned == warnings
+    assert "observed_mismatch" not in caplog.text and "could not report" not in caplog.text
+    assert ("(gpu_local_only)" in caplog.text) == bool(notices)
 
 
 def test_a_drawn_profile_reports_nothing(cloud, launch):

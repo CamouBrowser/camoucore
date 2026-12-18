@@ -778,8 +778,9 @@ class Lease:
 
     def report_observed(self, observed: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
-        Report once what the host profile's browser presents (PUT /leases/{id}/observed). Logged,
-        never raised: the profile works the same without it. Returns the answer, or None.
+        Report once what the host profile's browser presents (PUT /leases/{id}/observed), and warn
+        of the answer's notices. A failure is logged, never raised: the profile works the same
+        without it. Returns the answer, or None.
         """
         if self.observed_reported or not self.lease_id or self._released:
             return None
@@ -799,6 +800,10 @@ class Lease:
             log.warning("camoucat-pro: could not report what this host profile's browser presents: %s", error)
             return None
         log.debug("camoucat-pro: observed hardware reported (stored on the profile: %s)", answer.get("stored"))
+        from .proxy_session import log_notices
+
+        log_notices(answer.get("notices"))
+        warn_host_notices(answer.get("notices"))
         return answer
 
     @property
@@ -1003,7 +1008,7 @@ def acquire(
 
 # What a host profile's notices mean for the page: its hardware is not the machine's it was made on, or
 # nobody can tell. Each is a LeakWarning; the rest of a lease's notices are only logged.
-HOST_NOTICE_LEAKS = ("machine_mismatch", "machine_unknown")
+HOST_NOTICE_LEAKS = ("machine_mismatch", "machine_unknown", "observed_mismatch")
 OBSERVED_TIMEOUT_S = 10.0
 # SPEC-PROFILES § 13.5: strings are at most this long.
 OBSERVED_STRING_MAX = 256

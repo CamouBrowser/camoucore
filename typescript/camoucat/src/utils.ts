@@ -89,6 +89,7 @@ import {
 	HEADLESS_SCREEN,
 	machineClass,
 	primaryDisplay,
+	SOFTWARE,
 } from "./host_machine.js";
 import {
 	addCanvasPlaceholder,
@@ -1513,6 +1514,17 @@ export const HEADLESS_RENDER_NODE_ENV = "CAMOU_HEADLESS_RENDER_NODE";
 /** The camoucat.cfg pref a build with native headless rendering sets. */
 const NATIVE_HEADLESS_PREF = "layers.gpu-process.allow-headless";
 
+/** Whether the build at `executablePath` draws headless on a GPU; an older one draws in software. */
+function drawsHeadlessOnGpu(executablePath: string): boolean {
+	try {
+		return fs
+			.readFileSync(buildFile(executablePath, "camoucat.cfg"), "utf-8")
+			.includes(`defaultPref("${NATIVE_HEADLESS_PREF}", true)`);
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Point a headless="virtual" or "virtual-gpu" launch to headless=true.
  *
@@ -1525,13 +1537,7 @@ export function warnIfVirtualDisplayDeprecated(
 	executablePath: string | undefined,
 ): void {
 	if (!display || !executablePath) return;
-	let cfg: string;
-	try {
-		cfg = fs.readFileSync(buildFile(executablePath, "camoucat.cfg"), "utf-8");
-	} catch {
-		return;
-	}
-	if (cfg.includes(`defaultPref("${NATIVE_HEADLESS_PREF}", true)`)) {
+	if (drawsHeadlessOnGpu(executablePath)) {
 		warn(loadWarnings().virtual_display_deprecated, "FutureWarning");
 	}
 }
@@ -1559,7 +1565,9 @@ export async function startVirtualDisplay(
 			);
 		}
 		const node = utilsDeps.headlessRenderNode(gpu);
-		if (node) options.env = { ...env, [HEADLESS_RENDER_NODE_ENV]: node };
+		// No node for a named gpu is "software": say so, or launchOptions picks a card.
+		if (node || gpu !== undefined)
+			options.env = { ...env, [HEADLESS_RENDER_NODE_ENV]: node ?? "" };
 		return [null, headless];
 	}
 	let display: VirtualDisplay;
@@ -1598,7 +1606,7 @@ export async function startVirtualDisplay(
 	// Set for every display: a number is reused once its server is gone.
 	DISPLAY_GPUS.set(
 		options.virtual_display as string,
-		display instanceof GpuDisplay ? display.gpu.pciAddress : null,
+		display instanceof GpuDisplay ? display.gpu.pciAddress : SOFTWARE,
 	);
 	return [display, false];
 }
@@ -1882,23 +1890,32 @@ export const PROFILE_SCREEN = "1920x1080x24";
 
 /** The size of each virtual display startVirtualDisplay started, by its DISPLAY. */
 export const DISPLAY_SIZES = new Map<string, [number, number]>();
-/** And the PCI address of the card each draws on: null for Xvfb, which has none. */
-const DISPLAY_GPUS = new Map<string, string | null>();
+/** And the PCI address of the card each draws on, or SOFTWARE for Xvfb, which has none. */
+const DISPLAY_GPUS = new Map<string, string>();
 
 /**
- * The PCI address of the card a browser launched with these options draws on:
- * `headless: "virtual-gpu"`'s, or the one a display-less headless launch on
- * Linux was handed. null when the launch picks none.
+ * What a browser launched with these options draws on: the PCI address of the
+ * card `headless: "virtual-gpu"` or a display-less headless launch on Linux was
+ * handed, or SOFTWARE when no GPU draws. null when the launch doesn't say: a
+ * display it did not start, and macOS and Windows.
  */
 function renderingGpu(
 	headless: unknown,
 	virtualDisplay: string | undefined,
 	env: Record<string, unknown>,
+	executablePath: string,
 ): string | null {
 	if (virtualDisplay) return DISPLAY_GPUS.get(virtualDisplay) ?? null;
-	const node = env[HEADLESS_RENDER_NODE_ENV];
 	// With a display, headless Firefox uses that display's GL instead.
-	if (!headless || !node || env.DISPLAY || env.WAYLAND_DISPLAY) return null;
+	if (
+		!headless ||
+		utilsDeps.hostOsKey() !== "lin" ||
+		env.DISPLAY ||
+		env.WAYLAND_DISPLAY
+	)
+		return null;
+	const node = env[HEADLESS_RENDER_NODE_ENV];
+	if (!node || !drawsHeadlessOnGpu(executablePath)) return SOFTWARE;
 	return (
 		utilsDeps.enumerateGpus().find((gpu) => gpu.renderNode === node)
 			?.pciAddress ?? null
@@ -2147,7 +2164,7 @@ async function buildLaunchOptions(
 	const machine = leased
 		? utilsDeps.machineClass(
 				presentedScreen(headless, virtual_display, env),
-				renderingGpu(headless, virtual_display, env),
+				renderingGpu(headless, virtual_display, env, resolvedExecutable),
 			)
 		: null;
 	// A host profile presents this machine's hardware: nothing of it is drawn, unless the caller names some.

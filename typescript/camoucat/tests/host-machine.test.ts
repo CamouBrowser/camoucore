@@ -230,6 +230,8 @@ describe("the card the launch draws on", () => {
 		card(RTX_5060, "renderD129"),
 		card(RTX_5090, "renderD130"),
 	];
+	/** The environment of the last launch mintedGpu built. */
+	let launchedEnv: Record<string, any> | undefined;
 	beforeEach(() => {
 		const root = fs.mkdtempSync(path.join(SCRATCH, "pci-"));
 		for (const gpu of gpus) {
@@ -257,13 +259,23 @@ describe("the card the launch draws on", () => {
 		deps.selectGpu = (selector: string) =>
 			gpus.find((gpu) => gpu.pciAddress.includes(selector));
 		deps.headlessRenderNode = (selector?: string) =>
-			gpus.find((gpu) => gpu.pciAddress.includes(selector ?? BOOT))?.renderNode;
+			selector === "software"
+				? null
+				: gpus.find((gpu) => gpu.pciAddress.includes(selector ?? BOOT))
+						?.renderNode;
 		vi.spyOn(GpuDisplay.prototype, "get").mockResolvedValue(":77");
 		vi.spyOn(VirtualDisplay.prototype, "get").mockResolvedValue(":77");
 	});
 
-	/** The GPU the mint of a launch with these options names. */
-	async function mintedGpu(headless: any, options: Record<string, any> = {}) {
+	/**
+	 * The GPU the mint of a launch with these options names. `drawsHeadless`:
+	 * the build draws headless on a GPU.
+	 */
+	async function mintedGpu(
+		headless: any,
+		options: Record<string, any> = {},
+		drawsHeadless = true,
+	) {
 		const kwargs: Record<string, any> = { env: { HOME }, ...options };
 		const [, launched] = await utils.startVirtualDisplay(
 			headless,
@@ -274,6 +286,12 @@ describe("the card the launch draws on", () => {
 		const dir = fs.mkdtempSync(path.join(SCRATCH, "build-"));
 		fs.cpSync(BUNDLE, dir, { recursive: true });
 		fs.writeFileSync(path.join(dir, "pro-build.json"), JSON.stringify(BUILD));
+		fs.writeFileSync(
+			path.join(dir, "camoucat.cfg"),
+			drawsHeadless
+				? 'defaultPref("layers.gpu-process.allow-headless", true);\n'
+				: "// older build\n",
+		);
 		const api = new FakeApi();
 		await new Promise<void>((resolve) =>
 			api.server.listen(0, "127.0.0.1", resolve),
@@ -281,8 +299,9 @@ describe("the card the launch draws on", () => {
 		const saved = process.env[pro.API_ENV];
 		const { port } = api.server.address() as AddressInfo;
 		process.env[pro.API_ENV] = `http://127.0.0.1:${port}`;
+		launchedEnv = undefined;
 		try {
-			await quietly(() =>
+			const launchedWith: any = await quietly(() =>
 				utils.launchOptions({
 					...kwargs,
 					executable_path: path.join(dir, "camoucat-bin"),
@@ -293,6 +312,7 @@ describe("the card the launch draws on", () => {
 					i_know_what_im_doing: true,
 				}),
 			);
+			launchedEnv = launchedWith.env;
 			return api.requests.filter((r) => r.path === "/api/v1/leases").at(-1)
 				?.body.host.capability.host.machine.gpu;
 		} finally {
@@ -324,9 +344,62 @@ describe("the card the launch draws on", () => {
 			);
 			// A display number an earlier launch's card had, now Xvfb's.
 			await mintedGpu("virtual-gpu", { gpu: RTX_5090 });
-			expect(await mintedGpu("virtual")).toBe("Boot Graphics");
+			expect(await mintedGpu("virtual")).toBe("software");
 		},
 	);
+
+	it.runIf(process.platform === "linux" && modelReady).each([
+		["Xvfb", "virtual", {}, true],
+		['gpu: "software"', true, { gpu: "software" }, true],
+		// A build from before headless drew on a GPU ignores the card it is handed.
+		["an older build", true, {}, false],
+		["an older build handed a card", true, { gpu: RTX_5090 }, false],
+	])("is software for %s", async (_, headless, options, drawsHeadless) => {
+		expect(await mintedGpu(headless, options, drawsHeadless)).toBe("software");
+		// The browser reads an empty name as none; launchOptions picked the boot card here.
+		if ((options as any).gpu === "software")
+			expect(launchedEnv?.[utils.HEADLESS_RENDER_NODE_ENV]).toBeFalsy();
+	});
+
+	it.runIf(process.platform === "linux" && modelReady)(
+		"is software for a display-less headless launch with no GPU",
+		async () => {
+			(utils.utilsDeps as Record<string, any>).headlessRenderNode = () => null;
+			expect(await mintedGpu(true)).toBe("software");
+		},
+	);
+
+	it.runIf(process.platform === "linux")(
+		"is software on a machine with no GPU",
+		() => {
+			hostMachine.hostMachineDeps.sysfs = fs.mkdtempSync(
+				path.join(SCRATCH, "empty-"),
+			);
+			expect(hostMachine.machineClass([1920, 1080, 1])?.gpu).toBe("software");
+		},
+	);
+
+	it.runIf(process.platform === "linux" && modelReady)(
+		"is the primary one on a display the launcher did not start",
+		async () => {
+			expect(await mintedGpu(false, { virtual_display: ":55" })).toBe(
+				"Boot Graphics",
+			);
+			expect(await mintedGpu(false, { env: { HOME, DISPLAY: ":0" } })).toBe(
+				"Boot Graphics",
+			);
+		},
+	);
+
+	it.runIf(process.platform === "linux" && modelReady).each([
+		["mac", true],
+		["mac", false],
+		["win", true],
+		["win", false],
+	])("is named on a headless %s host", async (host, drawsHeadless) => {
+		(utils.utilsDeps as Record<string, any>).hostOsKey = () => host;
+		expect(await mintedGpu(true, {}, drawsHeadless)).toBe("Boot Graphics");
+	});
 });
 
 describe("a profile's virtual display", () => {

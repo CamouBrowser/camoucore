@@ -533,6 +533,7 @@ export function logNotices(notices: unknown): void {
 export const HOST_NOTICE_LEAKS: readonly string[] = [
 	"machine_mismatch",
 	"machine_unknown",
+	"observed_mismatch",
 ];
 
 /** A LeakWarning for each notice that says a host profile does not present the machine it was made on. */
@@ -989,12 +990,15 @@ export class Lease {
 		if (this.observedReported || !this.leaseId || this.#released) return null;
 		this.observedReported = true;
 		try {
-			return await call(
+			const answer = await call(
 				"PUT",
 				`/api/v1/leases/${this.leaseId}/observed`,
 				observedBody(read),
 				{ key: this.#key, base: this.#base, timeoutS: OBSERVED_TIMEOUT_S },
 			);
+			logNotices(answer.notices);
+			warnHostNotices(answer.notices);
+			return answer;
 		} catch (error) {
 			const code = (error as ProError).code;
 			if (code !== "observed_already_reported" && code !== "not_a_host_profile")

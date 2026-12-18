@@ -22,6 +22,9 @@ log = logging.getLogger("camoucat.pro")
 
 HOST_OS = {"linux": "linux", "darwin": "macos", "win32": "windows"}.get(sys.platform, sys.platform)
 
+# The machine class's `gpu` when no GPU draws the page.
+SOFTWARE = "software"
+
 # Firefox's headless widget reports this screen unless MOZ_HEADLESS_WIDTH/HEIGHT say otherwise.
 HEADLESS_SCREEN = (1366, 768)
 
@@ -40,14 +43,14 @@ Screen = List[Union[int, float]]
 def machine_class(screen: Sequence[Union[int, float]], gpu: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """
     The machine object of a mint: this machine, presenting `screen` ([width,
-    height, scale]) and drawing on the GPU at PCI address `gpu`, or on its
-    primary one when the launch picks none.
+    height, scale]) and drawing on the GPU at PCI address `gpu`, on none
+    (SOFTWARE), or on its primary one when the launch doesn't say.
     """
     try:
         return {
             "os": HOST_OS,
             "arch": arch(),
-            "gpu": gpu_name(gpu),
+            "gpu": SOFTWARE if gpu == SOFTWARE else gpu_name(gpu),
             "cores": max(1, min(1024, os.cpu_count() or 1)),
             "memory_gb": memory_gb(),
             "screen": _screen(screen),
@@ -107,7 +110,8 @@ def _memory_bytes() -> int:
 def gpu_name(address: Optional[str] = None) -> str:
     """
     The model name of the GPU at PCI address `address` (Linux, where a launch
-    picks its card), or of the primary GPU, as the OS reports it.
+    picks its card), or of the primary GPU, as the OS reports it; SOFTWARE on a
+    machine where the OS lists none.
     """
     if HOST_OS == "macos":
         name = _mac_gpu(_mac_displays())
@@ -115,8 +119,7 @@ def gpu_name(address: Optional[str] = None) -> str:
         name = _windows_gpu()
     else:
         name = _linux_gpu(PCI_DEVICES, address)
-    # A machine with no GPU the OS can name (a VM with no display adapter) still has a class.
-    return (name or "none").strip()[:128] or "none"
+    return (name or "").strip()[:128] or SOFTWARE
 
 
 # ── macOS ────────────────────────────────────────────────────────────────────

@@ -1112,12 +1112,22 @@ def new_context_options(
 
 
 # The render node a display-less headless launch draws with (headless_render_node);
-# the browser's glxtest and GfxInfo read it. Unset: Mesa's software rasterizer.
+# the browser's glxtest and GfxInfo read it. Empty or unset: Mesa's software rasterizer.
 HEADLESS_RENDER_NODE_ENV = 'CAMOU_HEADLESS_RENDER_NODE'
 
 
-# The camoucat.cfg pref a build with native headless rendering sets.
+# The camoucat.cfg pref a build with native headless rendering sets. The browser
+# change that added it is the one that reads HEADLESS_RENDER_NODE_ENV.
 _NATIVE_HEADLESS_PREF = 'layers.gpu-process.allow-headless'
+
+
+def _draws_headless_on_gpu(executable_path: Any) -> bool:
+    """Whether the build at `executable_path` draws headless on a GPU; an older one draws in software."""
+    try:
+        cfg = build_file(executable_path, 'camoucat.cfg').read_text(encoding='utf-8')
+    except OSError:
+        return False
+    return f'defaultPref("{_NATIVE_HEADLESS_PREF}", true)' in cfg
 
 
 def warn_if_virtual_display_deprecated(
@@ -1131,11 +1141,7 @@ def warn_if_virtual_display_deprecated(
     path = options.get('executable_path')
     if display is None or not path:
         return
-    try:
-        cfg = build_file(path, 'camoucat.cfg').read_text(encoding='utf-8')
-    except OSError:
-        return
-    if f'defaultPref("{_NATIVE_HEADLESS_PREF}", true)' in cfg:
+    if _draws_headless_on_gpu(path):
         _warn_from_caller(WARNINGS_DATA['virtual_display_deprecated'], FutureWarning)
 
 
@@ -1158,8 +1164,9 @@ def start_virtual_display(
         if require_gpu is not None:
             raise ValueError("require_gpu applies to headless='virtual-gpu' only")
         node = headless_render_node(gpu)
-        if node:
-            kwargs['env'] = {**env, HEADLESS_RENDER_NODE_ENV: node}
+        # No node for a named gpu= is 'software': say so, or launch_options picks a card.
+        if node or gpu is not None:
+            kwargs['env'] = {**env, HEADLESS_RENDER_NODE_ENV: node or ''}
         return None, headless
     if headless == 'virtual-gpu':
         display: VirtualDisplay = GpuDisplay(
@@ -1186,7 +1193,9 @@ def start_virtual_display(
     if isinstance(getattr(display, 'size', None), tuple):
         _DISPLAY_SIZES[kwargs['virtual_display']] = display.size
     # Set for every display: a number is reused once its server is gone.
-    _DISPLAY_GPUS[kwargs['virtual_display']] = display.gpu.pci_address if isinstance(display, GpuDisplay) else None
+    _DISPLAY_GPUS[kwargs['virtual_display']] = (
+        display.gpu.pci_address if isinstance(display, GpuDisplay) else host_machine.SOFTWARE
+    )
     return display, False
 
 
@@ -1290,8 +1299,8 @@ _OS_CODE = {"windows": "win", "macos": "mac", "linux": "lin"}
 
 # The size of each virtual display start_virtual_display started, by its DISPLAY.
 _DISPLAY_SIZES: Dict[str, Tuple[int, int]] = {}
-# And the PCI address of the card each draws on: None for Xvfb, which has none.
-_DISPLAY_GPUS: Dict[str, Optional[str]] = {}
+# And the PCI address of the card each draws on, or host_machine.SOFTWARE for Xvfb, which has none.
+_DISPLAY_GPUS: Dict[str, str] = {}
 
 
 def presented_screen(
@@ -1315,18 +1324,23 @@ def presented_screen(
     return host_machine.primary_display() or [*host_machine.HEADLESS_SCREEN, 1]
 
 
-def rendering_gpu(headless: Any, virtual_display: Optional[str], env: Mapping[str, Any]) -> Optional[str]:
+def rendering_gpu(
+    headless: Any, virtual_display: Optional[str], env: Mapping[str, Any], executable_path: Any
+) -> Optional[str]:
     """
-    The PCI address of the card a browser launched with these options draws on:
-    headless='virtual-gpu''s, or the one a display-less headless launch on Linux
-    was handed. None when the launch picks none.
+    What a browser launched with these options draws on: the PCI address of the
+    card headless='virtual-gpu' or a display-less headless launch on Linux was
+    handed, or host_machine.SOFTWARE when no GPU draws. None when the launch
+    doesn't say: a display it did not start, and macOS and Windows.
     """
     if virtual_display:
         return _DISPLAY_GPUS.get(virtual_display)
-    node = env.get(HEADLESS_RENDER_NODE_ENV)
     # With a display, headless Firefox uses that display's GL instead.
-    if not headless or not node or env.get('DISPLAY') or env.get('WAYLAND_DISPLAY'):
+    if not headless or _host_os_key() != 'lin' or env.get('DISPLAY') or env.get('WAYLAND_DISPLAY'):
         return None
+    node = env.get(HEADLESS_RENDER_NODE_ENV)
+    if not node or not _draws_headless_on_gpu(executable_path):
+        return host_machine.SOFTWARE
     return next((gpu.pci_address for gpu in enumerate_gpus() if gpu.render_node == node), None)
 
 
@@ -1863,7 +1877,8 @@ def launch_options(
     # This machine's class, sent with every mint (host_machine): read once, before the first.
     machine = (
         host_machine.machine_class(
-            presented_screen(headless, virtual_display, env), rendering_gpu(headless, virtual_display, env)
+            presented_screen(headless, virtual_display, env),
+            rendering_gpu(headless, virtual_display, env, browser_binary),
         )
         if leased
         else None

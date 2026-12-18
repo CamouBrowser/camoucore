@@ -159,9 +159,16 @@ class TestHeadlessGpu:
         assert (display, headless, picked) == (None, True, ['01:00.0'])
         assert kwargs == {'env': {'HOME': '/home/u', utils.HEADLESS_RENDER_NODE_ENV: '/dev/dri/renderD129'}}
 
-    def test_software_sets_nothing(self, monkeypatch):
+    def test_software_hands_the_browser_an_empty_name(self, monkeypatch):
         monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: None)
         kwargs = {'gpu': 'software', 'env': {}}
+        utils.start_virtual_display(True, False, kwargs)
+        # Empty, not unset: launch_options picks a card for a launch that names none.
+        assert kwargs == {'env': {utils.HEADLESS_RENDER_NODE_ENV: ''}}
+
+    def test_a_host_with_no_gpu_is_handed_nothing(self, monkeypatch):
+        monkeypatch.setattr(utils, 'headless_render_node', lambda gpu: None)
+        kwargs = {'env': {}}
         utils.start_virtual_display(True, False, kwargs)
         assert kwargs == {'env': {}}
 

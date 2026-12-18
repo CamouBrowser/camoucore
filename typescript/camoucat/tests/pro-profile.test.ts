@@ -128,6 +128,8 @@ class FakeCloud {
 	/** The profile's hardware half, and what each mint's notices say. */
 	hardware = "drawn";
 	notices: Record<string, any>[] = [];
+	/** The `notices` of the answer to a report; undefined leaves the field out, as an older server does. */
+	observedNotices: Record<string, any>[] | undefined;
 	served = new Map<number, Buffer>();
 	/** What GET /api/v1/gpus answers: the renderers the farm draws on. */
 	renderers: string[] = [];
@@ -353,7 +355,14 @@ class FakeCloud {
 					409,
 					{ error: "observed_already_reported", message: "Already reported." },
 				];
-			return [200, { observed: { ...body, reported_at: now }, stored: true }];
+			return [
+				200,
+				{
+					observed: { ...body, reported_at: now },
+					stored: !this.observedNotices,
+					...(this.observedNotices && { notices: this.observedNotices }),
+				},
+			];
 		}
 		const lease =
 			/^\/api\/v1\/leases\/lse_([0-9a-f-]+)\/(heartbeat|release)$/.exec(url);
@@ -1890,6 +1899,41 @@ describe.runIf(modelReady)("a host profile", () => {
 		expect(cloud.requests.indexOf(puts[0])).toBeLessThan(
 			cloud.requests.length - 1,
 		);
+	});
+
+	it.each([
+		[
+			"notices",
+			[
+				{
+					code: "observed_mismatch",
+					message: "This browser drew on llvmpipe.",
+				},
+				{ code: "gpu_local_only", message: "Renders on its own machine." },
+			],
+			["Camoucat Pro: This browser drew on llvmpipe. (observed_mismatch)"],
+		],
+		["an empty list", [], []],
+		["no notices", undefined, []],
+	])("warns of what the report's answer says: %s", async (_, notices, warnings) => {
+		await launch({ hardware: "host" });
+		const lease = liveLease();
+		const warned: string[] = [];
+		vi.spyOn(LeakWarningClass, "warn").mockImplementation((message) => {
+			warned.push(message);
+		});
+		const logged = vi
+			.spyOn(console, "warn")
+			.mockImplementation(() => undefined);
+		cloud.observedNotices = notices;
+		await pro.observe(lease, observingContext(READ));
+		await lease.close();
+		expect(cloud.calls("PUT", ".*/observed")).toHaveLength(1);
+		expect(warned).toEqual(warnings);
+		const lines = logged.mock.calls.map((call) => String(call[0])).join("\n");
+		expect(lines).not.toContain("observed_mismatch");
+		expect(lines).not.toContain("could not report");
+		expect(lines.includes("(gpu_local_only)")).toBe(!!notices?.length);
 	});
 
 	it("logs a failed report instead of throwing", async () => {

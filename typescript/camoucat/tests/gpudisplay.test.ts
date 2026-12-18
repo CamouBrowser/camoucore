@@ -237,9 +237,17 @@ describe("headless=true on Linux with no display draws with a GPU, as a desktop 
 		});
 	});
 
-	it("software sets nothing", async () => {
+	it("software hands the browser an empty name", async () => {
 		linux(null);
 		const options: Record<string, any> = { gpu: "software", env: {} };
+		await utils.startVirtualDisplay(true, false, options);
+		// Empty, not unset: launchOptions picks a card for a launch that names none.
+		expect(options).toEqual({ env: { [utils.HEADLESS_RENDER_NODE_ENV]: "" } });
+	});
+
+	it("a host with no GPU is handed nothing", async () => {
+		linux(null);
+		const options: Record<string, any> = { env: {} };
 		await utils.startVirtualDisplay(true, false, options);
 		expect(options).toEqual({ env: {} });
 	});

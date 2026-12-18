@@ -418,10 +418,12 @@ caller that brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
   own platform, user agent, cores, screen, GPU and media devices, never drawn
   and never rendered on the farm. Every lease names this machine's class (OS,
   CPU, cores, memory, screen, and the model of the GPU this launch draws on:
-  the card `gpu` names, else the primary one), read from the OS before the launch, and
+  the card `gpu` names, else the primary one, or `software` when no GPU draws, as
+  on Xvfb and with `gpu='software'`), read from the OS before the launch, and
   the first one binds the profile to it. On another machine the profile still
   launches with that machine's hardware, and a `LeakWarning` says so. The
-  launcher reports once what the started browser presents. A `window` size is
+  launcher reports once what the started browser presents, and a `LeakWarning`
+  says when its renderer is not the profile's. A `window` size is
   kept; `screen`, `webgl_config`, `cpu` or `canvas_noise=True` draw that hardware
   again, as a standard launch does, with a `LeakWarning` that the profile no
   longer presents its machine. With `headless='virtual'`, every profile's

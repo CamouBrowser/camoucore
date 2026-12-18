@@ -29,6 +29,9 @@ export const HOST_OS = (
 	>
 )[process.platform];
 
+/** The machine class's `gpu` when no GPU draws the page. */
+export const SOFTWARE = "software";
+
 /** Firefox's headless widget reports this screen unless MOZ_HEADLESS_WIDTH/HEIGHT say otherwise. */
 export const HEADLESS_SCREEN: [number, number] = [1366, 768];
 
@@ -59,8 +62,8 @@ const WINDOWS_DISPLAY_CLASS =
 
 /**
  * The machine object of a mint: this machine, presenting `screen` ([width,
- * height, scale]) and drawing on the GPU at PCI address `gpu`, or on its
- * primary one when the launch picks none.
+ * height, scale]) and drawing on the GPU at PCI address `gpu`, on none
+ * (SOFTWARE), or on its primary one when the launch doesn't say.
  */
 export function machineClass(
 	screen: readonly number[],
@@ -70,7 +73,7 @@ export function machineClass(
 		return {
 			os: HOST_OS,
 			arch: arch(),
-			gpu: gpuName(gpu),
+			gpu: gpu === SOFTWARE ? SOFTWARE : gpuName(gpu),
 			cores: Math.max(1, Math.min(1024, os.cpus().length || 1)),
 			memory_gb: Math.max(
 				1,
@@ -95,7 +98,8 @@ const gpuCache = new Map<string | null, string>();
 
 /**
  * The model name of the GPU at PCI address `address` (Linux, where a launch
- * picks its card), or of the primary GPU, as the OS reports it.
+ * picks its card), or of the primary GPU, as the OS reports it; SOFTWARE on a
+ * machine where the OS lists none.
  */
 export function gpuName(address: string | null = null): string {
 	let cached = gpuCache.get(address);
@@ -104,8 +108,7 @@ export function gpuName(address: string | null = null): string {
 		if (HOST_OS === "macos") name = macGpu(macDisplays());
 		else if (HOST_OS === "windows") name = windowsGpu();
 		else name = linuxGpu(hostMachineDeps.sysfs, address);
-		// A machine with no GPU the OS can name (a VM with no display adapter) still has a class.
-		cached = (name ?? "none").trim().slice(0, 128) || "none";
+		cached = (name ?? "").trim().slice(0, 128) || SOFTWARE;
 		gpuCache.set(address, cached);
 	}
 	return cached;
