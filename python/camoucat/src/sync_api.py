@@ -250,9 +250,9 @@ def NewContext(
             _resolve_proxy_geo(proxy), webrtc_ip, geolocation, context_kwargs
         )
 
-    os, webgl_config = context_identity(browser, os, preset)
+    os, native_gpu = context_identity(browser, os, preset)
     fp = generate_context_fingerprint(
-        preset=preset, os=os, ff_version=ff_version, webrtc_ip=webrtc_ip, webgl_config=webgl_config,
+        preset=preset, os=os, ff_version=ff_version, webrtc_ip=webrtc_ip, native_gpu=native_gpu,
     )
 
     # A browser launched elsewhere takes SOCKS5 credentials too.

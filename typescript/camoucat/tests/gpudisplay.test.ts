@@ -1,7 +1,7 @@
 /**
  * Tests for gpudisplay.ts (headless="virtual-gpu") that need no GPU and go
  * through this launcher: the launch's display, environment and prefs, the
- * identity's GPU probe, and the server kept or failed on the GPU proof. The
+ * identity's native GPU, and the server kept or failed on the GPU proof. The
  * display, and a launch kept or failed on the GPU proof, are camoucore's
  * (core/tests/gpudisplay.test.ts).
  *
@@ -19,7 +19,6 @@ const { recordWarnings } = await import("../src/warnings.js");
 const gpudisplay = await import("../src/gpudisplay.js");
 const { GPU_PREFS, GpuDisplay, PROBE_PAGE } = gpudisplay;
 type GpuDevice = import("../src/gpudisplay.js").GpuDevice;
-const { hostGpu } = await import("../src/host_rendering.js");
 const { firefox } = await import("playwright-core");
 
 const deps = utils.utilsDeps;
@@ -104,23 +103,15 @@ describe("the launch", () => {
 		expect(overrides).toEqual([]);
 	});
 
-	it("probes the identity's GPU on the GPU display, with its prefs", async () => {
-		// The identity claims the GPU Firefox reports on the GPU display, not
-		// the one the desktop renders on.
+	it("leaves the identity's GPU native on the GPU display", async () => {
+		// The browser reports the GPU it draws with on the GPU display: no GPU
+		// is read or written for an identity on the host's OS.
 		started();
 		stubHost();
 		deps.hostOsKey = () => "lin";
-		const probes: any[] = [];
-		deps.hostGpu = async (_exe, _headless, env, prefs) => {
-			probes.push([
-				env.DISPLAY,
-				Object.fromEntries(Object.keys(GPU_PREFS).map((k) => [k, prefs[k]])),
-			]);
-			return ["NVIDIA Corporation", "NVIDIA GeForce GTX 980, or similar"];
-		};
 		const options: Record<string, any> = { gpu: "0" };
 		await utils.startVirtualDisplay("virtual-gpu", false, options);
-		await quietly(() =>
+		const launched = await quietly(() =>
 			utils.launchOptions({
 				...options,
 				os: "linux",
@@ -129,23 +120,15 @@ describe("the launch", () => {
 				i_know_what_im_doing: true,
 			}),
 		);
-		expect(probes).toEqual([[":77", GPU_PREFS]]);
-	});
-
-	it("reads the probe with the launch's rendering prefs only", () => {
-		const launch = vi
-			.spyOn(firefox, "launch")
-			.mockImplementation(() => new Promise(() => undefined));
-		hostGpu(
-			"/x/camoucat",
-			false,
-			{ DISPLAY: ":77" },
-			{ ...GPU_PREFS, "intl.locale.requested": "en-US" },
-		);
-		expect(launch.mock.calls[0][0]?.firefoxUserPrefs).toEqual({
-			...GPU_PREFS,
-			"webgl.force-enabled": true,
-		});
+		const prefs = launched.firefoxUserPrefs;
+		expect(
+			Object.fromEntries(Object.keys(GPU_PREFS).map((k) => [k, prefs[k]])),
+		).toEqual(GPU_PREFS);
+		const config = Object.entries(launched.env)
+			.filter(([k]) => k.startsWith("CAMOU_CONFIG_"))
+			.map(([, v]) => v)
+			.join("");
+		expect(config).not.toContain("webGl:");
 	});
 });
 

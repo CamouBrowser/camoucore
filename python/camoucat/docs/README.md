@@ -186,36 +186,31 @@ or use one browser per OS.
 A page can draw a canvas or a WebGL scene and read the pixels back. Those pixels
 come from the real OS, driver and GPU, whatever the identity claims.
 
-- **On the host's OS**, the launcher starts the browser once, unspoofed and with
-  the same display, reads the GPU Firefox reports, and the identity claims it.
-  The pixels then agree with the identity. A host that renders in software (no
-  working GPU driver, as on most servers) claims its software renderer, such as
-  `llvmpipe` on Linux. Firefox reads the name and the pixels from one GL context,
-  so a machine with a broken driver reports the software renderer too, and a GPU
-  name over software pixels never happens on a real machine.
-- **On another OS, or with another GPU** (`webgl_config`, a preset's GPU, or a
-  host GPU fpgen never recorded), the pixels would show the real one. Camoucat
-  then turns on the canvas protection of `privacy.resistFingerprinting`, and
-  only that:
-  canvas and WebGL readback return random data, as in LibreWolf, Tor Browser
-  and Mullvad Browser. Stock Firefox does not do this, so the launch prints a
+- **On the host's OS, with no GPU named**, the identity claims no GPU: the
+  launcher writes no WebGL vendor, renderer or parameters, and the browser
+  reports its own, as stock Firefox on this machine does. They come from the
+  same GL context as the pixels, so they agree by construction. Nothing is read
+  first: no browser is started to ask the GPU. The CPU the page computes with
+  is this machine's too, unless `cpu` names one, and WebGPU keeps the
+  browser's own adapter. A machine that renders in software (no working GPU
+  driver, as on most servers) reports its software renderer, such as `llvmpipe`
+  on Linux. Contexts of such a browser claim the host's OS and no GPU.
+- **On another OS, or with a GPU named** (`webgl_config`, a preset's GPU or a
+  `webGl:*` config key; the host's own GPU is not read, so naming it counts),
+  the pixels would show the real one. Camoucat then turns on the canvas
+  protection of `privacy.resistFingerprinting`, and only that: canvas and WebGL
+  readback return random data, as in LibreWolf, Tor Browser and Mullvad
+  Browser. Stock Firefox does not do this, so the launch prints a
   `LeakWarning`; the browser reads as a privacy-hardened Firefox rather than a
   stock one.
 
-`canvas_noise=True` turns the protection on for any OS, `canvas_noise=False`
-never.
+`canvas_noise=True` turns the protection on for any OS (and draws a GPU),
+`canvas_noise=False` never.
 
-To read the host's GPU, the first launch in a process starts the browser once
-with no identity and asks WebGL. That read has 30 s; on a slow or loaded
-machine, `CAMOUCAT_GPU_PROBE_TIMEOUT_S` gives it more (in seconds). A read that
-runs out of time fails the launch: without it Camoucat cannot know whether the
-identity's GPU is the one the pixels come from. A launch that names its GPU goes on,
-with the canvas covered.
-
-WebGPU follows the same rule. `navigator.gpu` exists only where Firefox on the
-claimed device has it (Windows and Apple Silicon Macs), and the adapter is the
-host's only when the identity claims the host's GPU. Otherwise
-`requestAdapter()` returns `null`, as Firefox does for a blocked or software GPU.
+WebGPU: `navigator.gpu` exists only where Firefox on the claimed device has it
+(Windows and Apple Silicon Macs). An identity that claims a GPU gets no
+adapter: `requestAdapter()` returns `null`, as Firefox does for a blocked or
+software GPU. A native identity keeps the browser's own WebGPU, untouched.
 
 ### Headless modes
 

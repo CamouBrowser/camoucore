@@ -16,7 +16,7 @@ the goldens are a function of the code alone:
     the fresh salt, generate_fingerprint and get_random_preset.
   * host: XDG_CACHE_HOME points the camoucat cache at a scratch dir; the stock
     profile disk capacity, the host OS key, the host CPU count, the monitor
-    probe, the host GPU probe and the public-IP lookup are patched; the GeoIP
+    probe and the public-IP lookup are patched (no host GPU is read); the GeoIP
     reader is a fake maxminddb module over a fixed table; numpy's weighted
     locale choice uses a fixed uniform draw (same algorithm as numpy, so the
     TS port can mirror it).
@@ -109,8 +109,6 @@ HOST = {
     'cpu_count': 16,
     'disk_capacity_kb': 250_000_000,
     'host_os_key': 'lin',
-    # No WebGL, so the GPU is drawn; scenarios that claim one set their own.
-    'host_gpu': None,
     'display': [1600, 900],
     'public_ip': '81.2.69.160',
     # Neither this host nor a proxy's exit has IPv6.
@@ -122,7 +120,6 @@ HOST = {
 fingerprints.host_cpu_count = lambda: HOST['cpu_count']
 utils._stock_profile_disk_capacity_kb = lambda: HOST['disk_capacity_kb']
 utils._host_os_key = lambda: HOST['host_os_key']
-utils.host_gpu = lambda *args: HOST['host_gpu']
 def _display():
     from camoucore.display import DisplaySize
 
@@ -429,12 +426,11 @@ scenario('executable_from_env', {'process_env': {'CAMOUCAT_EXECUTABLE_PATH': '<B
 
 # canvas_noise: the canvas renders on the host
 LIN_GPU, OTHER_LIN_GPU = INPUTS['webgl_pairs']['lin']
-scenario('canvas_noise_other_os', {'host_gpu': LIN_GPU}, fingerprint=FP['windows'], os='windows')
-scenario('canvas_noise_false', {'host_gpu': LIN_GPU}, fingerprint=FP['windows'], os='windows', canvas_noise=False)
-scenario('canvas_noise_true_host_os', {'host_gpu': LIN_GPU}, fingerprint=FP['linux'], os='linux', canvas_noise=True)
-scenario('host_os_claims_host_gpu', {'host_gpu': LIN_GPU}, fingerprint=FP['linux'], os='linux', headless=True)
-scenario('host_os_pinned_gpu', {'host_gpu': LIN_GPU}, fingerprint=FP['linux'], os='linux',
-         webgl_config=OTHER_LIN_GPU)
+scenario('canvas_noise_other_os', fingerprint=FP['windows'], os='windows')
+scenario('canvas_noise_false', fingerprint=FP['windows'], os='windows', canvas_noise=False)
+scenario('canvas_noise_true_host_os', fingerprint=FP['linux'], os='linux', canvas_noise=True)
+scenario('host_os_native', fingerprint=FP['linux'], os='linux', headless=True)
+scenario('host_os_pinned_gpu', fingerprint=FP['linux'], os='linux', webgl_config=OTHER_LIN_GPU)
 
 # chunking: a config bigger than one env var chunk
 scenario('config_large', fingerprint=FP['linux'], os='linux', i_know_what_im_doing=True,
@@ -483,13 +479,6 @@ def run(name, spec):
 
         restore.append(('get_random_preset', utils.get_random_preset))
         utils.get_random_preset = fake_random_preset
-    if 'host_gpu' in special:
-        def fake_host_gpu(executable_path, headless, env, prefs):
-            calls.append({'fn': 'host_gpu', 'executable_path': executable_path, 'headless': headless})
-            return tuple(special['host_gpu'])
-
-        restore.append(('host_gpu', utils.host_gpu))
-        utils.host_gpu = fake_host_gpu
     env_backup = {}
     for k, v in special.get('process_env', {}).items():
         env_backup[k] = os.environ.get(k)
