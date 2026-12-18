@@ -412,6 +412,19 @@ caller that brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
   persistent context: its identity is the same on every launch, and its
   cookies and storage are restored before the launch and synced back when it
   closes. `warm_plan` is the plan a new profile is made with.
+- **Host profiles**: `profile="studio-mac-01", os="macos", hardware="host"`
+  makes a profile whose hardware is the machine it runs on. Pro draws and keeps
+  its fonts and voices and syncs its state; the browser presents this machine's
+  own platform, user agent, cores, screen, GPU and media devices, never drawn
+  and never rendered on the farm. Every lease names this machine's class (OS,
+  CPU, GPU model, cores, memory, screen), read from the OS before the launch, and
+  the first one binds the profile to it. On another machine the profile still
+  launches with that machine's hardware, and a `LeakWarning` says so. The
+  launcher reports once what the started browser presents. A `window` size is
+  kept; `screen`, `webgl_config`, `cpu` or `canvas_noise=True` draw that hardware
+  again, as a standard launch does, with a `LeakWarning` that the profile no
+  longer presents its machine. With `headless='virtual'`, pass `hardware="host"`
+  on every launch, so the virtual display is a 1920x1080 monitor.
 - **Managed proxies**: `managed=True`, or a `camoucat.Managed(...)`, runs the
   launch behind a proxy paid from the account; any build takes it with a key.
 - **Pro releases**: `camoucat fetch pro [VERSION]` installs a Pro release for
@@ -498,6 +511,7 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 | `profile`, `warm_plan` | `str` | none | Camoucat Pro: a stored profile (needs `os`), and the warm plan a new one is made with (`"none"`, `"standard"`, `"continuous"`). |
 | `managed` | `bool` or `Managed` | none | Camoucat Pro: a managed proxy on any build. `False` asks for none. Raises `ValueError` with `proxy`. |
 | `farm_gpu` | `bool` | the farm for a Windows identity from Linux, else this machine | Camoucat Pro: `False` renders on this machine's GPU (needs no key); `True` on the render farm's (not on a Mac). |
+| `hardware` | `str` | `"drawn"` | Camoucat Pro: `"host"` makes a new `profile` a host profile, presenting the machine it launches on; `"drawn"` draws its hardware. |
 | `pool_profile` | `str` | none | Camoucat Pro's own pool warmer only. |
 
 `NewBrowser` and `AsyncNewBrowser` also take `persistent_context` and

@@ -29,7 +29,13 @@ import { attachDriverDefaults } from "./driver_defaults.js";
 import { generateContextFingerprint } from "./fingerprints.js";
 import { GpuDisplay } from "./gpudisplay.js";
 import { normalize } from "./humanize.js";
-import { attachLease, claim, launchFailed, type ProSession } from "./pro.js";
+import {
+	attachLease,
+	claim,
+	launchFailed,
+	observe,
+	type ProSession,
+} from "./pro.js";
 import {
 	applyNoViewport,
 	attachDesktopOnlyWarning,
@@ -240,6 +246,7 @@ async function launchWith(
 		);
 		attachDriverDefaults(context);
 		if (lease) attachLease(lease, context, "close");
+		await observe(lease, context);
 		return attachVirtualDisplay(context, virtualDisplay);
 	}
 

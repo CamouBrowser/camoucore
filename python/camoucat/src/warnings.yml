@@ -39,6 +39,11 @@ canvas_noise: >-
     the identity claims another OS or GPU than this machine's, whose canvas would
     show the real one. Pass `canvas_noise=False` to keep stock canvas behaviour.
 
+host_profile_override: >-
+    This Camoucat Pro host profile presents the machine it runs on, and {options}
+    draws that hardware instead, as a standard launch does. The profile no longer
+    presents its machine, so Pro does not support this launch.
+
 disable_coop: >-
     Disabling Cross-Origin-Opener-Policy (COOP) handling can potentially be detected by sophisticated WAFs.
 

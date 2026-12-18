@@ -1,5 +1,6 @@
 import ctypes.util
 import json
+import logging
 import re
 import os
 from urllib.parse import urlsplit
@@ -12,7 +13,7 @@ from os import environ
 from os.path import abspath
 from pathlib import Path
 from pprint import pprint
-from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Tuple, Union
 
 import numpy as np
 from camoucore.compact_json import dumps
@@ -37,7 +38,7 @@ from .exceptions import (
     UnknownIPLocation,
 )
 from .fingerprints import Screen, platform_to_os, from_fpgen, from_preset, generate_fingerprint, get_random_preset, _generate_random_font_subset, draw_voice_config, fix_navigator_arch, fix_hardware_concurrency, set_cpu_default, identity_salt, drop_audio_seed, identity_seed, follow_baseline_protection, clamp_screen_to_display, clamp_window_dimensions, clamp_window_position, raise_screen_to_modern_floor, set_media_devices_defaults, WINDOWS_11_MARKER_FONTS, OS_KEYS, OS_NAMES
-from . import coherence, pro
+from . import coherence, host_machine, pro
 from .humanize import HumanizeSetting, normalize as normalize_humanize
 from .ip import proxy_auth_env, proxy_auth_init_script, public_ipv6, socks5_auth
 from .managed import Managed, managed_request
@@ -1173,11 +1174,15 @@ def start_virtual_display(
     elif headless == 'virtual':
         # A passthrough browser reports the display's own size, so its display is a
         # common monitor rather than the 1x1 root an injected screen hides.
-        screen = PASSTHROUGH_SCREEN if kwargs.get('passthrough') and not PRODUCT.getenv(SCREEN_KEY) else None
+        # So does a host profile's, which presents this machine's.
+        presents_display = kwargs.get('passthrough') or kwargs.get('hardware') == 'host'
+        screen = PASSTHROUGH_SCREEN if presents_display and not PRODUCT.getenv(SCREEN_KEY) else None
         display = VirtualDisplay(PRODUCT, debug=debug, screen=screen)
     else:
         return None, headless
     kwargs['virtual_display'] = display.get()
+    if isinstance(getattr(display, 'size', None), tuple):
+        _DISPLAY_SIZES[kwargs['virtual_display']] = display.size
     return display, False
 
 
@@ -1228,7 +1233,7 @@ def _launches_pro_build(executable: str) -> Optional[pro.ProBuild]:
 # The options that ask for Camoucat Pro, each with the value that asks for
 # nothing: no managed proxy (managed=False) and this machine's own GPU
 # (farm_gpu=False) are what every launch does, so they need no key.
-_PRO_OPTIONS = ('profile', 'warm_plan', 'managed', 'farm_gpu', 'pool_profile')
+_PRO_OPTIONS = ('profile', 'warm_plan', 'managed', 'farm_gpu', 'pool_profile', 'hardware')
 
 
 def check_pro_options(options: Dict[str, Any], pro_key: Optional[str]) -> None:
@@ -1275,7 +1280,41 @@ def _choose_rendering(
     firefox_user_prefs.setdefault(pro.RENDER_LOCAL_PREF, True)
 
 
+log = logging.getLogger("camoucat.pro")
+
 _OS_CODE = {"windows": "win", "macos": "mac", "linux": "lin"}
+
+# The size of each virtual display start_virtual_display started, by its DISPLAY.
+_DISPLAY_SIZES: Dict[str, Tuple[int, int]] = {}
+
+
+def presented_screen(
+    headless: Any, virtual_display: Optional[str], env: Mapping[str, Any]
+) -> List[Union[int, float]]:
+    """
+    The screen a browser launched with these options presents when nothing is
+    drawn for it, as [width, height, scale]: the virtual display's, else
+    Firefox's headless screen, else this machine's primary display.
+    """
+    if virtual_display and virtual_display in _DISPLAY_SIZES:
+        return [*_DISPLAY_SIZES[virtual_display], 1]
+    if headless:
+        width, height = host_machine.HEADLESS_SCREEN
+        try:
+            width = int(env.get('MOZ_HEADLESS_WIDTH') or width)
+            height = int(env.get('MOZ_HEADLESS_HEIGHT') or height)
+        except (TypeError, ValueError):
+            pass
+        return [width, height, 1]
+    return host_machine.primary_display() or [*host_machine.HEADLESS_SCREEN, 1]
+
+
+def host_overrides(**options: Any) -> List[str]:
+    """The options among these that name hardware, which a host profile otherwise takes from its machine."""
+    return [
+        name for name, value in options.items()
+        if (value is True if name == 'canvas_noise' else value is not None)
+    ]
 
 
 def _apply_defaults(build: Any) -> Any:
@@ -1433,6 +1472,7 @@ def launch_options(
     managed: Optional[Union[Managed, bool]] = None,
     farm_gpu: Optional[bool] = None,
     pool_profile: Optional[str] = None,
+    hardware: Optional[Literal["drawn", "host"]] = None,
     display_profile: DisplayProfileOption = None,
     passthrough: Optional[bool] = None,
     **launch_options: Dict[str, Any],
@@ -1578,6 +1618,17 @@ def launch_options(
             Camoucat Pro's own pool warmer only: the pool profile ('prf_<uuid>')
             this launch presents, so its lease draws on the GPU that profile is
             pinned to. Any other account's mint is refused.
+        hardware (Optional[str]):
+            The hardware half of a new Camoucat Pro `profile`: "drawn" (the
+            default) draws a whole identity, and "host" makes a host profile,
+            whose hardware is the machine it launches on. Pro draws and keeps
+            its fonts and voices, and syncs its state; the browser presents this
+            machine's own platform, user agent, cores, screen, GPU and media
+            devices, never rendered on the farm. Pass it on every launch of a
+            host profile with headless='virtual', so the virtual display has a
+            real screen size. screen, webgl_config, cpu or canvas_noise=True
+            draw that hardware again, as a standard launch does, with a warning:
+            the profile then no longer presents its machine.
         display_profile (Optional[Union[bytes, str, Path, bool]]):
             The display's ICC colour profile, which ICC-tagged images are converted to
             (a page reads it from their decoded pixels): ICC bytes or a path, e.g. one
@@ -1624,7 +1675,7 @@ def launch_options(
 
     Camoucat Pro has not opened yet: without a Camoucat Pro key (pro_key,
     CAMOUCAT_PRO_KEY or `camoucat login`), profile, warm_plan, managed,
-    farm_gpu and pool_profile, and a Pro build, raise ProNotLaunched, before
+    farm_gpu, pool_profile and hardware, and a Pro build, raise ProNotLaunched, before
     anything is downloaded (managed=False and farm_gpu=False ask for nothing:
     every launch can draw on this machine's GPU). Pro supports an identity of
     this machine's OS, or Windows from Linux or Windows; any other launches
@@ -1633,7 +1684,7 @@ def launch_options(
     # Before anything is downloaded, written or leased.
     check_pro_options(
         {'profile': profile, 'warm_plan': warm_plan, 'managed': managed, 'farm_gpu': farm_gpu,
-         'pool_profile': pool_profile},
+         'pool_profile': pool_profile, 'hardware': hardware},
         pro_key,
     )
     pro.check_farm_gpu(farm_gpu)
@@ -1722,6 +1773,12 @@ def launch_options(
         if profile is None:
             raise ValueError("warm_plan applies to a profile: pass profile too.")
         pro_request["warm_plan"] = warm_plan
+    if hardware is not None:
+        if profile is None:
+            raise ValueError("hardware applies to a profile: pass profile too.")
+        if hardware not in ("drawn", "host"):
+            raise ValueError(f"hardware is 'drawn' or 'host', not {hardware!r}.")
+        pro_request["hardware"] = hardware
     wire = managed_request(managed, profile=profile, proxy=proxy)
     # A Pro build's managed proxy is a section of its lease, and your own proxy tells the lease to add
     # none. A standard build has no lease: it opens a proxy session of its own, below, and only when the
@@ -1744,10 +1801,10 @@ def launch_options(
         )
     if pro_request and not leased:
         raise ValueError(
-            "profile, warm_plan, managed and pool_profile are lease options, and this launch carries its own "
+            "profile, warm_plan, managed, pool_profile and hardware are lease options, and this launch carries its own "
             f"{pro.LEASE_FILE_ENV}."
             if pro_build
-            else "profile, warm_plan and pool_profile need a Camoucat Pro build."
+            else "profile, warm_plan, pool_profile and hardware need a Camoucat Pro build."
         )
     # What the lease adds to the environment, after every launch rule.
     pro_env: Dict[str, str] = {}
@@ -1783,12 +1840,35 @@ def launch_options(
         if newer != browser_binary:
             executable_path, browser_binary = Path(newer), newer
             pro_build = pro.read_build(build_file(browser_binary, "pro-build.json"))
+    # This machine's class, sent with every mint (host_machine): read once, before the first.
+    machine = (
+        host_machine.machine_class(presented_screen(headless, virtual_display, env))
+        if leased
+        else None
+    )
+    # A host profile presents this machine's hardware: nothing of it is drawn, unless the caller names some.
+    host_hardware = False
     if profiled:
-        _choose_rendering(_OS_CODE[os], farm_gpu, pro_request, firefox_user_prefs, i_know_what_im_doing)
-        _HELD.lease = pro.acquire(pro_build, _OS_CODE[os], pro_key, pro_request)
+        if hardware == "host":
+            # Never on the farm: its hardware is this machine's, GPU included.
+            if farm_gpu:
+                log.warning("camoucat-pro: a host profile renders on this machine's own GPU; farm_gpu=True is ignored")
+            pro_request["gpu"] = False
+            firefox_user_prefs.setdefault(pro.RENDER_LOCAL_PREF, True)
+        else:
+            _choose_rendering(_OS_CODE[os], farm_gpu, pro_request, firefox_user_prefs, i_know_what_im_doing)
+        _HELD.lease = pro.acquire(pro_build, _OS_CODE[os], pro_key, pro_request, machine)
         from .pro_profile import open_profile
 
         identity, user_data_dir = open_profile(_HELD.lease, _firefox_version(Path(browser_binary)))
+        if identity.get("hardware") == "host":
+            firefox_user_prefs.setdefault(pro.RENDER_LOCAL_PREF, True)
+            overrides = host_overrides(screen=screen, webgl_config=webgl_config, cpu=cpu, canvas_noise=canvas_noise)
+            if overrides:
+                LeakWarning.warn(
+                    WARNINGS_DATA['host_profile_override'].format(options=', '.join(overrides)), i_know_what_im_doing
+                )
+            host_hardware = not overrides
         # The identity is the bundle's, whole: nothing is drawn for it here.
         config = identity["config"]
         fingerprint = identity["fingerprint"]
@@ -1820,7 +1900,7 @@ def launch_options(
                 )
             pro_request["gpu"] = False
             firefox_user_prefs.setdefault(pro.RENDER_LOCAL_PREF, True)
-            _HELD.lease = pro.acquire(pro_build, pro.host_os_code(), pro_key, pro_request)
+            _HELD.lease = pro.acquire(pro_build, pro.host_os_code(), pro_key, pro_request, machine)
             env[pro.LEASE_FILE_ENV] = str(_HELD.lease.path)
             proxy = _lease_proxy(_HELD.lease.grants) or proxy
         return _passthrough_options(
@@ -1924,7 +2004,13 @@ def launch_options(
     # headless one to get_screen_cons(), which then skipped the bound entirely.
     screen_cons = screen or (get_screen_cons(headless) if has_display(env) else None)
 
-    if not _used_preset and fingerprint is None:
+    if host_hardware:
+        # A host profile presents this machine: its platform, user agent, cores,
+        # screen, GPU and media devices are the browser's own, and none is drawn.
+        # A window size is not hardware, so the caller's is kept.
+        if window:
+            config['window.outerWidth'], config['window.outerHeight'] = int(window[0]), int(window[1])
+    elif not _used_preset and fingerprint is None:
         # Default: synthetic generation via fpgen (infinite unique fingerprints)
         fingerprint = generate_fingerprint(
             screen=screen_cons,
@@ -1982,7 +2068,7 @@ def launch_options(
             pro_request["persona"] = list(webgl_config or (config['webGl:vendor'], config['webGl:renderer']))
     if leased:
         if _HELD.lease is None:
-            _HELD.lease = pro.acquire(pro_build, target_os, pro_key, pro_request)
+            _HELD.lease = pro.acquire(pro_build, target_os, pro_key, pro_request, machine)
         lease = _HELD.lease
         pro_env[pro.LEASE_FILE_ENV] = str(lease.path)
         grants = lease.grants
@@ -2017,17 +2103,17 @@ def launch_options(
     # A preset whose screen is a phone viewport is not a real desktop device;
     # the floor is normally skipped for presets, on the assumption that a preset
     # IS a real machine, which 736x414 disproves.
-    if not _user_set_screen_window and coherence.screen_is_implausible(config):
+    if not host_hardware and not _user_set_screen_window and coherence.screen_is_implausible(config):
         coherence.repair_screen_orientation(config)
         raise_screen_to_modern_floor(config)
 
     # Correct fingerprint inconsistencies that leak as headless /
     # impossible-geometry tells, unless the user is driving these themselves.
-    if not _user_set_arch:
+    if not _user_set_arch and not host_hardware:
         fix_navigator_arch(config, target_os)
-    if not _user_set_navigator:
+    if not _user_set_navigator and not host_hardware:
         fix_hardware_concurrency(config, can_pin=bool(pin_cpu_cores), target_os=target_os)
-    if not _user_set_screen_window:
+    if not _user_set_screen_window and not host_hardware:
         # Lift netbook-era geometry to something current hardware reports,
         # before the display clamp below so a genuinely small real monitor
         # still wins (#729). Synthetic draws only: a preset is a real device,
@@ -2100,7 +2186,7 @@ def launch_options(
     # media-devices.json, seeded by the identity) unless the caller set any
     # mediaDevices: key. An empty enumerateDevices() list is a headless tell;
     # a wrong label after a grant is a spoof tell.
-    if not _user_set_media_devices:
+    if not _user_set_media_devices and not host_hardware:
         set_media_devices_defaults(config, _identity_salt)
 
     # A caller's display ICC profile, which tagged images are converted to
@@ -2421,7 +2507,8 @@ def launch_options(
     # WebGL pool below defers to them (a preset's own GPU pair wins over
     # sampling). Here, not earlier, because the check reads the core count and
     # the screen, which the host core count and the display clamp replace.
-    warn_kept_incoherent(coherence.drop_incoherent_source_values(config, target_os, _caller_keys))
+    if not host_hardware:
+        warn_kept_incoherent(coherence.drop_incoherent_source_values(config, target_os, _caller_keys))
 
     named_gpu = webgl_config or (config.get('webGl:vendor'), config.get('webGl:renderer'))
     cover_canvas, native_gpu = plan_rendering(
@@ -2493,7 +2580,8 @@ def launch_options(
     # generator, GPU from fpgen's WebGL records, fonts and voices from their own
     # catalogues -- so a machine that never existed can be assembled from parts
     # that are each fine on their own. See coherence.py.
-    _incoherent = coherence.apply(config, target_os, _caller_keys)
+    # A host profile's hardware is a real machine's, coherent by construction.
+    _incoherent = [] if host_hardware else coherence.apply(config, target_os, _caller_keys)
     warn_kept_incoherent(_incoherent)
     if _incoherent and debug:
         for _violation in _incoherent:

@@ -234,6 +234,7 @@ async def _launch_browser(
         driver_defaults.mark(context)
         if lease:
             pro.attach_lease(lease, context, 'close', is_async=True)
+            await pro.observe_async(lease, context)
         telemetry.attach(context, reporter, is_async=True)
         return await async_attach_vd(context, virtual_display)
 

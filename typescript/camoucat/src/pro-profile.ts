@@ -139,8 +139,11 @@ const sha256 = (data: Uint8Array) => createHash("sha256").update(data).digest();
 /** The launch options that present a profile's identity, from its bundle. */
 export interface ProfileIdentity {
 	config: Record<string, any>;
-	fingerprint: Record<string, any>;
+	/** null for a host profile, whose hardware is the machine's own. */
+	fingerprint: Record<string, any> | null;
 	os: string;
+	/** "host": the hardware half is the machine's own, and the bundle carries none of it (SPEC-PROFILES § 13). */
+	hardware: "drawn" | "host";
 	ff_version: number;
 	firefox_user_prefs: Record<string, any>;
 	exclude_addons: string[];
@@ -178,6 +181,7 @@ export function identityOptions(
 		config,
 		fingerprint: bundle.browserforge_fingerprint,
 		os: bundle.profile.os,
+		hardware: bundle.profile.hardware === "host" ? "host" : "drawn",
 		ff_version: Number(ffMajor),
 		firefox_user_prefs: { ...bundle.prefs },
 		exclude_addons: Object.keys(DefaultAddons),

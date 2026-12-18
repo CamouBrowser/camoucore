@@ -40,6 +40,7 @@ import {
 	WalletEmpty,
 } from "./exceptions.js";
 import { GpuDisplay } from "./gpudisplay.js";
+import type { MachineClass } from "./host_machine.js";
 import type { Managed } from "./managed.js";
 import { OS_NAME, userConfigDir } from "./paths.js";
 import { PRODUCT } from "./product.js";
@@ -305,6 +306,7 @@ const PRO_OPTIONS: readonly string[] = [
 	"managed",
 	"farm_gpu",
 	"pool_profile",
+	"hardware",
 ];
 
 /** Throw ProNotLaunched for the first Pro option `options` asks for without a Pro key. */
@@ -509,12 +511,128 @@ export function post(
 export function logNotices(notices: unknown): void {
 	if (!Array.isArray(notices)) return;
 	for (const notice of notices) {
-		if (notice && typeof notice === "object" && notice.message) {
+		// A host profile's machine notices are LeakWarnings (warnHostNotices), not log lines.
+		if (
+			notice &&
+			typeof notice === "object" &&
+			notice.message &&
+			!HOST_NOTICE_LEAKS.includes(notice.code)
+		) {
 			console.warn(
 				`${PRODUCT.name}: ${notice.message} (${notice.code ?? "notice"})`,
 			);
 		}
 	}
+}
+
+/**
+ * What a host profile's notices mean for the page: its hardware is not the
+ * machine's it was made on, or nobody can tell. Each is a LeakWarning; the rest
+ * of a lease's notices are only logged.
+ */
+export const HOST_NOTICE_LEAKS: readonly string[] = [
+	"machine_mismatch",
+	"machine_unknown",
+];
+
+/** A LeakWarning for each notice that says a host profile does not present the machine it was made on. */
+export function warnHostNotices(notices: unknown): void {
+	if (!Array.isArray(notices)) return;
+	for (const notice of notices) {
+		if (
+			notice &&
+			typeof notice === "object" &&
+			HOST_NOTICE_LEAKS.includes(notice.code) &&
+			notice.message
+		) {
+			LeakWarning.warn(
+				`${PRODUCT.title} Pro: ${notice.message} (${notice.code})`,
+			);
+		}
+	}
+}
+
+export const OBSERVED_TIMEOUT_S = 10;
+/** SPEC-PROFILES § 13.5: strings are at most this long. */
+const OBSERVED_STRING_MAX = 256;
+
+/**
+ * Read in one page of a host profile's browser right after it starts: what the
+ * page sees of the machine. Called in place: Playwright evaluates a string as an
+ * expression, so a bare arrow function would never run.
+ */
+export const READ_OBSERVED = `(() => {
+    let webgl = null;
+    try {
+        const gl = document.createElement('canvas').getContext('webgl');
+        if (gl) {
+            const info = gl.getExtension('WEBGL_debug_renderer_info');
+            webgl = {
+                vendor: String(gl.getParameter(info ? info.UNMASKED_VENDOR_WEBGL : gl.VENDOR)),
+                renderer: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
+            };
+        }
+    } catch (e) {}
+    return {
+        webgl,
+        screen: { width: screen.width, height: screen.height, device_pixel_ratio: window.devicePixelRatio },
+        hardware_concurrency: navigator.hardwareConcurrency,
+        device_memory: navigator.deviceMemory === undefined ? null : navigator.deviceMemory,
+        platform: navigator.platform,
+    };
+})()`;
+
+/** READ_OBSERVED's answer as the PUT /observed body: strings cut to the limit, numbers positive. */
+export function observedBody(read: Record<string, any>): Record<string, any> {
+	const text = (value: unknown) =>
+		String(value ?? "").slice(0, OBSERVED_STRING_MAX);
+	const positive = (value: unknown) =>
+		typeof value === "number" && value > 0 ? value : 1;
+	const webgl = read.webgl;
+	const screen = read.screen ?? {};
+	const memory = read.device_memory;
+	return {
+		webgl:
+			webgl && typeof webgl === "object"
+				? { vendor: text(webgl.vendor), renderer: text(webgl.renderer) }
+				: null,
+		screen: {
+			width: Math.trunc(positive(screen.width)),
+			height: Math.trunc(positive(screen.height)),
+			device_pixel_ratio: positive(screen.device_pixel_ratio),
+		},
+		hardware_concurrency: Math.trunc(positive(read.hardware_concurrency)),
+		device_memory: typeof memory === "number" && memory > 0 ? memory : null,
+		platform: text(read.platform),
+	};
+}
+
+/**
+ * For a host profile's lease: read what a page of `context` (its persistent
+ * context, just launched) sees of this machine, and report it in the
+ * background; the lease's close() waits for the report. Logged, never thrown.
+ */
+export async function observe(
+	lease: Lease | ProxySession | null,
+	context: { newPage(): Promise<any> },
+): Promise<void> {
+	if (!(lease instanceof Lease) || !lease.hostProfile || lease.observing)
+		return;
+	let read: Record<string, any>;
+	try {
+		const page = await context.newPage();
+		try {
+			read = await page.evaluate(READ_OBSERVED);
+		} finally {
+			await page.close();
+		}
+	} catch (error) {
+		console.warn(
+			`${PRODUCT.name}-pro: could not read what this host profile's browser presents: ${(error as Error).message}`,
+		);
+		return;
+	}
+	lease.reportInBackground(read);
 }
 
 export function transient(error: unknown): boolean {
@@ -777,6 +895,8 @@ export interface LeaseRequest {
 	persona?: [string, string];
 	/** Pro's own pool warmer: the pool profile ('prf_<uuid>') this launch presents. */
 	pool_profile?: string;
+	/** A new profile's hardware half: drawn, or this machine's own (SPEC-PROFILES § 13). */
+	hardware?: "drawn" | "host";
 }
 
 /** Ends a lease's browser session: set for a profile whose state syncs when it closes. */
@@ -816,12 +936,17 @@ export class Lease {
 	#renewing = true;
 	#failingSince: number | null = null;
 	#failures = 0;
+	/** Whether this lease has reported what its browser observed (a host profile's, once). */
+	observedReported = false;
+	#reporting: Promise<unknown> | null = null;
 
 	private constructor(
 		readonly build: ProBuild,
 		readonly targetOs: string,
 		key: string,
 		readonly request: LeaseRequest,
+		/** This machine's class (hostMachine.machineClass), sent with every mint. */
+		readonly machine: MachineClass | null = null,
 	) {
 		this.#key = key;
 		this.#base = apiBase(build);
@@ -833,13 +958,56 @@ export class Lease {
 		targetOs: string,
 		key: string,
 		request: LeaseRequest = {},
+		machine: MachineClass | null = null,
 	): Promise<Lease> {
-		const lease = new Lease(build, targetOs, key, request);
+		const lease = new Lease(build, targetOs, key, request, machine);
 		await lease.#mint();
 		LIVE.set(lease.path, lease);
 		watchExit();
 		lease.#schedule(lease.#nextBeat());
 		return lease;
+	}
+
+	/** Whether the lease holds a host profile: one whose hardware is this machine's (SPEC-PROFILES § 13). */
+	get hostProfile(): boolean {
+		return this.grants.profile?.hardware === "host";
+	}
+
+	/** Whether what the browser presents is reported, or being reported: once per lease. */
+	get observing(): boolean {
+		return this.observedReported || this.#reporting !== null;
+	}
+
+	/**
+	 * Report once what the host profile's browser presents (PUT
+	 * /leases/{id}/observed). Logged, never thrown: the profile works the same
+	 * without it. Resolves to the answer, or null.
+	 */
+	async reportObserved(
+		read: Record<string, any>,
+	): Promise<Record<string, any> | null> {
+		if (this.observedReported || !this.leaseId || this.#released) return null;
+		this.observedReported = true;
+		try {
+			return await call(
+				"PUT",
+				`/api/v1/leases/${this.leaseId}/observed`,
+				observedBody(read),
+				{ key: this.#key, base: this.#base, timeoutS: OBSERVED_TIMEOUT_S },
+			);
+		} catch (error) {
+			const code = (error as ProError).code;
+			if (code !== "observed_already_reported" && code !== "not_a_host_profile")
+				console.warn(
+					`${PRODUCT.name}-pro: could not report what this host profile's browser presents: ${(error as Error).message}`,
+				);
+			return null;
+		}
+	}
+
+	/** reportObserved() without waiting; close() waits for it before ending the lease. */
+	reportInBackground(read: Record<string, any>): void {
+		this.#reporting = this.reportObserved(read).catch(() => null);
 	}
 
 	/** Call the API with this lease's key. */
@@ -910,7 +1078,12 @@ export class Lease {
 			host: {
 				fingerprint: this.#host,
 				label: os.hostname().slice(0, 64),
-				capability: { host: { os: HOST_OS } },
+				capability: {
+					host: {
+						os: HOST_OS,
+						...(this.machine ? { machine: this.machine } : {}),
+					},
+				},
 			},
 			// One key across the retries of this mint, so a retry after a lost
 			// response gets the same lease back rather than a second one.
@@ -957,6 +1130,7 @@ export class Lease {
 			SECTIONS.map((name) => [name, minted[name] ?? null]),
 		);
 		logNotices(minted.notices);
+		warnHostNotices(minted.notices);
 		this.accountId = Number(
 			minted.account_id ?? tokenFields(minted.token).account_id,
 		);
@@ -1169,6 +1343,8 @@ export class Lease {
 	 */
 	close(): Promise<void> {
 		this.#closed ??= (async () => {
+			// A report still in flight goes first: the lease it names ends below.
+			await this.#reporting;
 			if (this.onClose) await this.onClose(this);
 			else await this.release();
 		})();
@@ -1250,10 +1426,11 @@ export async function acquire(
 	targetOs: string,
 	key?: string | null,
 	request: LeaseRequest = {},
+	machine: MachineClass | null = null,
 ): Promise<Lease> {
 	const resolved = resolveKey(key);
 	cleanStaleLeases();
-	return Lease.acquire(build, TARGET_OS[targetOs], resolved, request);
+	return Lease.acquire(build, TARGET_OS[targetOs], resolved, request, machine);
 }
 
 /**

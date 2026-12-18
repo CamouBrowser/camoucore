@@ -177,6 +177,7 @@ def _launch(
             driver_defaults.mark(context)
             if lease:
                 pro.attach_lease(lease, context, 'close')
+                pro.observe(lease, context)
             telemetry.attach(context, telemetry.start(from_options, telemetry_setting, passthrough), is_async=False)
             return sync_attach_vd(context, virtual_display), launch_os(from_options)
 

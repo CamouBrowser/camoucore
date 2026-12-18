@@ -167,6 +167,8 @@ def identity_options(bundle: Dict[str, Any], ff_major: str) -> Dict[str, Any]:
         },
         "fingerprint": bundle["browserforge_fingerprint"],
         "os": bundle["profile"]["os"],
+        # "host": the hardware half is the machine's own, and the bundle carries none of it (SPEC-PROFILES § 13).
+        "hardware": bundle["profile"].get("hardware") or "drawn",
         "ff_version": int(ff_major),
         "firefox_user_prefs": dict(bundle["prefs"]),
         "exclude_addons": list(DefaultAddons),

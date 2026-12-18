@@ -215,6 +215,11 @@
     "about": "Camoucat Pro (needs a Pro key; without one it raises ProNotLaunched): the warm plan a new profile is created with, \"none\", \"standard\" or \"continuous\". null leaves it to the API.",
     "examples": ["none", "standard"]
   },
+  "hardware": {
+    "default": null,
+    "about": "Camoucat Pro (needs a Pro key; without one it raises ProNotLaunched): the hardware half of a new profile. \"drawn\" (null means the same) draws a whole identity; \"host\" makes a host profile, which presents the machine it launches on (its platform, user agent, cores, screen, GPU and media devices, rendered here) while Pro keeps its fonts, voices and state.",
+    "examples": ["host", "drawn"]
+  },
   "farm_gpu": {
     "default": null,
     "about": "Camoucat Pro: where WebGL, WebGPU and canvas are drawn. false: this machine's GPU (needs no key; a standard build always renders here). true: the Pro render farm's GPU (raises on a Mac). Unset: the farm for a Windows identity launched from Linux, this machine for every other launch.",

@@ -625,10 +625,22 @@ class Lease:
     this machine.
     """
 
-    def __init__(self, build: ProBuild, target_os: str, key: str, request: Optional[Dict[str, Any]] = None) -> None:
+    def __init__(
+        self,
+        build: ProBuild,
+        target_os: str,
+        key: str,
+        request: Optional[Dict[str, Any]] = None,
+        machine: Optional[Dict[str, Any]] = None,
+    ) -> None:
         self.build = build
         self.target_os = target_os
         self.request = dict(request or {})
+        # This machine's class (host_machine.machine_class), sent with every mint.
+        self.machine = machine
+        # Whether this lease has reported what its browser observed (a host profile's, once).
+        self.observed_reported = False
+        self._observed_thread: Optional[threading.Thread] = None
         self._key = key
         self._base = api_base(build)
         self._host = host_fingerprint()
@@ -708,7 +720,7 @@ class Lease:
             "host": {
                 "fingerprint": self._host,
                 "label": socket.gethostname()[:64],
-                "capability": {"host": {"os": HOST_OS}},
+                "capability": {"host": {"os": HOST_OS, **({"machine": self.machine} if self.machine else {})}},
             },
             # One key across the retries of this mint, so a retry after a lost
             # response gets the same lease back rather than a second one.
@@ -745,6 +757,7 @@ class Lease:
         self.grants = {name: lease.get(name) for name in SECTIONS}
         from .proxy_session import log_notices
         log_notices(lease.get("notices"))
+        warn_host_notices(lease.get("notices"))
         self.account_id = int(lease.get("account_id") or token_fields(lease["token"])["account_id"])
         self._seq = 0
         self._heartbeat_s = float(lease["limits"]["heartbeat_s"])
@@ -757,6 +770,48 @@ class Lease:
             raise ProClockSkew(skew)
         self._write(lease["token"])
         self._write_render(self.grants.get("gpu"))
+
+    @property
+    def host_profile(self) -> bool:
+        """Whether the lease holds a host profile: one whose hardware is this machine's (SPEC-PROFILES § 13)."""
+        return (self.grants.get("profile") or {}).get("hardware") == "host"
+
+    def report_observed(self, observed: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """
+        Report once what the host profile's browser presents (PUT /leases/{id}/observed). Logged,
+        never raised: the profile works the same without it. Returns the answer, or None.
+        """
+        if self.observed_reported or not self.lease_id or self._released:
+            return None
+        self.observed_reported = True
+        try:
+            answer = call(
+                "PUT", f"/api/v1/leases/{self.lease_id}/observed", observed_body(observed),
+                key=self._key, timeout=OBSERVED_TIMEOUT_S, base=self._base,
+            )
+        except ProError as error:
+            if error.code in ("observed_already_reported", "not_a_host_profile"):
+                log.debug("camoucat-pro: observed hardware not recorded: %s", error)
+            else:
+                log.warning("camoucat-pro: could not report what this host profile's browser presents: %s", error)
+            return None
+        except Exception as error:  # nosec
+            log.warning("camoucat-pro: could not report what this host profile's browser presents: %s", error)
+            return None
+        log.debug("camoucat-pro: observed hardware reported (stored on the profile: %s)", answer.get("stored"))
+        return answer
+
+    @property
+    def observing(self) -> bool:
+        """Whether what the browser presents is reported, or being reported: once per lease."""
+        return self.observed_reported or self._observed_thread is not None
+
+    def report_in_background(self, read: Dict[str, Any]) -> None:
+        """report_observed() off the caller's thread; close() waits for it before ending the lease."""
+        self._observed_thread = threading.Thread(
+            target=self.report_observed, args=(read,), name="camoucat-pro-observed", daemon=True
+        )
+        self._observed_thread.start()
 
     def _write(self, token: str) -> None:
         with self._write_lock:
@@ -889,6 +944,10 @@ class Lease:
         sync, which releases the lease itself), else a release. Only the first
         call does anything; every call raises what it raised.
         """
+        # A report still in flight goes first: the lease it names ends below.
+        reporting = self._observed_thread
+        if reporting is not None and reporting is not threading.current_thread():
+            reporting.join(OBSERVED_TIMEOUT_S)
         with self._close_lock:
             if not self._closed:
                 self._closed = True
@@ -927,12 +986,121 @@ def served_gpus(build: ProBuild, target_os: str, key: Optional[str] = None) -> F
 
 
 def acquire(
-    build: ProBuild, target_os: str, key: Optional[str] = None, request: Optional[Dict[str, Any]] = None
+    build: ProBuild,
+    target_os: str,
+    key: Optional[str] = None,
+    request: Optional[Dict[str, Any]] = None,
+    machine: Optional[Dict[str, Any]] = None,
 ) -> Lease:
-    """Mint a lease for a Pro build about to launch an identity of `target_os` ('win', 'mac', 'lin')."""
+    """
+    Mint a lease for a Pro build about to launch an identity of `target_os` ('win', 'mac', 'lin'),
+    on this machine of class `machine` (host_machine.machine_class), when known.
+    """
     resolved = resolve_key(key)
     clean_stale_leases()
-    return Lease(build, TARGET_OS[target_os], resolved, request)
+    return Lease(build, TARGET_OS[target_os], resolved, request, machine)
+
+
+# What a host profile's notices mean for the page: its hardware is not the machine's it was made on, or
+# nobody can tell. Each is a LeakWarning; the rest of a lease's notices are only logged.
+HOST_NOTICE_LEAKS = ("machine_mismatch", "machine_unknown")
+OBSERVED_TIMEOUT_S = 10.0
+# SPEC-PROFILES § 13.5: strings are at most this long.
+OBSERVED_STRING_MAX = 256
+
+# Read in one page of a host profile's browser right after it starts: what the page sees of the machine.
+READ_OBSERVED = """() => {
+    let webgl = null;
+    try {
+        const gl = document.createElement('canvas').getContext('webgl');
+        if (gl) {
+            const info = gl.getExtension('WEBGL_debug_renderer_info');
+            webgl = {
+                vendor: String(gl.getParameter(info ? info.UNMASKED_VENDOR_WEBGL : gl.VENDOR)),
+                renderer: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
+            };
+        }
+    } catch (e) {}
+    return {
+        webgl,
+        screen: { width: screen.width, height: screen.height, device_pixel_ratio: window.devicePixelRatio },
+        hardware_concurrency: navigator.hardwareConcurrency,
+        device_memory: navigator.deviceMemory === undefined ? null : navigator.deviceMemory,
+        platform: navigator.platform,
+    };
+}"""
+
+
+def observed_body(read: Dict[str, Any]) -> Dict[str, Any]:
+    """READ_OBSERVED's answer as the PUT /observed body: strings cut to the limit, numbers positive."""
+
+    def text(value: Any) -> str:
+        return str(value)[:OBSERVED_STRING_MAX]
+
+    def positive(value: Any, floor: float = 1) -> Any:
+        return value if isinstance(value, (int, float)) and value > 0 else floor
+
+    webgl = read.get("webgl")
+    screen = read.get("screen") or {}
+    memory = read.get("device_memory")
+    return {
+        "webgl": {"vendor": text(webgl.get("vendor")), "renderer": text(webgl.get("renderer"))}
+        if isinstance(webgl, dict)
+        else None,
+        "screen": {
+            "width": int(positive(screen.get("width"))),
+            "height": int(positive(screen.get("height"))),
+            "device_pixel_ratio": positive(screen.get("device_pixel_ratio")),
+        },
+        "hardware_concurrency": int(positive(read.get("hardware_concurrency"))),
+        "device_memory": memory if isinstance(memory, (int, float)) and memory > 0 else None,
+        "platform": text(read.get("platform") or ""),
+    }
+
+
+def observe(lease: Optional[Lease], context: Any) -> None:
+    """
+    For a host profile's lease: read what a page of `context` (its persistent
+    context, just launched) sees of this machine, and report it in the
+    background. Logged, never raised.
+    """
+    if lease is None or not getattr(lease, "host_profile", False) or lease.observing:
+        return
+    try:
+        page = context.new_page()
+        try:
+            read = page.evaluate(READ_OBSERVED)
+        finally:
+            page.close()
+    except Exception as error:  # nosec
+        log.warning("camoucat-pro: could not read what this host profile's browser presents: %s", error)
+        return
+    lease.report_in_background(read)
+
+
+async def observe_async(lease: Optional[Lease], context: Any) -> None:
+    """observe() for an async persistent context."""
+    if lease is None or not getattr(lease, "host_profile", False) or lease.observing:
+        return
+    try:
+        page = await context.new_page()
+        try:
+            read = await page.evaluate(READ_OBSERVED)
+        finally:
+            await page.close()
+    except Exception as error:  # nosec
+        log.warning("camoucat-pro: could not read what this host profile's browser presents: %s", error)
+        return
+    lease.report_in_background(read)
+
+
+def warn_host_notices(notices: Any) -> None:
+    """A LeakWarning for each notice that says a host profile does not present the machine it was made on."""
+    from ._warnings import LeakWarning
+
+    for notice in notices or ():
+        if isinstance(notice, dict) and notice.get("code") in HOST_NOTICE_LEAKS and notice.get("message"):
+            LeakWarning.warn(f"Camoucat Pro: {notice['message']} ({notice['code']})")
 
 
 def claim(options: Dict[str, Any], display: Any = None) -> Optional[Any]:

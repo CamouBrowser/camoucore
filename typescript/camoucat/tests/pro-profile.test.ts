@@ -43,6 +43,7 @@ const { ProxyNetwork, ProxyProvider, ProxyType } = await import(
 	"../src/managed.js"
 );
 const errors = await import("../src/exceptions.js");
+const { LeakWarning: LeakWarningClass } = await import("../src/warnings.js");
 const state = await import("../src/pro-state.js");
 const profiles = await import("../src/pro-profile.js");
 const modelReady = (await import("./fpgen-setup.js")).MODEL.ok;
@@ -124,6 +125,9 @@ class FakeCloud {
 	heartbeatS = 60;
 	keyClass = "account";
 	transport = "direct";
+	/** The profile's hardware half, and what each mint's notices say. */
+	hardware = "drawn";
+	notices: Record<string, any>[] = [];
 	served = new Map<number, Buffer>();
 	/** What GET /api/v1/gpus answers: the renderers the farm draws on. */
 	renderers: string[] = [];
@@ -289,6 +293,9 @@ class FakeCloud {
 						os: body.os,
 						warm_plan: this.keyClass === "account" ? "none" : "standard",
 						key_class: this.keyClass,
+						hardware: this.hardware,
+						machine: null,
+						observed: null,
 						egress_regime: "none",
 						bundle: {
 							url: `${this.base}/store/bundle`,
@@ -322,11 +329,31 @@ class FakeCloud {
 					token: tokenFor(leaseId),
 					limits: { ttl_s: 1800, heartbeat_s: this.heartbeatS, grace_s: 180 },
 					host: { fingerprint: body.host.fingerprint, fidelity: "native" },
-					notices: [],
+					notices: [...this.notices],
 					profile,
 					...this.sections,
 				},
 			];
+		}
+		if (
+			method === "PUT" &&
+			/^\/api\/v1\/leases\/lse_[0-9a-f-]+\/observed$/.test(url)
+		) {
+			if (this.hardware !== "host")
+				return [
+					409,
+					{ error: "not_a_host_profile", message: "No host profile." },
+				];
+			// Recorded before it is answered, so the first report already counts once.
+			if (
+				this.requests.filter((r) => r.method === "PUT" && r.path === url)
+					.length > 1
+			)
+				return [
+					409,
+					{ error: "observed_already_reported", message: "Already reported." },
+				];
+			return [200, { observed: { ...body, reported_at: now }, stored: true }];
 		}
 		const lease =
 			/^\/api\/v1\/leases\/lse_([0-9a-f-]+)\/(heartbeat|release)$/.exec(url);
@@ -1627,5 +1654,296 @@ describe("capture waits for Firefox to let go of the profile", () => {
 		fs.symlinkSync("127.0.0.1:+2147483646", path.join(dir, "lock"));
 		await profiles.profileReleased(dir, 10_000, 20);
 		expect(Date.now() - started).toBeLessThan(1_000);
+	});
+});
+
+// ── host profiles (SPEC-PROFILES § 13) ──────────────────────────────────────
+
+const HOST_FONTS = ["Arial", "DejaVu Sans", "Liberation Serif"];
+const HOST_BUNDLE = {
+	format: "cfp-bundle/1",
+	bundle_version: 1,
+	profile: { id: PROFILE_ID, os: "linux", hardware: "host" },
+	config: { fonts: HOST_FONTS, voices: [], "voices:blockIfNotDefined": true },
+	browserforge_fingerprint: null,
+	prefs: {},
+};
+/** The hardware half a host profile takes from its machine: never in its config. */
+const HARDWARE_KEYS = [
+	"navigator.platform",
+	"navigator.oscpu",
+	"navigator.userAgent",
+	"navigator.appVersion",
+	"navigator.hardwareConcurrency",
+	"screen.",
+	"window.outerWidth",
+	"window.outerHeight",
+	"window.screenY",
+	"webGl:",
+	"webGl2:",
+	"mediaDevices:",
+];
+const hardwareIn = (config: Record<string, any>) =>
+	Object.keys(config)
+		.filter((key) => HARDWARE_KEYS.some((prefix) => key.startsWith(prefix)))
+		.sort();
+
+const READ = {
+	webgl: { vendor: "Apple", renderer: "Apple M4 Max" },
+	screen: { width: 1728, height: 1117, device_pixel_ratio: 2 },
+	hardware_concurrency: 16,
+	device_memory: null,
+	platform: "MacIntel",
+};
+
+/** A persistent context whose page reads READ_OBSERVED as `read`. */
+function observingContext(read: Record<string, any>) {
+	const scripts: string[] = [];
+	return {
+		scripts,
+		async newPage() {
+			return {
+				evaluate: async (script: string) => {
+					scripts.push(script);
+					// As Playwright does with a string: an expression, whose value a
+					// function is not.
+					const value = new Function(
+						"document",
+						"screen",
+						"window",
+						"navigator",
+						`return (${script});`,
+					)(
+						{ createElement: () => ({ getContext: () => null }) },
+						{ width: read.screen.width, height: read.screen.height },
+						{ devicePixelRatio: read.screen.device_pixel_ratio },
+						{
+							hardwareConcurrency: read.hardware_concurrency,
+							platform: read.platform,
+						},
+					);
+					return typeof value === "function"
+						? undefined
+						: { ...value, webgl: read.webgl };
+				},
+				close: async () => undefined,
+			};
+		},
+	};
+}
+
+describe.runIf(modelReady)("a host profile", () => {
+	let exe: string;
+	beforeEach(() => {
+		stubHost();
+		const dir = fs.mkdtempSync(path.join(SCRATCH, "build-"));
+		fs.cpSync(BUNDLE, dir, { recursive: true });
+		exe = path.join(dir, "camoucat-bin");
+		fs.writeFileSync(path.join(dir, "pro-build.json"), JSON.stringify(BUILD));
+		const deps = utils.utilsDeps;
+		deps.hostOsKey = () => "lin";
+		deps.osName = () => "lin";
+		deps.publicIp = async () => "203.0.113.9";
+		deps.getGeolocation = (async () => ({
+			asConfig: () => ({
+				timezone: "America/New_York",
+				"locale:language": "en",
+				"locale:region": "US",
+			}),
+		})) as any;
+		cloud.hardware = "host";
+		cloud.setBundle(HOST_BUNDLE);
+	});
+	const launch = (extra: Record<string, any> = {}) =>
+		quietly(() =>
+			utils.launchOptions({
+				env: { HOME },
+				executable_path: exe,
+				os: "linux",
+				headless: true,
+				i_know_what_im_doing: true,
+				profile: "studio-01",
+				...extra,
+			}),
+		);
+	const mint = () => cloud.calls("POST", "/api/v1/leases").at(-1)?.body;
+	const liveLease = () => [...pro.LIVE.values()][0];
+
+	it("is asked for, and never on the farm", async () => {
+		await launch({ hardware: "host", farm_gpu: true });
+		expect(mint()).toMatchObject({
+			profile: "studio-01",
+			hardware: "host",
+			gpu: false,
+		});
+	});
+
+	it("presents this machine with its own fonts and voices", async () => {
+		const opts = await launch({
+			hardware: "host",
+			proxy: { server: "http://my.proxy:8080" },
+		});
+		const presented = configOf(opts);
+		expect(hardwareIn(presented)).toEqual([]);
+		expect(presented.fonts).toEqual(HOST_FONTS);
+		expect(presented["voices:blockIfNotDefined"]).toBe(true);
+		expect(presented.timezone).toBe("America/New_York");
+		const prefs = opts.firefoxUserPrefs;
+		expect(prefs[pro.RENDER_LOCAL_PREF]).toBe(true);
+		expect(hasCanvasPlaceholder(prefs)).toBe(false);
+		expect("general.cpu_identity" in prefs).toBe(false);
+		expect("webgl.force-enabled" in prefs).toBe(false);
+	});
+
+	it("stays native when launched without saying so", async () => {
+		const opts = await launch();
+		expect("hardware" in mint()).toBe(false);
+		expect(hardwareIn(configOf(opts))).toEqual([]);
+	});
+
+	it("keeps a window size without a warning", async () => {
+		const warn = vi.spyOn(console, "warn");
+		const opts = await launch({
+			hardware: "host",
+			window: [1200, 800],
+			i_know_what_im_doing: false,
+		});
+		const presented = configOf(opts);
+		expect([
+			presented["window.outerWidth"],
+			presented["window.outerHeight"],
+		]).toEqual([1200, 800]);
+		expect(
+			warn.mock.calls.filter((call) =>
+				String(call[0]).includes("host profile"),
+			),
+		).toEqual([]);
+	});
+
+	it.each([
+		{ webgl_config: ["AMD", "Radeon R9 200 Series, or similar"] },
+		{ canvas_noise: true },
+		{ cpu: { arch: "x86" } },
+	])("draws hardware the caller names, with a warning: %o", async (override) => {
+		const warned: string[] = [];
+		vi.spyOn(LeakWarningClass, "warn").mockImplementation((message) => {
+			warned.push(message);
+		});
+		const opts = await launch({
+			hardware: "host",
+			i_know_what_im_doing: false,
+			...override,
+		});
+		const name = Object.keys(override)[0];
+		expect(warned.some((m) => m.includes(`${name} draws that hardware`))).toBe(
+			true,
+		);
+		const presented = configOf(opts);
+		expect("navigator.userAgent" in presented).toBe(true);
+		expect(presented.fonts).toEqual(HOST_FONTS);
+	});
+
+	it("warns of its machine notices and only logs the rest", async () => {
+		const warned: string[] = [];
+		vi.spyOn(LeakWarningClass, "warn").mockImplementation((message) => {
+			warned.push(message);
+		});
+		const logged = vi
+			.spyOn(console, "warn")
+			.mockImplementation(() => undefined);
+		cloud.notices = [
+			{
+				code: "machine_mismatch",
+				message: "This profile was made on macos arm64, Apple M4 Max.",
+			},
+			{
+				code: "gpu_local_only",
+				message: "A host profile renders on its own machine.",
+			},
+		];
+		await launch({ hardware: "host" });
+		expect(warned.filter((m) => m.startsWith("Camoucat Pro"))).toEqual([
+			"Camoucat Pro: This profile was made on macos arm64, Apple M4 Max. (machine_mismatch)",
+		]);
+		const lines = logged.mock.calls.map((call) => String(call[0]));
+		expect(
+			lines.some((l) =>
+				l.includes(
+					"A host profile renders on its own machine. (gpu_local_only)",
+				),
+			),
+		).toBe(true);
+		expect(lines.some((l) => l.includes("machine_mismatch"))).toBe(false);
+	});
+
+	it("reports what its browser presents once per lease, before the lease ends", async () => {
+		await launch({ hardware: "host" });
+		const lease = liveLease();
+		const context = observingContext(READ);
+		await pro.observe(lease, context);
+		await pro.observe(lease, context);
+		await lease.close();
+		const puts = cloud.calls("PUT", "/api/v1/leases/lse_[0-9a-f-]+/observed");
+		expect(puts.map((p) => p.body)).toEqual([READ]);
+		expect(puts[0].path).toBe(`/api/v1/leases/${lease.leaseId}/observed`);
+		expect(context.scripts).toEqual([pro.READ_OBSERVED]);
+		expect(cloud.requests.indexOf(puts[0])).toBeLessThan(
+			cloud.requests.length - 1,
+		);
+	});
+
+	it("logs a failed report instead of throwing", async () => {
+		await launch({ hardware: "host" });
+		const lease = liveLease();
+		cloud.script("/api/v1/leases/lse_[0-9a-f-]+/observed", [
+			500,
+			{ error: "internal", message: "boom" },
+		]);
+		const logged = vi
+			.spyOn(console, "warn")
+			.mockImplementation(() => undefined);
+		await pro.observe(lease, {
+			newPage: async () => {
+				throw new Error("the browser is gone");
+			},
+		});
+		await pro.observe(lease, observingContext(READ));
+		await lease.close();
+		const lines = logged.mock.calls.map((call) => String(call[0])).join("\n");
+		expect(lines).toContain("the browser is gone");
+		expect(lines).toContain("boom");
+	});
+});
+
+describe.runIf(modelReady)("a drawn profile", () => {
+	it("reports nothing of what it presents", async () => {
+		stubHost();
+		cloud.setBundle(BUNDLE_DOC);
+		const lease = await pro.acquire(BUILD, "win", KEY, {
+			profile: "linkedin-01",
+		});
+		const context = observingContext(READ);
+		await pro.observe(lease, context);
+		expect(context.scripts).toEqual([]);
+		expect(cloud.calls("PUT", ".*/observed")).toEqual([]);
+	});
+});
+
+describe("the observed body", () => {
+	it("keeps to the spec", () => {
+		const body = pro.observedBody({
+			...READ,
+			webgl: { vendor: "v".repeat(300), renderer: "r" },
+			device_memory: 8,
+			screen: { width: 0, height: 900, device_pixel_ratio: 1.25 },
+		});
+		expect(body.webgl.vendor).toHaveLength(256);
+		expect(body.screen).toEqual({
+			width: 1,
+			height: 900,
+			device_pixel_ratio: 1.25,
+		});
+		expect(body.device_memory).toBe(8);
+		expect(pro.observedBody({ ...READ, webgl: null }).webgl).toBeNull();
 	});
 });

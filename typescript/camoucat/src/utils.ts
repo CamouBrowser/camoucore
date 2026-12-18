@@ -39,7 +39,7 @@ import {
 	validateTimezone,
 } from "../../core/src/launcher/utils.js";
 import { handleLocales } from "../../core/src/locales.js";
-import { VirtualDisplay } from "../../core/src/virtdisplay.js";
+import { SCREEN_KEY, VirtualDisplay } from "../../core/src/virtdisplay.js";
 import { addDefaultAddons, confirmPaths, type DefaultAddon } from "./addons.js";
 import * as coherence from "./coherence.js";
 import {
@@ -84,6 +84,11 @@ import {
 	headlessRenderNode,
 	selectGpu,
 } from "./gpudisplay.js";
+import {
+	HEADLESS_SCREEN,
+	machineClass,
+	primaryDisplay,
+} from "./host_machine.js";
 import {
 	addCanvasPlaceholder,
 	type Gpu,
@@ -320,6 +325,8 @@ function stockProfileDiskCapacityKb(): number | null {
  */
 export const utilsDeps = {
 	osName: (): TargetOS => OS_NAME,
+	machineClass,
+	primaryDisplay,
 	installDir: (): string => INSTALL_DIR,
 	hostOsKey,
 	diskTotal,
@@ -1570,11 +1577,19 @@ export async function startVirtualDisplay(
 				"require_gpu to headless='virtual-gpu' only",
 		);
 	} else if (headless === "virtual") {
-		display = new VirtualDisplay(PRODUCT, debug ?? false);
+		// A host profile presents the display's own size, so its display is a
+		// common monitor rather than the 1x1 root an injected screen hides.
+		const screen =
+			options.hardware === "host" && !PRODUCT.getenv(SCREEN_KEY)
+				? HOST_PROFILE_SCREEN
+				: undefined;
+		display = new VirtualDisplay(PRODUCT, debug ?? false, screen);
 	} else {
 		return [null, headless];
 	}
 	options.virtual_display = await display.get();
+	if (Array.isArray(display.size))
+		DISPLAY_SIZES.set(options.virtual_display as string, display.size);
 	return [display, false];
 }
 
@@ -1768,6 +1783,17 @@ export interface LaunchOptions {
 	 * launch presents, so its lease draws on the GPU that profile is pinned to.
 	 * Any other account's mint is refused. */
 	pool_profile?: string;
+	/** The hardware half of a new Camoucat Pro `profile`: `"drawn"` (the
+	 * default) draws a whole identity, and `"host"` makes a host profile, whose
+	 * hardware is the machine it launches on. Pro draws and keeps its fonts and
+	 * voices, and syncs its state; the browser presents this machine's own
+	 * platform, user agent, cores, screen, GPU and media devices, never
+	 * rendered on the farm. Pass it on every launch of a host profile with
+	 * `headless: "virtual"`, so the virtual display has a real screen size.
+	 * screen, webgl_config, cpu or `canvas_noise: true` draw that hardware
+	 * again, as a standard launch does, with a warning: the profile then no
+	 * longer presents its machine. */
+	hardware?: "drawn" | "host";
 	/** Additional Firefox launch options, passed straight through to Playwright. */
 	[key: string]: any;
 }
@@ -1806,7 +1832,7 @@ function chooseRendering(
  *
  * Camoucat Pro has not opened yet: without a Camoucat Pro key (pro_key,
  * CAMOUCAT_PRO_KEY or `camoucat login`), profile, warm_plan, managed,
- * farm_gpu and pool_profile, and a Pro build, throw ProNotLaunched, before
+ * farm_gpu, pool_profile and hardware, and a Pro build, throw ProNotLaunched, before
  * anything is downloaded (`managed: false` and `farm_gpu: false` ask for
  * nothing: every launch can draw on this machine's GPU). Pro supports an
  * identity of this machine's OS, or Windows from Linux or Windows; any other
@@ -1841,6 +1867,45 @@ const OS_CODE: Record<string, "win" | "mac" | "lin"> = {
 	macos: "mac",
 	linux: "lin",
 };
+
+/** A host profile's virtual display: a common monitor, since the browser presents its own screen. */
+export const HOST_PROFILE_SCREEN = "1920x1080x24";
+
+/** The size of each virtual display startVirtualDisplay started, by its DISPLAY. */
+export const DISPLAY_SIZES = new Map<string, [number, number]>();
+
+/**
+ * The screen a browser launched with these options presents when nothing is
+ * drawn for it, as [width, height, scale]: the virtual display's, else
+ * Firefox's headless screen, else this machine's primary display.
+ */
+export function presentedScreen(
+	headless: unknown,
+	virtualDisplay: string | undefined,
+	env: Record<string, unknown>,
+): number[] {
+	const size = virtualDisplay ? DISPLAY_SIZES.get(virtualDisplay) : undefined;
+	if (size) return [...size, 1];
+	if (headless) {
+		const width = Number.parseInt(String(env.MOZ_HEADLESS_WIDTH ?? ""), 10);
+		const height = Number.parseInt(String(env.MOZ_HEADLESS_HEIGHT ?? ""), 10);
+		return [
+			width > 0 ? width : HEADLESS_SCREEN[0],
+			height > 0 ? height : HEADLESS_SCREEN[1],
+			1,
+		];
+	}
+	return utilsDeps.primaryDisplay() ?? [...HEADLESS_SCREEN, 1];
+}
+
+/** The options among these that name hardware, which a host profile otherwise takes from its machine. */
+export function hostOverrides(options: Record<string, unknown>): string[] {
+	return Object.entries(options)
+		.filter(([name, value]) =>
+			name === "canvas_noise" ? value === true : value != null,
+		)
+		.map(([name]) => name);
+}
 
 /** The Firefox version of the build at `executablePath`, without the build's release suffix. */
 function firefoxVersion(executablePath: string): string {
@@ -1893,13 +1958,14 @@ async function buildLaunchOptions(
 		managed,
 		farm_gpu,
 		pool_profile,
+		hardware,
 		...passthrough
 	}: LaunchOptions,
 	held: Held,
 ): Promise<Record<string, any>> {
 	// Before anything is downloaded, written or leased.
 	pro.checkProOptions(
-		{ profile, warm_plan, managed, farm_gpu, pool_profile },
+		{ profile, warm_plan, managed, farm_gpu, pool_profile, hardware },
 		pro_key,
 	);
 	pro.checkFarmGpu(farm_gpu);
@@ -1992,6 +2058,17 @@ async function buildLaunchOptions(
 		}
 		proRequest.warm_plan = warm_plan;
 	}
+	if (hardware != null) {
+		if (profile == null) {
+			throw new ValueError("hardware applies to a profile: pass profile too.");
+		}
+		if (hardware !== "drawn" && hardware !== "host") {
+			throw new ValueError(
+				`hardware is 'drawn' or 'host', not ${JSON.stringify(hardware)}.`,
+			);
+		}
+		proRequest.hardware = hardware;
+	}
 	const wire = managedRequest(managed, { profile, proxy });
 	// A Pro build's managed proxy is a section of its lease, and your own proxy tells the lease to
 	// add none. A standard build has no lease: it opens a proxy session of its own, below, and only
@@ -2020,8 +2097,8 @@ async function buildLaunchOptions(
 	if (Object.keys(proRequest).length && !leased) {
 		throw new ValueError(
 			proBuild
-				? `profile, warm_plan, managed and pool_profile are lease options, and this launch carries its own ${pro.LEASE_FILE_ENV}.`
-				: `profile, warm_plan and pool_profile need a ${PRODUCT.title} Pro build.`,
+				? `profile, warm_plan, managed, pool_profile and hardware are lease options, and this launch carries its own ${pro.LEASE_FILE_ENV}.`
+				: `profile, warm_plan, pool_profile and hardware need a ${PRODUCT.title} Pro build.`,
 		);
 	}
 	// What the lease adds to the environment, after every launch rule.
@@ -2035,6 +2112,12 @@ async function buildLaunchOptions(
 			targetOsOption = pro.identityOses();
 	}
 
+	// This machine's class, sent with every mint (host_machine): read once, before the first.
+	const machine = leased
+		? utilsDeps.machineClass(presentedScreen(headless, virtual_display, env))
+		: null;
+	// A host profile presents this machine's hardware: nothing of it is drawn, unless the caller names some.
+	let hostHardware = false;
 	if (profile != null && proBuild) {
 		if (typeof targetOsOption !== "string") {
 			throw new ValueError(
@@ -2054,26 +2137,57 @@ async function buildLaunchOptions(
 					"fingerprint_preset or user_data_dir with it.",
 			);
 		}
-		chooseRendering(
-			OS_CODE[targetOsOption],
-			farm_gpu,
-			proRequest,
-			firefox_user_prefs,
-			i_know_what_im_doing,
-		);
+		if (hardware === "host") {
+			// Never on the farm: its hardware is this machine's, GPU included.
+			if (farm_gpu)
+				console.warn(
+					`${PRODUCT.name}-pro: a host profile renders on this machine's own GPU; farm_gpu: true is ignored`,
+				);
+			proRequest.gpu = false;
+			if (!(pro.RENDER_LOCAL_PREF in firefox_user_prefs))
+				firefox_user_prefs[pro.RENDER_LOCAL_PREF] = true;
+		} else {
+			chooseRendering(
+				OS_CODE[targetOsOption],
+				farm_gpu,
+				proRequest,
+				firefox_user_prefs,
+				i_know_what_im_doing,
+			);
+		}
 		held.lease = await pro.acquire(
 			proBuild,
 			OS_CODE[targetOsOption],
 			pro_key,
 			proRequest,
+			machine,
 		);
 		const { identity, userDataDir } = await openProfile(
 			held.lease,
 			firefoxVersion(resolvedExecutable),
 		);
+		if (identity.hardware === "host") {
+			if (!(pro.RENDER_LOCAL_PREF in firefox_user_prefs))
+				firefox_user_prefs[pro.RENDER_LOCAL_PREF] = true;
+			const overrides = hostOverrides({
+				screen,
+				webgl_config,
+				cpu,
+				canvas_noise,
+			});
+			if (overrides.length)
+				LeakWarning.warn(
+					loadWarnings().host_profile_override.replace(
+						"{options}",
+						overrides.join(", "),
+					),
+					i_know_what_im_doing,
+				);
+			hostHardware = !overrides.length;
+		}
 		// The identity is the bundle's, whole: nothing is drawn for it here.
 		config = identity.config;
-		fingerprint = identity.fingerprint;
+		fingerprint = identity.fingerprint ?? undefined;
 		targetOsOption = identity.os;
 		ff_version = identity.ff_version;
 		exclude_addons = identity.exclude_addons as DefaultAddon[];
@@ -2205,7 +2319,15 @@ async function buildLaunchOptions(
 			? utilsDeps.getScreenCons(headless)
 			: null;
 
-	if (!usedPreset && fingerprint == null) {
+	if (hostHardware) {
+		// A host profile presents this machine: its platform, user agent, cores,
+		// screen, GPU and media devices are the browser's own, and none is drawn.
+		// A window size is not hardware, so the caller's is kept.
+		if (window) {
+			config["window.outerWidth"] = Math.trunc(window[0]);
+			config["window.outerHeight"] = Math.trunc(window[1]);
+		}
+	} else if (!usedPreset && fingerprint == null) {
 		// Default: synthetic generation via fpgen (infinite unique fingerprints)
 		fingerprint = await utilsDeps.generateFingerprint({
 			screen: screenCons ?? undefined,
@@ -2306,6 +2428,7 @@ async function buildLaunchOptions(
 			targetOs,
 			pro_key,
 			proRequest,
+			machine,
 		);
 		proEnv[pro.LEASE_FILE_ENV] = held.lease.path;
 		const grants = held.lease.grants;
@@ -2344,22 +2467,27 @@ async function buildLaunchOptions(
 	}
 
 	// A preset whose screen is a phone viewport is not a real desktop device.
-	if (!userSetScreenWindow && coherence.screenIsImplausible(config)) {
+	if (
+		!hostHardware &&
+		!userSetScreenWindow &&
+		coherence.screenIsImplausible(config)
+	) {
 		coherence.repairScreenOrientation(config);
 		utilsDeps.raiseScreenToModernFloor(config);
 	}
 
 	// Correct fingerprint inconsistencies that leak as headless /
 	// impossible-geometry tells, unless the user is driving these themselves.
-	if (!userSetArch) utilsDeps.fixNavigatorArch(config, targetOs);
-	if (!userSetNavigator)
+	if (!userSetArch && !hostHardware)
+		utilsDeps.fixNavigatorArch(config, targetOs);
+	if (!userSetNavigator && !hostHardware)
 		utilsDeps.fixHardwareConcurrency(
 			config,
 			Boolean(pin_cpu_cores),
 			{},
 			targetOs,
 		);
-	if (!userSetScreenWindow) {
+	if (!userSetScreenWindow && !hostHardware) {
 		// Lift netbook-era geometry to something current hardware reports,
 		// before the display clamp below so a genuinely small real monitor still
 		// wins (#729). Synthetic draws only: a preset is a real device.
@@ -2432,7 +2560,7 @@ async function buildLaunchOptions(
 	// Draw the identity's media devices unless the caller set any mediaDevices:
 	// key. An empty enumerateDevices() list is a headless tell; a wrong label
 	// after a grant is a spoof tell.
-	if (!userSetMediaDevices) {
+	if (!userSetMediaDevices && !hostHardware) {
 		await utilsDeps.setMediaDevicesDefaults(config, salt);
 	}
 
@@ -2761,9 +2889,10 @@ async function buildLaunchOptions(
 	// Drop values the source supplied that this identity cannot keep, before the
 	// WebGL pool below defers to them. Here, not earlier, because the check
 	// reads the core count and the screen, which the launch replaces above.
-	warnKeptIncoherent(
-		coherence.dropIncoherentSourceValues(config, targetOs, callerKeys),
-	);
+	if (!hostHardware)
+		warnKeptIncoherent(
+			coherence.dropIncoherentSourceValues(config, targetOs, callerKeys),
+		);
 
 	const named = pyTruthy(webgl_config)
 		? (webgl_config as Gpu)
@@ -2844,7 +2973,10 @@ async function buildLaunchOptions(
 	// Every identity passes the whole-identity checks, whatever built it. The
 	// pools are sampled independently, so a machine that never existed can be
 	// assembled from parts that are each fine on their own. See coherence.ts.
-	const incoherent = coherence.apply(config, targetOs, callerKeys);
+	// A host profile's hardware is a real machine's, coherent by construction.
+	const incoherent = hostHardware
+		? []
+		: coherence.apply(config, targetOs, callerKeys);
 	warnKeptIncoherent(incoherent);
 	if (incoherent.length && debug) {
 		for (const violation of incoherent) {
