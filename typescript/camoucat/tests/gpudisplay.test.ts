@@ -206,8 +206,8 @@ describe("the server", () => {
 	});
 });
 
-describe("headless=true on Linux with no display draws with a GPU, as a desktop does", () => {
-	function linux(node: string | null = "/dev/dri/renderD129") {
+describe("headless=true on Linux draws with a GPU, as a window does", () => {
+	function linux(node = "/dev/dri/renderD129") {
 		deps.hostOsKey = () => "lin";
 		const picked: unknown[] = [];
 		deps.headlessRenderNode = (gpu) => {
@@ -238,24 +238,18 @@ describe("headless=true on Linux with no display draws with a GPU, as a desktop 
 	});
 
 	it("software hands the browser an empty name", async () => {
-		linux(null);
+		linux("");
 		const options: Record<string, any> = { gpu: "software", env: {} };
 		await utils.startVirtualDisplay(true, false, options);
 		// Empty, not unset: launchOptions picks a card for a launch that names none.
 		expect(options).toEqual({ env: { [utils.HEADLESS_RENDER_NODE_ENV]: "" } });
 	});
 
-	it("a host with no GPU is handed nothing", async () => {
-		linux(null);
-		const options: Record<string, any> = { env: {} };
-		await utils.startVirtualDisplay(true, false, options);
-		expect(options).toEqual({ env: {} });
-	});
-
 	it.each([
+		{},
 		{ DISPLAY: ":0" },
 		{ WAYLAND_DISPLAY: "wayland-0" },
-	])("a headless launch with a display uses its GL (%o)", async (display) => {
+	])("with no card named launchOptions picks (%o)", async (display) => {
 		const picked = linux();
 		const options: Record<string, any> = { env: { ...display } };
 		await utils.startVirtualDisplay(true, false, options);
