@@ -765,7 +765,7 @@ export async function openProfile(
 	}
 	const keys = served
 		? null
-		: AccountKeys.derive(contentKey(lease.accountId), lease.accountId);
+		: await AccountKeys.derive(contentKey(lease.accountId), lease.accountId);
 	let baseVersion: number = section.state.version;
 	let known = new Map<string, Stored>();
 	const recovered = await recover(
