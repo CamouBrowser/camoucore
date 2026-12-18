@@ -39,15 +39,16 @@ def get_addon_path(addon_name: str, executable_path: Union[str, Path]) -> str:
 
 def add_default_addons(
     addons_list: List[str],
-    exclude_list: Optional[List[DefaultAddons]],
+    exclude_list: Optional[List[Union[DefaultAddons, str]]],
     executable_path: Union[str, Path],
 ) -> None:
     """
     Adds the default addons the build at executable_path bundles, minus any
-    specified in exclude_list, to addons_list
+    specified in exclude_list (by member or name), to addons_list
     """
+    excluded = {DefaultAddons(addon) for addon in exclude_list or []}
     for addon in DefaultAddons:
-        if addon in (exclude_list or []):
+        if addon in excluded:
             continue
         path = get_addon_path(addon.name, executable_path)
         # A build released before the addons were bundled, or an unpackaged
