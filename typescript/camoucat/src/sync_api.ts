@@ -28,6 +28,7 @@ import { attach } from "./_humanize_playwright.js";
 import { attachDriverDefaults } from "./driver_defaults.js";
 import { generateContextFingerprint } from "./fingerprints.js";
 import { normalize } from "./humanize.js";
+import { launchProxyAuth, proxyAuthInitScript } from "./ip.js";
 import {
 	applyNoViewport,
 	attachDesktopOnlyWarning,
@@ -223,6 +224,8 @@ async function launchWith(
 			userDataDir ?? "",
 			options,
 		);
+		const auth = launchProxyAuth(fromOptions);
+		if (auth) await context.addInitScript(proxyAuthInitScript(auth));
 		attachDriverDefaults(context);
 		return attachVirtualDisplay(context, virtualDisplay);
 	}
