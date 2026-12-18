@@ -13,6 +13,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type {
@@ -266,6 +267,51 @@ const HIDDEN_PASSWORD = "<hidden password>";
 /** How long the browser's login dropdown takes to open, and to follow a key. */
 const DROPDOWN_OPENS_MS = 1000;
 const DROPDOWN_KEY_MS = 300;
+
+/**
+ * How long after an action the browser may take to begin a navigation it
+ * asked for, as Playwright's MCP waits: a link's begins a moment after the
+ * press. Its request can go out seconds later, after a slow proxy lookup.
+ */
+const SETTLE_MS = 500;
+/** How long a navigation that began may take to commit, and then to load. */
+const NAVIGATION_MS = 10_000;
+
+/**
+ * Runs `act`, then waits for a navigation of `page` it started to commit and
+ * load. Playwright's own click waits so, but a humanized click is moves and
+ * presses, which wait for nothing: without this, the URL a tool answers with,
+ * and the page the next call reads, can be the page the action left.
+ *
+ * The browser tells Playwright of a main-frame navigation as it begins, before
+ * its request goes out, and Playwright lets nothing look at the page until it
+ * commits or ends without a page (a 204, a download, a failure). `waitFor` is
+ * such a look, and changes nothing.
+ */
+async function settled<R>(page: Page, act: () => Promise<R>): Promise<R> {
+	let navigated = false;
+	const onNavigated = (frame: Frame) => {
+		if (frame === page.mainFrame()) navigated = true;
+	};
+	page.on("framenavigated", onNavigated);
+	try {
+		const result = await act();
+		await sleep(SETTLE_MS);
+		await page
+			.locator(":root")
+			.waitFor({ state: "attached", timeout: NAVIGATION_MS })
+			.catch(() => {});
+		// A page that is slow to load is still where the action led.
+		if (navigated) {
+			await page
+				.waitForLoadState("load", { timeout: NAVIGATION_MS })
+				.catch(() => {});
+		}
+		return result;
+	} finally {
+		page.off("framenavigated", onNavigated);
+	}
+}
 
 /**
  * The page's accessibility tree, with what any password field holds hidden: a
@@ -824,7 +870,8 @@ export function createServer(
 			annotations: { title: "Click", openWorldHint: true },
 		},
 		onSession(async (session, args: { session_id: string; ref: string }) => {
-			await (await locate(session, args.ref)).click();
+			const target = await locate(session, args.ref);
+			await settled(session.page, () => target.click());
 			return answer({ clicked: args.ref, url: session.page.url() });
 		}),
 	);
@@ -859,9 +906,11 @@ export function createServer(
 					);
 				}
 				const target = await locate(session, args.ref);
-				await target.click();
-				await target.pressSequentially(args.text);
-				if (args.submit) await target.press("Enter");
+				await settled(session.page, async () => {
+					await target.click();
+					await target.pressSequentially(args.text);
+					if (args.submit) await target.press("Enter");
+				});
 				return answer({ typed: args.ref, url: session.page.url() });
 			},
 		),
@@ -902,9 +951,11 @@ export function createServer(
 					await handle.dispose();
 					if (!frame) throw new Error(`${args.ref} is no longer in the page.`);
 					const value = secrets.valueFor(args.name, frame.url());
-					await target.click();
-					await target.pressSequentially(value);
-					if (args.submit) await target.press("Enter");
+					await settled(session.page, async () => {
+						await target.click();
+						await target.pressSequentially(value);
+						if (args.submit) await target.press("Enter");
+					});
 					return answer({ typed_secret: args.name, ref: args.ref });
 				},
 			),
@@ -1056,8 +1107,9 @@ export function createServer(
 				session,
 				args: { session_id: string; ref: string; options: string[] },
 			) => {
-				const selected = await (await locate(session, args.ref)).selectOption(
-					args.options,
+				const target = await locate(session, args.ref);
+				const selected = await settled(session.page, () =>
+					target.selectOption(args.options),
 				);
 				return answer({ selected });
 			},
@@ -1074,7 +1126,7 @@ export function createServer(
 			annotations: { title: "Press a key", openWorldHint: true },
 		},
 		onSession(async (session, args: { session_id: string; key: string }) => {
-			await session.page.keyboard.press(args.key);
+			await settled(session.page, () => session.page.keyboard.press(args.key));
 			return answer({ pressed: args.key, url: session.page.url() });
 		}),
 	);
