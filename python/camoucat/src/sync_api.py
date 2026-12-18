@@ -14,6 +14,7 @@ from camoucore.virtdisplay import VirtualDisplay
 from . import _humanize_playwright, driver_defaults, telemetry
 from .defaults import with_defaults
 from .fingerprints import generate_context_fingerprint
+from .ip import launch_proxy_auth, proxy_auth_init_script
 from .utils import (
     attach_context_defaults,
     attach_socks5_auth,
@@ -166,6 +167,9 @@ def _launch(
             context = playwright.firefox.launch_persistent_context(
                 **persistent_context_options(from_options, no_viewport_default)
             )
+            auth = launch_proxy_auth(from_options)
+            if auth:
+                context.add_init_script(script=proxy_auth_init_script(auth))
             driver_defaults.mark(context)
             telemetry.attach(context, telemetry.start(from_options, telemetry_setting, passthrough), is_async=False)
             return sync_attach_vd(context, virtual_display), launch_os(from_options)
