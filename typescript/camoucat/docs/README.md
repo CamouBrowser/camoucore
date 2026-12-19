@@ -171,44 +171,54 @@ or use one browser per OS.
 A page can draw a canvas or a WebGL scene and read the pixels back. Those pixels
 come from the real OS, driver and GPU, whatever the identity claims.
 
-- **On the host's OS**, the launcher starts the browser once, unspoofed and with
-  the same display, reads the GPU Firefox reports, and the identity claims it.
-  The pixels then agree with the identity. A host that renders in software (no
-  working GPU driver, as on most servers) claims its software renderer, such as
-  `llvmpipe` on Linux. Firefox reads the name and the pixels from one GL context,
-  so a machine with a broken driver reports the software renderer too, and a GPU
-  name over software pixels never happens on a real machine.
-- **On another OS, or with another GPU** (`webgl_config`, a preset's GPU, or a
-  host GPU BrowserForge never recorded), the pixels would show the real one. Camoucat
-  then turns on the canvas protection of `privacy.resistFingerprinting`, and
-  only that:
-  canvas and WebGL readback return random data, as in LibreWolf, Tor Browser
-  and Mullvad Browser. Stock Firefox does not do this, so the launch emits a
+- **On the host's OS, with no GPU named**, the identity claims no GPU: the
+  launcher writes no WebGL vendor, renderer or parameters, and the browser
+  reports its own, as stock Firefox on this machine does. They come from the
+  same GL context as the pixels, so they agree by construction. Nothing is read
+  first: no browser is started to ask the GPU. The CPU the page computes with
+  is this machine's too, unless `cpu` names one, and WebGPU keeps the
+  browser's own adapter. A machine that renders in software (no working GPU
+  driver, as on most servers) reports its software renderer, such as `llvmpipe`
+  on Linux. Contexts of such a browser claim the host's OS and no GPU.
+- **On another OS, or with a GPU named** (`webgl_config`, a preset's GPU or a
+  `webGl:*` config key; the host's own GPU is not read, so naming it counts),
+  the pixels would show the real one. Camoucat then turns on the canvas
+  protection of `privacy.resistFingerprinting`, and only that: canvas and WebGL
+  readback return random data, as in LibreWolf, Tor Browser and Mullvad
+  Browser. Stock Firefox does not do this, so the launch emits a
   `LeakWarning`; the browser reads as a privacy-hardened Firefox rather than a
   stock one.
 
-`canvas_noise: true` turns the protection on for any OS, `canvas_noise: false`
-never.
+`canvas_noise: true` turns the protection on for any OS (and draws a GPU),
+`canvas_noise: false` never.
 
-To read the host's GPU, the first launch in a process starts the browser once
-with no identity and asks WebGL. That read has 30 s; on a slow or loaded
-machine, `CAMOUCAT_GPU_PROBE_TIMEOUT_S` gives it more (in seconds). A read that
-runs out of time fails the launch: without it Camoucat cannot know whether the
-identity's GPU is the one the pixels come from. A launch that names its GPU goes on,
-with the canvas covered.
+WebGPU: `navigator.gpu` exists only where Firefox on the claimed device has it
+(Windows and Apple Silicon Macs). An identity that claims a GPU gets no
+adapter: `requestAdapter()` returns `null`, as Firefox does for a blocked or
+software GPU. A native identity keeps the browser's own WebGPU, untouched.
 
-WebGPU follows the same rule. `navigator.gpu` exists only where Firefox on the
-claimed device has it (Windows and Apple Silicon Macs), and the adapter is the
-host's only when the identity claims the host's GPU. Otherwise
-`requestAdapter()` returns `null`, as Firefox does for a blocked or software GPU.
+### Turn off ad blocking
+
+uBlock Origin is on by default and runs in each browser, where it takes memory:
+most in the first minute, less once it settles. If ads are already blocked elsewhere, such as by your proxy or
+DNS, leave it out:
+
+```ts
+import { Camoucat } from "camoucat";
+
+const browser = await Camoucat({ exclude_addons: ["UBO"] });
+const page = await browser.newPage();
+await page.goto("https://example.com");
+await browser.close();
+```
 
 ### Headless modes
 
 | `headless:` | What runs | Notes |
 |---|---|---|
 | `false` (default) | A normal window | Needs a display. |
-| `true` | Firefox headless | Camoucat patches the headless tells it knows about. |
-| `"virtual"` (deprecated) | A headed browser on a private Xvfb display | Linux only, needs `Xvfb` and `setpriv` (util-linux). Handled by `Camoucat()`, `NewBrowser()` and `launchServer()`. The display is 1x1 unless `CAMOUCAT_VIRTUAL_DISPLAY_SIZE` (e.g. `1920x1080x24`) says otherwise. Xvfb has no GPU: canvas and WebGL render in software. |
+| `true` | Firefox headless | Draws on the GPU, as a window does. macOS and Windows pick it. On Linux it is the host's only GPU or the one it booted on, with or without a display; `gpu` or `CAMOUCAT_GPU` names another, and `gpu: "software"` turns it off. With no GPU it draws in software, and so it does, with a `LeakWarning`, on a host with several where none is the one it booted on and none is named. |
+| `"virtual"` (deprecated) | A headed browser on a private Xvfb display | Linux only, needs `Xvfb` and `setpriv` (util-linux). Handled by `Camoucat()`, `NewBrowser()` and `launchServer()`. The display is 1x1 (1920x1080 for a Camoucat Pro `profile`) unless `CAMOUCAT_VIRTUAL_DISPLAY_SIZE` (e.g. `1920x1080x24`) says otherwise. Xvfb has no GPU: canvas and WebGL render in software. |
 | `"virtual-gpu"` (deprecated) | A headed browser on a private, headless Xorg server bound to one GPU | Linux only, needs Xorg and the card's driver. Canvas and WebGL render on the card. Handled like `"virtual"`. |
 
 The two virtual displays still work, and warn on a browser build whose own headless
@@ -352,6 +362,93 @@ What each channel drives:
 - `ElementHandle` methods, `tap`, `dragAndDrop` and `dragTo` are Playwright's own.
 - The wrappers belong to the browser `Camoucat()` launched. For a browser from `connect()`, launch it without humanize and call `attach(browser, humanize, os)` with its identity's OS. Over a network each event is a round trip, so the launcher warns. `launchServer()` refuses any engine but `raw()`.
 
+### Camoucat Pro
+
+Camoucat Pro is a paid service run beside the free launcher: a Pro build of the
+browser, stored profiles whose identity and state follow them from machine to
+machine, managed proxies, and WebGL drawn on a remote GPU. It needs a Camoucat
+Pro key (`cfp_live_...`), and Pro has not opened to everyone yet. Without a key,
+every Pro option, a Pro build and the Pro commands throw `ProNotLaunched`
+before anything is downloaded or sent, and the message ends:
+
+    We will be launching soon! Please join the waitlist here: camoubrowser.com
+
+A launch that asks for nothing Pro is unchanged: it reads no key and calls no
+Pro API.
+
+The key comes from the `pro_key` option, then `CAMOUCAT_PRO_KEY`, then the one
+`camoucat login` stored (`pro-credentials.json` in the launcher's config folder,
+`~/.config/camoucat` on Linux; one stored under the old `camoufox` name is still
+read). `camoucat login` signs in with a device code: it runs for an installed
+Pro build, with `CAMOUCAT_PRO_API` set, or with a key already at hand. The API
+is `CAMOUCAT_PRO_API`, else the one the Pro build names in its
+`pro-build.json`. Every request names the launcher as `camoucat-js/<version>`.
+Each `CAMOUCAT_PRO_*` variable is also read under its old `CAMOUFOX_PRO_*` name.
+
+```ts
+import { Camoucat } from "camoucat";
+
+const browser = await Camoucat({
+	executable_path: "/opt/camoucat-pro/camoufox-bin", // a Pro build: pro-build.json beside it
+	pro_key: "cfp_live_...",
+	os: "windows",
+	farm_gpu: false, // draw on this machine's GPU, not the render farm's
+	headless: true,
+});
+console.log(browser.pro?.leaseId);
+await browser.close();
+```
+
+A Pro build starts only with a lease, which the launcher mints, renews while
+the browser runs and releases when it closes (`browser.pro`). A caller that
+brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
+
+- **Nothing a standard build does is taken away.** A Pro build launches any
+  `os` from any machine and draws on this machine's GPU, as a standard build
+  does.
+- **The identity's OS**: Pro supports this machine's own OS, and Windows
+  from Linux or Windows: a Mac presents macOS on its own GPU, a Linux machine
+  Linux or Windows, a Windows machine Windows. An `os` left out is drawn from
+  those. Any other `os` (a Windows identity on a Mac included) still launches,
+  as it would on a standard build, with a `LeakWarning` that Pro does not
+  support it: it is rendered on this machine, with no Pro rendering for that OS
+  and no render farm.
+- **Rendering**: with `farm_gpu` left out, a Windows identity launched from
+  Linux has its WebGL, WebGPU and canvas drawn on the render farm's GPU (when
+  the lease grants one, and the identity claims that GPU); every other launch
+  draws them on this machine. `farm_gpu: true` asks for the farm from Linux or
+  Windows. A Mac never renders remotely: `farm_gpu: true` on a Mac throws `ValueError`.
+  `farm_gpu: false` always draws here. Drawing here sets the Pro build's
+  `camoufox.pro.render_local` pref (a value you set yourself wins).
+  `farm_gpu: false` needs no key, and `headless: "virtual-gpu"` sets it.
+- **Profiles**: `profile: "name"` (with `os`) launches a stored profile as a
+  persistent context: its identity is the same on every launch, and its
+  cookies and storage are restored before the launch and synced back when it
+  closes. `warm_plan` is the plan a new profile is made with.
+  `launchServer()` refuses `profile`.
+- **Host profiles**: `profile: "studio-mac-01", os: "macos", hardware: "host"`
+  makes a profile whose hardware is the machine it runs on. Pro draws and keeps
+  its fonts and voices and syncs its state; the browser presents this machine's
+  own platform, user agent, cores, screen, GPU and media devices, never drawn
+  and never rendered on the farm. Every lease names this machine's class (OS,
+  CPU, cores, memory, screen, and the model of the GPU this launch draws on:
+  the card `gpu` names, else the primary one, or `software` when no GPU draws, as
+  on Xvfb and with `gpu: "software"`), read from the OS before the launch, and
+  the first one binds the profile to it. On another machine the profile still
+  launches with that machine's hardware, and a `LeakWarning` says so. The
+  launcher reports once what the started browser presents, and a `LeakWarning`
+  says when its renderer is not the profile's. A `window` size is
+  kept; `screen`, `webgl_config`, `cpu` or `canvas_noise: true` draw that hardware
+  again, as a standard launch does, with a `LeakWarning` that the profile no
+  longer presents its machine. With `headless: "virtual"`, every profile's
+  virtual display is a 1920x1080 monitor, which a host profile presents.
+- **Managed proxies**: `managed: true`, or a `Managed` object, runs the launch
+  behind a proxy paid from the account; any build takes it with a key.
+- **Pro releases**: `camoucat fetch pro [version]` installs a Pro release for
+  this machine (Linux x86-64, macOS arm64, ...), checks its signature with the
+  public keys this package ships before it downloads, and makes it the build
+  every launch uses.
+
 ## Launch options
 
 `Camoucat()`, `NewBrowser()`, `launchServer()` and `launchOptions()` take one
@@ -363,7 +460,7 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 |---|---|---|---|
 | `os` | `string \| string[]` | BrowserForge's real-world mix | `"windows"`, `"macos"`, `"linux"`, or a list to pick from. |
 | `headless` | `boolean \| "virtual" \| "virtual-gpu"` | `false` | See [Headless modes](#headless-modes). |
-| `gpu` | `string \| number` | `CAMOUCAT_GPU`, or the only GPU | The card for `headless: "virtual-gpu"`. Not taken by `launchOptions()`. |
+| `gpu` | `string \| number` | `CAMOUCAT_GPU`, or the only GPU | The card for `headless: true` on Linux (there, unset, also the one the host booted on) and `headless: "virtual-gpu"`. Not taken by `launchOptions()`. |
 | `require_gpu` | `boolean` | `true` | With `headless: "virtual-gpu"`, fail the launch when the browser does not render on the card; `false` warns. Not taken by `launchOptions()`. |
 | `proxy` | `{ server, username?, password?, bypass? }` | none | Playwright proxy. A `socks5://` proxy can have a username and password too (RFC 1929), which Playwright alone refuses; the same holds for `NewContext()` and `newContext()`. |
 | `proxy_dns` | `"exit"` or `"doh"` | `"exit"` | Who resolves names behind the launch proxy. `"exit"`: the proxy is given names. `"doh"`, behind a `socks5://` proxy only: the browser, by DNS over HTTPS through the proxy, as a Firefox at the exit resolves its own, so it sends real ECH. HTTP/3 and WebTransport over the proxy's UDP ASSOCIATE need a browser that carries them over SOCKS5, which no released Camoucat does yet. An HTTP proxy is always given names; `"doh"` with one throws `ValueError`. |
@@ -376,7 +473,7 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 | `fonts` | `string[]` | none | Extra font families on top of the OS's own. |
 | `custom_fonts_only` | `boolean` | `false` | Use only `fonts`, not the OS fonts. Warns: the font set no longer matches the OS. |
 | `addons` | `string[]` | none | Paths to extracted Firefox addons (folders with a `manifest.json`). |
-| `exclude_addons` | `("UBO")[]` | none | Default addons to leave out. |
+| `exclude_addons` | `("UBO")[]` | none | Default addons to leave out. uBlock Origin blocks ads by default; `["UBO"]` turns it off. |
 | `block_images` | `boolean` | `false` | Block image loading. Warns: some WAFs detect it. |
 | `block_webrtc` | `boolean` | `false` | Disable WebRTC entirely. |
 | `block_webgl` | `boolean` | `false` | Disable WebGL. Warns: many WAFs check for it. |
@@ -400,6 +497,12 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 | `virtual_display` | `string` | none | Use an existing X display, e.g. `":99"`. |
 | `i_know_what_im_doing` | `boolean` | `false` | Silence the leak warnings above. |
 | `debug` | `boolean` | `false` | Print the config sent to the browser. |
+| `pro_key` | `string` | `CAMOUCAT_PRO_KEY`, then the `camoucat login` key | Camoucat Pro key, for a Pro build's lease and the Pro options. See [Camoucat Pro](#camoucat-pro). |
+| `profile`, `warm_plan` | `string` | none | Camoucat Pro: a stored profile (needs `os`), and the warm plan a new one is made with (`"none"`, `"standard"`, `"continuous"`). |
+| `managed` | `boolean \| Managed` | none | Camoucat Pro: a managed proxy on any build. `false` asks for none. Throws `ValueError` with `proxy`. |
+| `farm_gpu` | `boolean` | the farm for a Windows identity from Linux, else this machine | Camoucat Pro: `false` renders on this machine's GPU (needs no key); `true` on the render farm's (not on a Mac). |
+| `hardware` | `string` | `"drawn"` | Camoucat Pro: `"host"` makes a new `profile` a host profile, presenting the machine it launches on; `"drawn"` draws its hardware. |
+| `pool_profile` | `string` | none | Camoucat Pro's own pool warmer only. |
 
 `Camoucat()` and `NewBrowser()` also take `persistent_context`, `user_data_dir`
 and `from_options` (an object from `launchOptions()` to use as is).
@@ -414,7 +517,7 @@ and `from_options` (an object from `launchOptions()` to use as is).
 |---|---|---|
 | `fetch [version]` | | Install the paired build (or, after `set`, the latest in the chosen channel), or `version` without making it active. A named or paired build is read from its own release; anything else syncs first. Exits non-zero when nothing is installed. |
 | `sync` | `--spoof-os auto\|mac\|win\|lin`, `--spoof-arch auto\|x86_64\|i686\|arm64` | Refresh the list of available builds. |
-| `set [specifier]` | `--geoip`, `--release` | Pin a build (`official/stable/134.0.2-beta.20`) or follow a channel (`official/stable`). No specifier opens a picker. `--geoip` picks the GeoIP database instead; `--release` goes back to the paired build. |
+| `set [specifier]` | `--geoip`, `--release` | Pin a build (`official/stable/134.0.2-beta.20`, or an installed Pro release as `pro/stable/<version>`) or follow a channel (`official/stable`). No specifier opens a picker. `--geoip` picks the GeoIP database instead; `--release` goes back to the paired build. |
 | `active` | | Print the active build. A build that is chosen but not downloaded is marked `(not fetched)`. |
 | `list [installed\|all]` | `--path` | List installed builds, or every available one. |
 | `remove [version]` | `--select`, `-y/--yes` | Remove one build, pick one interactively, or (with no argument) everything. |
@@ -424,6 +527,10 @@ and `from_options` (an object from `launchOptions()` to use as is).
 | `server` | | Start a Playwright server and print its websocket endpoint. |
 | `gpu-setup [gpu]` | | Print the root script that sets this machine up for `headless: "virtual-gpu"` on the card `gpu` names (or `CAMOUCAT_GPU`). Run it with `\| sudo sh`. |
 | `gpu-xorg-config [gpu]` | | Print the Xorg config `headless: "virtual-gpu"` needs for the card `gpu` names (or `CAMOUCAT_GPU`). |
+| `fetch pro [version]` | | Install the newest Camoucat Pro release for this machine, or `version`, and make it the build every launch uses; a plain `fetch` then follows Pro releases. Needs a Pro key ([Camoucat Pro](#camoucat-pro)). |
+| `login` | | Sign in to Camoucat Pro with a device code and store a key for this machine. Without a Pro build, `CAMOUCAT_PRO_API` or a key it prints the waitlist and exits 1. |
+| `logout` | | Delete the stored Camoucat Pro key. |
+| `pro` | `--activate`, `--executable-path <path>`, `--os` | `--activate` mints a lease for the local Pro build, prints what it grants, and releases it; exits 0 only when granted. Needs a Pro key. |
 
 Each release is paired with the one browser build it was built and tested with,
 the same build as the Python release of the same version, and every launch uses

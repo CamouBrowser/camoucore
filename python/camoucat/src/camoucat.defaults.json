@@ -1,5 +1,5 @@
 {
-  "$about": "The defaults every Camoucat launch starts from: Camoucat(), AsyncCamoucat(), NewBrowser(), AsyncNewBrowser(), launch_server() and launch_options(). Each option has its default, what it does, and example values. An option passed to the launch call always wins over this file. Do not edit the copy inside the installed package: run `camoucat defaults`, which writes your own copy to your user config directory (~/.config/camoucat/defaults.json on Linux) and prints its path, then change values there. Your file may keep this shape or use the short form {\"telemetry\": false}. CAMOUCAT_DEFAULTS=<path> reads your defaults from another file. An option your file does not know, or a value of another type than a non-null default, raises ValueError. Not listed, because it is not a default: virtual_display (set by headless=\"virtual\").",
+  "$about": "The defaults every Camoucat launch starts from: Camoucat(), AsyncCamoucat(), NewBrowser(), AsyncNewBrowser(), launch_server() and launch_options(). Each option has its default, what it does, and example values. An option passed to the launch call always wins over this file. Do not edit the copy inside the installed package: run `camoucat defaults`, which writes your own copy to your user config directory (~/.config/camoucat/defaults.json on Linux) and prints its path, then change values there. Your file may keep this shape or use the short form {\"telemetry\": false}. CAMOUCAT_DEFAULTS=<path> reads your defaults from another file. An option your file does not know, or a value of another type than a non-null default, raises ValueError. Not listed, because they are not defaults: virtual_display (set by headless=\"virtual\"), pro_key (a secret) and pool_profile (Camoucat Pro's own pool warmer).",
   "telemetry": {
     "default": true,
     "about": "Proxy telemetry: counts how often anti-bot providers let this browser through. Collected, and nothing else: per anti-bot provider (Cloudflare, Cloudflare Turnstile, DataDome, Akamai, PerimeterX/HUMAN, Kasada, Imperva, AWS WAF, hCaptcha, reCAPTCHA, Arkose Labs, Queue-it, F5 Shape, ThreatMetrix, Google BotGuard), the number of encounters that ended in success, a challenge, a block, or an outcome the browser cannot see (unknown); plus the launcher (camoucat), its version, the browser version, whether the identity claims another OS than this machine's (cross-OS), whether it is a passthrough launch, and the proxy provider's domain only (e.g. example.com; \"none\" without a proxy). Never sent: URLs, sites, page content, cookies, IP addresses, the proxy's username, password, host or port, or any identifier of you or this machine; the server uses the address a report comes from only as an in-memory rate-limit key, never stored or logged. Used for: publishing the success rates of proxy providers against no proxy, by release and cross-OS vs not, on the Camoucat website. To turn it off: set this to false, set CAMOUCAT_TELEMETRY=0, or set DO_NOT_TRACK=1.",
@@ -64,6 +64,11 @@
     "default": null,
     "about": "Who resolves names behind a socks5:// proxy: \"exit\", the proxy (what null does), or \"doh\", the browser by DNS over HTTPS through the proxy. \"doh\" needs a browser that carries HTTP/3 over SOCKS5, which no released Camoucat does yet. An HTTP proxy is always given names.",
     "examples": ["exit", "doh"]
+  },
+  "managed": {
+    "default": null,
+    "about": "Camoucat Pro (needs a Pro key; without one it raises ProNotLaunched): a managed proxy paid from your Camoucat Pro account, true for the defaults, false for none. null gives a Pro profile the default and any other launch no managed proxy. Cannot be combined with proxy.",
+    "examples": [true, false]
   },
   "block_images": {
     "default": false,
@@ -199,6 +204,26 @@
     "default": null,
     "about": "Launch another installed build instead of the paired one: \"official/beta.20\", \"beta.20\" or \"134.0.2-beta.20\". Never downloads.",
     "examples": ["official/beta.20"]
+  },
+  "profile": {
+    "default": null,
+    "about": "Camoucat Pro (needs a Pro key and a Pro build; without a key it raises ProNotLaunched): a stored profile's key. The browser presents its identity and restores its state. Needs os.",
+    "examples": ["shop-account-1"]
+  },
+  "warm_plan": {
+    "default": null,
+    "about": "Camoucat Pro (needs a Pro key; without one it raises ProNotLaunched): the warm plan a new profile is created with, \"none\", \"standard\" or \"continuous\". null leaves it to the API.",
+    "examples": ["none", "standard"]
+  },
+  "hardware": {
+    "default": null,
+    "about": "Camoucat Pro (needs a Pro key; without one it raises ProNotLaunched): the hardware half of a new profile. \"drawn\" (null means the same) draws a whole identity; \"host\" makes a host profile, which presents the machine it launches on (its platform, user agent, cores, screen, GPU and media devices, rendered here) while Pro keeps its fonts, voices and state.",
+    "examples": ["host", "drawn"]
+  },
+  "farm_gpu": {
+    "default": null,
+    "about": "Camoucat Pro: where WebGL, WebGPU and canvas are drawn. false: this machine's GPU (needs no key; a standard build always renders here). true: the Pro render farm's GPU (raises on a Mac). Unset: the farm for a Windows identity launched from Linux, this machine for every other launch.",
+    "examples": [false, true]
   },
   "i_know_what_im_doing": {
     "default": false,

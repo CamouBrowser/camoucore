@@ -1678,6 +1678,8 @@ export function targetOsFromPlatform(plat: string): SupportedOS {
  *   and before the init script is rendered.
  * @param webgl_config The [vendor, renderer] a drawn identity claims, instead
  *   of drawing one.
+ * @param native_gpu Claim no GPU: the context keeps the browser's own, as on a
+ *   browser whose identity is this machine's OS (utils.planRendering).
  */
 export function generateContextFingerprint(
 	options: {
@@ -1689,6 +1691,7 @@ export function generateContextFingerprint(
 		locale?: string | null;
 		config_overrides?: Config | null;
 		webgl_config?: [string, string] | null;
+		native_gpu?: boolean;
 	} = {},
 ): ContextFingerprint {
 	// The GPU strings depend on the Firefox release (ANGLE Metal on macOS from 160): a context draws
@@ -1707,6 +1710,7 @@ function contextFingerprint({
 	locale,
 	config_overrides,
 	webgl_config,
+	native_gpu,
 }: {
 	preset?: Preset | null;
 	os?: string | null;
@@ -1716,6 +1720,7 @@ function contextFingerprint({
 	locale?: string | null;
 	config_overrides?: Config | null;
 	webgl_config?: [string, string] | null;
+	native_gpu?: boolean;
 } = {}): ContextFingerprint {
 	let config: Config;
 	let nav: Record<string, any>;
@@ -1786,7 +1791,10 @@ function contextFingerprint({
 			if (oscpu) config["navigator.oscpu"] = oscpu;
 		}
 
-		if (
+		if (native_gpu) {
+			delete config["webGl:vendor"];
+			delete config["webGl:renderer"];
+		} else if (
 			!pyTruthy(config["webGl:vendor"]) ||
 			!pyTruthy(config["webGl:renderer"])
 		) {

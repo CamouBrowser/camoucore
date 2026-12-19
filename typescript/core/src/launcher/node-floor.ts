@@ -1,8 +1,8 @@
 /**
  * The Node.js floor (package.json `engines.node`), checked when a launcher's
- * package loads. The BrowserForge data package is plain JSON and does not
- * require a decompression-specific Node API. This floor remains shared by
- * the launchers' current package policy.
+ * package loads. CI runs the TypeScript suites on it and on a newer release:
+ * what it lacks has a fallback (pycompat.ts parsePyJson, and camoucat's
+ * pro-node-compat.ts).
  * Node-only: the Python launchers have no twin of it.
  */
 export const NODE_FLOOR = "20";

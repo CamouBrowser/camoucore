@@ -39,7 +39,7 @@ import {
 	validateTimezone,
 } from "../../core/src/launcher/utils.js";
 import { handleLocales } from "../../core/src/locales.js";
-import { VirtualDisplay } from "../../core/src/virtdisplay.js";
+import { SCREEN_KEY, VirtualDisplay } from "../../core/src/virtdisplay.js";
 import { addDefaultAddons, confirmPaths, type DefaultAddon } from "./addons.js";
 import * as coherence from "./coherence.js";
 import {
@@ -79,16 +79,22 @@ import {
 	WINDOWS_11_MARKER_FONTS,
 } from "./fingerprints.js";
 import {
+	enumerateGpus,
 	GPU_PREFS,
 	GpuDisplay,
 	headlessRenderNode,
 	selectGpu,
 } from "./gpudisplay.js";
 import {
+	HEADLESS_SCREEN,
+	machineClass,
+	primaryDisplay,
+	SOFTWARE,
+} from "./host_machine.js";
+import {
 	addCanvasPlaceholder,
 	type Gpu,
 	hasCanvasPlaceholder,
-	hostGpu,
 	setWebgpu,
 } from "./host_rendering.js";
 import { type HumanizeSetting, normalize } from "./humanize.js";
@@ -98,6 +104,7 @@ import {
 	publicIPv6,
 	socks5Auth,
 } from "./ip.js";
+import { type Managed, managedRequest } from "./managed.js";
 import {
 	HEADLESS_DESKTOP,
 	INSTALL_DIR,
@@ -117,7 +124,10 @@ import {
 	Version,
 	warnIfPackageOutdated,
 } from "./pkgman.js";
+import * as pro from "./pro.js";
+import { openProfile } from "./pro-profile.js";
 import { PRODUCT } from "./product.js";
+import { ProxySession } from "./proxy_session.js";
 import {
 	comparePyStr,
 	formatPyFloatRepr,
@@ -317,6 +327,8 @@ function stockProfileDiskCapacityKb(): number | null {
  */
 export const utilsDeps = {
 	osName: (): TargetOS => OS_NAME,
+	machineClass,
+	primaryDisplay,
 	installDir: (): string => INSTALL_DIR,
 	hostOsKey,
 	diskTotal,
@@ -360,9 +372,9 @@ export const utilsDeps = {
 	generateRandomVoiceSubset,
 	drawVoiceConfig,
 	setMediaDevicesDefaults,
-	hostGpu,
 	selectGpu,
 	headlessRenderNode,
+	enumerateGpus: () => enumerateGpus(),
 	// The WebGL draws read fpgen's model, fetched on first use like Python's.
 	firefoxGpus: async (targetOs: string) => {
 		await ensureModel();
@@ -1368,98 +1380,66 @@ export function attachSharedTrafficWarning<T>(target: T): T {
 	return target;
 }
 
-/** The machine a browser's contexts must claim: its OS and, if hardware, its GPU. */
-export type HostIdentity = [TargetOS | null, Gpu | null];
-
 /**
- * Whether the canvas is covered, and the host GPU the identity claims.
+ * Whether the canvas is covered, and whether the identity's GPU is native.
  *
- * The canvas renders on the host, so the identity claims the host's GPU when it
- * can: on the host's OS, a GPU or software renderer fpgen has recorded there,
- * with no GPU named or that same one named. With WebGL off no GPU is claimed.
- * Any other identity contradicts the pixels, so the canvas is covered unless
- * the caller chose canvas_noise: false.
+ * The canvas and WebGL render on the host. An identity on the host's OS that
+ * names no GPU claims none: the browser reports its own GPU and WebGL
+ * parameters, which match its pixels by construction, and nothing is read or
+ * written for them (native). Any other identity contradicts the pixels, so its
+ * canvas is covered unless the caller chose canvas_noise: false; a GPU named
+ * on the host's OS is not checked against the host's, so it is covered too.
+ * canvas_noise: true covers every canvas and draws a GPU.
  */
-export async function planRendering(
+export function planRendering(
 	targetOs: string | null,
 	canvasNoise: boolean | null | undefined,
 	namedGpu: Gpu | null,
-	webglDisabled: boolean,
-	probe: () => Promise<Gpu | null>,
-): Promise<[boolean, Gpu | null]> {
-	if (canvasNoise) return [true, null];
-	if (targetOs && targetOs === utilsDeps.hostOsKey()) {
-		let host: Gpu | null = null;
-		try {
-			if (!webglDisabled) host = await probe();
-		} catch (error) {
-			// A named GPU needs no probe to be claimed, only to be left uncovered.
-			// A bad CAMOUCAT_GPU_PROBE_TIMEOUT_S is the caller's mistake either way.
-			if (namedGpu === null || error instanceof ValueError) throw error;
-		}
-		if (host === null && namedGpu === null) return [false, null];
-		const recorded = await utilsDeps.firefoxGpus(targetOs);
-		const own =
-			!namedGpu || (namedGpu[0] === host?.[0] && namedGpu[1] === host[1]);
-		if (
-			host &&
-			own &&
-			recorded.some(
-				([vendor, renderer]) => vendor === host[0] && renderer === host[1],
-			)
-		) {
-			return [false, host];
-		}
-	}
-	return [canvasNoise == null, null];
+): [boolean, boolean] {
+	if (canvasNoise) return [true, false];
+	if (targetOs && targetOs === utilsDeps.hostOsKey() && namedGpu === null)
+		return [false, true];
+	return [canvasNoise == null, false];
 }
 
 /**
- * For a launch without the canvas placeholder, the machine its contexts must
- * claim: the host's OS, and the host GPU it claims (planRendering). Only for
- * the default `canvasNoise` (undefined); a caller who chose it, or built the
- * options, keeps their contexts as they ask. Read before the launch, so a
- * failed probe leaves no browser behind.
+ * For a launch without the canvas placeholder, the OS its contexts must
+ * claim: the host's, with the browser's own GPU (planRendering). Only for the
+ * default `canvasNoise` (undefined); a caller who chose it, or built the
+ * options, keeps their contexts as they ask.
  */
-export async function hostIdentity(
+export function hostIdentity(
 	fromOptions: Record<string, any>,
 	canvasNoise: boolean | undefined,
-): Promise<HostIdentity | null> {
+): TargetOS | null {
 	const prefs = fromOptions.firefoxUserPrefs ?? {};
-	if (canvasNoise != null || hasCanvasPlaceholder(prefs)) return null;
+	// A farm-rendered browser draws there, not on this host.
+	const env = fromOptions.env ?? {};
+	if (
+		canvasNoise != null ||
+		hasCanvasPlaceholder(prefs) ||
+		pro.RENDER_FILE_ENV in env
+	)
+		return null;
 	// Without the placeholder, the launch claimed the host's OS and no named GPU.
-	const hostOs = utilsDeps.hostOsKey();
-	const [covered, gpu] = await planRendering(
-		hostOs,
-		undefined,
-		null,
-		Boolean(prefs["webgl.disabled"]),
-		() =>
-			utilsDeps.hostGpu(
-				fromOptions.executablePath,
-				fromOptions.headless,
-				fromOptions.env,
-				prefs,
-			),
-	);
-	return covered ? null : [hostOs, gpu];
+	return utilsDeps.hostOsKey();
 }
 
 /**
- * The OS and GPU a new context on `browser` claims (null: drawn).
+ * The OS a new context on `browser` claims (undefined: drawn), and whether it
+ * keeps the browser's own GPU (no GPU drawn or claimed for it).
  *
- * On a browser without the canvas placeholder they are the host's, since the
- * canvas renders there; asking for anything else throws.
+ * On a browser without the canvas placeholder they are the host's OS and GPU,
+ * since the canvas renders there; asking for another OS, or a preset that
+ * names a GPU, throws.
  */
 export function contextIdentity(
 	browser: any,
 	os: string | undefined,
 	preset: Record<string, any> | undefined,
-): [string | undefined, Gpu | null] {
-	const hostIdentity: [TargetOS, Gpu | null] | undefined =
-		browser._camoucatHostIdentity;
-	if (!hostIdentity) return [os, null];
-	const [hostOs, gpu] = hostIdentity;
+): [string | undefined, boolean] {
+	const hostOs: TargetOS | null | undefined = browser._camoucatHostIdentity;
+	if (!hostOs) return [os, false];
 	const hostName = OS_NAMES[hostOs];
 	const hasPreset = pyTruthy(preset);
 	const presetGpu = preset?.webgl ?? {};
@@ -1467,18 +1447,15 @@ export function contextIdentity(
 		(os || hostName) !== hostName ||
 		(hasPreset &&
 			targetOsFromPlatform(preset?.navigator?.platform ?? "") !== hostName) ||
-		(gpu &&
-			hasPreset &&
-			(presetGpu.unmaskedVendor !== gpu[0] ||
-				presetGpu.unmaskedRenderer !== gpu[1]))
+		pyTruthy(presetGpu.unmaskedVendor) ||
+		pyTruthy(presetGpu.unmaskedRenderer)
 	) {
 		throw new ValueError(
-			`This browser renders its canvas as this ${hostName} machine, so its contexts claim it` +
-				`${gpu ? ` and its GPU ${JSON.stringify(gpu)}` : ""}. Launch it with canvas_noise: true ` +
-				"to give a context another OS or GPU.",
+			`This browser renders its canvas as this ${hostName} machine, so its contexts claim it and ` +
+				"its own GPU. Launch it with canvas_noise: true to give a context another OS or a GPU.",
 		);
 	}
-	return [hostName, gpu];
+	return [hostName, true];
 }
 
 /**
@@ -1529,13 +1506,60 @@ export function attachNoViewportDefault<T>(target: T): T {
  * with.
  */
 /**
- * The render node a display-less headless launch draws with (headlessRenderNode);
- * the browser's glxtest and GfxInfo read it. Unset: Mesa's software rasterizer.
+ * The render node a headless launch draws with (headlessRenderNode); the
+ * browser's glxtest and GfxInfo read it. Empty: Mesa's software rasterizer.
  */
 export const HEADLESS_RENDER_NODE_ENV = "CAMOU_HEADLESS_RENDER_NODE";
 
-/** The camoucat.cfg pref a build with native headless rendering sets. */
+/**
+ * The pref a build with native headless rendering sets in its .cfg, which is named
+ * after the product or, in a build from before the rename, its alias.
+ */
 const NATIVE_HEADLESS_PREF = "layers.gpu-process.allow-headless";
+
+/** Whether the build at `executablePath` draws headless on a GPU; an older one draws in software. */
+function drawsHeadlessOnGpu(executablePath: string): boolean {
+	for (const name of PRODUCT.names) {
+		let cfg: string;
+		try {
+			cfg = fs.readFileSync(buildFile(executablePath, `${name}.cfg`), "utf-8");
+		} catch {
+			continue;
+		}
+		return cfg.includes(`defaultPref("${NATIVE_HEADLESS_PREF}", true)`);
+	}
+	return false;
+}
+
+/**
+ * Have a headless=true launch on Linux draw on a GPU, as a window does: the one
+ * already named in `env`, else CAMOUCAT_GPU's or the host's only or boot GPU.
+ *
+ * The display goes: 159.0-beta.49 ignores the named GPU when it has one, and
+ * headless Firefox needs none. It stays where there is no GPU, and for an older
+ * build, whose headless WebGL is the display's.
+ */
+function drawHeadlessOnGpu(env: EnvVars, executablePath: string): void {
+	if (
+		(env.DISPLAY || env.WAYLAND_DISPLAY) &&
+		!drawsHeadlessOnGpu(executablePath)
+	) {
+		if (env[HEADLESS_RENDER_NODE_ENV] != null) {
+			throw new ValueError(
+				"gpu: this browser build draws headless=True on the display, not on a GPU you name. " +
+					"Run `camoucat fetch` for a newer build, or unset DISPLAY and WAYLAND_DISPLAY.",
+			);
+		}
+		return;
+	}
+	if (env[HEADLESS_RENDER_NODE_ENV] == null) {
+		const node = utilsDeps.headlessRenderNode(undefined);
+		if (node === null) return;
+		env[HEADLESS_RENDER_NODE_ENV] = node;
+	}
+	delete env.DISPLAY;
+	delete env.WAYLAND_DISPLAY;
+}
 
 /**
  * Point a headless="virtual" or "virtual-gpu" launch to headless=true.
@@ -1549,13 +1573,7 @@ export function warnIfVirtualDisplayDeprecated(
 	executablePath: string | undefined,
 ): void {
 	if (!display || !executablePath) return;
-	let cfg: string;
-	try {
-		cfg = fs.readFileSync(buildFile(executablePath, "camoucat.cfg"), "utf-8");
-	} catch {
-		return;
-	}
-	if (cfg.includes(`defaultPref("${NATIVE_HEADLESS_PREF}", true)`)) {
+	if (drawsHeadlessOnGpu(executablePath)) {
 		warn(loadWarnings().virtual_display_deprecated, "FutureWarning");
 	}
 }
@@ -1569,21 +1587,17 @@ export async function startVirtualDisplay(
 	delete options.gpu;
 	delete options.require_gpu;
 	const env = options.env ?? process.env;
-	if (
-		headless === true &&
-		utilsDeps.hostOsKey() === "lin" &&
-		!(env.DISPLAY || env.WAYLAND_DISPLAY)
-	) {
-		// A desktop draws with its GPU, so a headless browser does too: the card
-		// gpu names, else the host's only or boot GPU (headlessRenderNode). With a
-		// display, headless Firefox uses that display's GL instead.
+	if (headless === true && utilsDeps.hostOsKey() === "lin") {
 		if (require_gpu !== undefined) {
 			throw new ValueError(
 				"require_gpu applies to headless='virtual-gpu' only",
 			);
 		}
-		const node = utilsDeps.headlessRenderNode(gpu);
-		if (node) options.env = { ...env, [HEADLESS_RENDER_NODE_ENV]: node };
+		if (gpu !== undefined) {
+			// "software" is an empty name: unset, launchOptions picks a card.
+			const node = utilsDeps.headlessRenderNode(gpu) ?? "";
+			options.env = { ...env, [HEADLESS_RENDER_NODE_ENV]: node };
+		}
 		return [null, headless];
 	}
 	let display: VirtualDisplay;
@@ -1599,15 +1613,31 @@ export async function startVirtualDisplay(
 		};
 	} else if (gpu !== undefined || require_gpu !== undefined) {
 		throw new ValueError(
-			"gpu applies to headless='virtual-gpu' and a display-less headless=true on Linux; " +
+			"gpu applies to headless='virtual-gpu' and headless=true on Linux; " +
 				"require_gpu to headless='virtual-gpu' only",
 		);
 	} else if (headless === "virtual") {
-		display = new VirtualDisplay(PRODUCT, debug ?? false);
+		// A host profile presents the display's own size, so its display is a
+		// common monitor rather than the 1x1 root an injected screen hides. Only
+		// the lease says whether a profile is one, and it is minted after this
+		// display starts, so every profile gets that monitor: a drawn one injects
+		// its own screen over it.
+		const screen =
+			options.profile != null && !PRODUCT.getenv(SCREEN_KEY)
+				? PROFILE_SCREEN
+				: undefined;
+		display = new VirtualDisplay(PRODUCT, debug ?? false, screen);
 	} else {
 		return [null, headless];
 	}
 	options.virtual_display = await display.get();
+	if (Array.isArray(display.size))
+		DISPLAY_SIZES.set(options.virtual_display as string, display.size);
+	// Set for every display: a number is reused once its server is gone.
+	DISPLAY_GPUS.set(
+		options.virtual_display as string,
+		display instanceof GpuDisplay ? display.gpu.pciAddress : SOFTWARE,
+	);
 	return [display, false];
 }
 
@@ -1756,19 +1786,89 @@ export interface LaunchOptions {
 	pin_cpu_cores?: boolean;
 	/** Replace canvas and WebGL readback with random data, as
 	 * privacy.resistFingerprinting does in LibreWolf, Tor Browser and Mullvad
-	 * Browser. Stock Firefox does not, so it warns. By default (undefined) the
-	 * identity on the host's OS claims the GPU the host renders with, uncovered;
-	 * it is on whenever the identity claims another OS or another GPU
-	 * (webgl_config, a preset's, or a host GPU fpgen never recorded), whose
-	 * canvas would otherwise show the host. */
+	 * Browser. Stock Firefox does not, so it warns. By default (undefined) an
+	 * identity on the host's OS that names no GPU claims none and keeps the
+	 * browser's own GPU and canvas, uncovered (native); it is on whenever the
+	 * identity claims another OS or names a GPU (webgl_config, a preset's, or
+	 * webGl:* config keys), whose canvas would otherwise show the host. */
 	canvas_noise?: boolean | null;
 	/** The display's ICC colour profile, which ICC-tagged images are converted
 	 * to (a page reads it from their decoded pixels): ICC bytes or a path, e.g.
 	 * one recorded with GetICMProfileW on a real machine. Default (undefined or
 	 * false): the browser's own, the host display's as stock Firefox uses. */
 	display_profile?: DisplayProfileOption;
+	/** Camoucat Pro key (cfp_live_...). Defaults to CAMOUCAT_PRO_KEY, then the
+	 * key `camoucat login` stored. A Pro build is launched with a lease minted
+	 * with it (see the README's "Camoucat Pro"); the lease is released when the
+	 * browser closes, or at exit when these options are launched without
+	 * NewBrowser/Camoucat. */
+	pro_key?: string;
+	/** A Camoucat Pro profile's key (any name up to 64 characters). The browser
+	 * presents the profile's identity, the same on every launch, and its state
+	 * (cookies, storage, logins) is restored before the launch and synced back
+	 * when it closes. Needs `os`; the launch is a persistent context. */
+	profile?: string;
+	/** The warm plan a new `profile` is created with: `"none"` (the default
+	 * with your own `proxy`) is the only plan whose state syncs to this
+	 * machine; `"standard"` and `"continuous"` profiles are kept warm in the
+	 * cloud and launch with their identity only. Left out, the API decides. */
+	warm_plan?: "none" | "standard" | "continuous";
+	/** A managed proxy, paid from the account's wallet: a `Managed` naming the
+	 * provider, type, network and country wanted, `true` for the defaults, or
+	 * `false` for none. Any build takes it with a Camoucat Pro key. Left out, a
+	 * `profile` gets the default and a launch without one goes direct. With
+	 * your own `proxy` there is none, and passing both throws. */
+	managed?: boolean | Managed;
+	/** Camoucat Pro: where WebGL, WebGPU and canvas are drawn. `false` draws
+	 * them on this machine's GPU and sets the Pro build's
+	 * camoufox.pro.render_local pref; it needs no key, and a standard build,
+	 * which always renders here, takes it. `true` draws them on the Pro render
+	 * farm's GPU, and throws on a Mac. Left out, a Windows identity launched
+	 * from Linux uses the farm, and every other launch renders here.
+	 * `headless: "virtual-gpu"` sets `false`. */
+	farm_gpu?: boolean;
+	/** Camoucat Pro's own pool warmer only: the pool profile ('prf_<uuid>') this
+	 * launch presents, so its lease draws on the GPU that profile is pinned to.
+	 * Any other account's mint is refused. */
+	pool_profile?: string;
+	/** The hardware half of a new Camoucat Pro `profile`: `"drawn"` (the
+	 * default) draws a whole identity, and `"host"` makes a host profile, whose
+	 * hardware is the machine it launches on. Pro draws and keeps its fonts and
+	 * voices, and syncs its state; the browser presents this machine's own
+	 * platform, user agent, cores, screen, GPU and media devices, never
+	 * rendered on the farm. Later launches need not pass it: the profile says
+	 * what it is. screen, webgl_config, cpu or `canvas_noise: true` draw that hardware
+	 * again, as a standard launch does, with a warning: the profile then no
+	 * longer presents its machine. */
+	hardware?: "drawn" | "host";
 	/** Additional Firefox launch options, passed straight through to Playwright. */
 	[key: string]: any;
+}
+
+/**
+ * Where a Pro lease's identity renders. An identity Pro does not support on
+ * this machine (pro.identitySupported) launches all the same, with a warning,
+ * rendered here as a standard build renders it. A supported one renders on the
+ * farm with `farm_gpu: true`, or with farm_gpu unset when pro.farmByDefault (a
+ * Windows identity from Linux); otherwise here. Here means the lease asks for
+ * no farm GPU and the build's render_local pref is set (a caller's own value
+ * of the pref wins).
+ */
+function chooseRendering(
+	targetOs: string,
+	farmGpu: boolean | undefined,
+	proRequest: pro.LeaseRequest,
+	firefoxUserPrefs: Record<string, unknown>,
+	iKnowWhatImDoing: boolean | undefined,
+): void {
+	const supported = pro.warnIdentityOs(targetOs, undefined, iKnowWhatImDoing);
+	const farm =
+		supported &&
+		(farmGpu === true || (farmGpu == null && pro.farmByDefault(targetOs)));
+	if (farm) return;
+	proRequest.gpu = false;
+	if (!(pro.RENDER_LOCAL_PREF in firefoxUserPrefs))
+		firefoxUserPrefs[pro.RENDER_LOCAL_PREF] = true;
 }
 
 /**
@@ -1776,55 +1876,177 @@ export interface LaunchOptions {
  *
  * Accepts all Playwright Firefox launch options, along with the Camoucat ones
  * documented on {@link LaunchOptions}.
+ *
+ * Camoucat Pro has not opened yet: without a Camoucat Pro key (pro_key,
+ * CAMOUCAT_PRO_KEY or `camoucat login`), profile, warm_plan, managed,
+ * farm_gpu, pool_profile and hardware, and a Pro build, throw ProNotLaunched, before
+ * anything is downloaded (`managed: false` and `farm_gpu: false` ask for
+ * nothing: every launch can draw on this machine's GPU). Pro supports an
+ * identity of this machine's OS, or Windows from Linux or Windows; any other
+ * launches too, with a warning, rendered on this machine. A Mac never renders
+ * remotely.
  */
 export async function launchOptions(
 	options: LaunchOptions = {},
 ): Promise<Record<string, any>> {
-	// buildLaunchOptions names its Firefox (setFirefoxMajor) for every GPU it draws or checks.
-	return coherence.withFirefoxRelease(null, () => buildLaunchOptions(options));
+	// A Pro lease or proxy session opened along the way goes back if the build fails.
+	const held: Held = { lease: null, proxy: null };
+	try {
+		// buildLaunchOptions names its Firefox (setFirefoxMajor) for every GPU it draws or checks.
+		return await coherence.withFirefoxRelease(null, () =>
+			buildLaunchOptions(options, held),
+		);
+	} catch (error) {
+		await held.lease?.release("error");
+		await held.proxy?.release("error");
+		throw error;
+	}
 }
 
-async function buildLaunchOptions({
-	config,
-	os: targetOsOption,
-	block_images,
-	block_webrtc,
-	block_webgl,
-	disable_coop,
-	webgl_config,
-	cpu,
-	geoip,
-	geoip_db,
-	humanize,
-	locale,
-	addons,
-	fonts,
-	custom_fonts_only,
-	exclude_addons,
-	screen,
-	window,
-	fingerprint,
-	fingerprint_preset,
-	ff_version,
-	headless,
-	main_world_eval,
-	allow_addon_new_tab,
-	executable_path,
-	browser,
-	firefox_user_prefs,
-	proxy,
-	proxy_dns,
-	enable_cache,
-	args,
-	env,
-	i_know_what_im_doing,
-	debug,
-	virtual_display,
-	pin_cpu_cores,
-	canvas_noise,
-	display_profile,
-	...passthrough
-}: LaunchOptions): Promise<Record<string, any>> {
+/** What a launch opened along the way: a Pro lease, a managed proxy session. */
+interface Held {
+	lease: pro.Lease | null;
+	proxy: ProxySession | null;
+}
+
+const OS_CODE: Record<string, "win" | "mac" | "lin"> = {
+	windows: "win",
+	macos: "mac",
+	linux: "lin",
+};
+
+/** A profile's virtual display: a common monitor, since a host profile's browser presents its own screen. */
+export const PROFILE_SCREEN = "1920x1080x24";
+
+/** The size of each virtual display startVirtualDisplay started, by its DISPLAY. */
+export const DISPLAY_SIZES = new Map<string, [number, number]>();
+/** And the PCI address of the card each draws on, or SOFTWARE for Xvfb, which has none. */
+const DISPLAY_GPUS = new Map<string, string>();
+
+/**
+ * What a browser launched with these options draws on: the PCI address of the
+ * card `headless: "virtual-gpu"` or a headless launch on Linux was
+ * handed, or SOFTWARE when no GPU draws. null when the launch doesn't say: a
+ * display it did not start, and macOS and Windows.
+ */
+function renderingGpu(
+	headless: unknown,
+	virtualDisplay: string | undefined,
+	env: Record<string, unknown>,
+	executablePath: string,
+): string | null {
+	if (virtualDisplay) return DISPLAY_GPUS.get(virtualDisplay) ?? null;
+	// With a display left (drawHeadlessOnGpu), headless Firefox uses that display's GL.
+	if (
+		!headless ||
+		utilsDeps.hostOsKey() !== "lin" ||
+		env.DISPLAY ||
+		env.WAYLAND_DISPLAY
+	)
+		return null;
+	const node = env[HEADLESS_RENDER_NODE_ENV];
+	if (!node || !drawsHeadlessOnGpu(executablePath)) return SOFTWARE;
+	return (
+		utilsDeps.enumerateGpus().find((gpu) => gpu.renderNode === node)
+			?.pciAddress ?? null
+	);
+}
+
+/**
+ * The screen a browser launched with these options presents when nothing is
+ * drawn for it, as [width, height, scale]: the virtual display's, else
+ * Firefox's headless screen, else this machine's primary display.
+ */
+export function presentedScreen(
+	headless: unknown,
+	virtualDisplay: string | undefined,
+	env: Record<string, unknown>,
+): number[] {
+	const size = virtualDisplay ? DISPLAY_SIZES.get(virtualDisplay) : undefined;
+	if (size) return [...size, 1];
+	if (headless) {
+		const width = Number.parseInt(String(env.MOZ_HEADLESS_WIDTH ?? ""), 10);
+		const height = Number.parseInt(String(env.MOZ_HEADLESS_HEIGHT ?? ""), 10);
+		return [
+			width > 0 ? width : HEADLESS_SCREEN[0],
+			height > 0 ? height : HEADLESS_SCREEN[1],
+			1,
+		];
+	}
+	return utilsDeps.primaryDisplay() ?? [...HEADLESS_SCREEN, 1];
+}
+
+/** The options among these that name hardware, which a host profile otherwise takes from its machine. */
+export function hostOverrides(options: Record<string, unknown>): string[] {
+	return Object.entries(options)
+		.filter(([name, value]) =>
+			name === "canvas_noise" ? value === true : value != null,
+		)
+		.map(([name]) => name);
+}
+
+/** The Firefox version of the build at `executablePath`, without the build's release suffix. */
+function firefoxVersion(executablePath: string): string {
+	return resolveVerstr(executablePath).split("-", 1)[0];
+}
+
+async function buildLaunchOptions(
+	{
+		config,
+		os: targetOsOption,
+		block_images,
+		block_webrtc,
+		block_webgl,
+		disable_coop,
+		webgl_config,
+		cpu,
+		geoip,
+		geoip_db,
+		humanize,
+		locale,
+		addons,
+		fonts,
+		custom_fonts_only,
+		exclude_addons,
+		screen,
+		window,
+		fingerprint,
+		fingerprint_preset,
+		ff_version,
+		headless,
+		main_world_eval,
+		allow_addon_new_tab,
+		executable_path,
+		browser,
+		firefox_user_prefs,
+		proxy,
+		proxy_dns,
+		enable_cache,
+		args,
+		env,
+		i_know_what_im_doing,
+		debug,
+		virtual_display,
+		pin_cpu_cores,
+		canvas_noise,
+		display_profile,
+		pro_key,
+		profile,
+		warm_plan,
+		managed,
+		farm_gpu,
+		pool_profile,
+		hardware,
+		...passthrough
+	}: LaunchOptions,
+	held: Held,
+): Promise<Record<string, any>> {
+	// Before anything is downloaded, written or leased.
+	pro.checkProOptions(
+		{ profile, warm_plan, managed, farm_gpu, pool_profile, hardware },
+		pro_key,
+	);
+	pro.checkFarmGpu(farm_gpu);
 	// The launch fills these in, so it works on copies: a caller's object
 	// reused for a second launch would otherwise carry the first identity's
 	// values in, as if the caller had set them.
@@ -1844,20 +2066,6 @@ async function buildLaunchOptions({
 	// mappings supplied by callers. In particular, DISPLAY must not outlive the
 	// virtual display that owns it.
 	env = env == null ? ({ ...process.env } as EnvVars) : { ...env };
-	// A display-less headless launch on Linux draws on a GPU, as a desktop does:
-	// the one gpu named (startVirtualDisplay set it), else CAMOUCAT_GPU's or the
-	// host's only or boot GPU. Here and not only in NewBrowser, so a caller that
-	// launches with these options itself (Playwright's launch(), a Pro lease)
-	// gets the same GPU.
-	if (
-		headless === true &&
-		utilsDeps.hostOsKey() === "lin" &&
-		env[HEADLESS_RENDER_NODE_ENV] == null &&
-		!(env.DISPLAY || env.WAYLAND_DISPLAY)
-	) {
-		const node = utilsDeps.headlessRenderNode(undefined);
-		if (node) env[HEADLESS_RENDER_NODE_ENV] = node;
-	}
 	// CAMOUCAT_EXECUTABLE_PATH points every launch at a specific build without
 	// threading the path through each call site; the CI runners set it.
 	const envExecutable = (PRODUCT.getenv("EXECUTABLE_PATH") ?? "").trim();
@@ -1891,6 +2099,177 @@ async function buildLaunchOptions({
 		: utilsDeps.launchPath();
 	// Before anything else reads the build: the directory it probes is named after it.
 	utilsDeps.ensureBrowserProfileDir(env, resolvedExecutable);
+	// Here and not only in NewBrowser, so a caller that launches with these
+	// options itself (Playwright's launch(), a Pro lease) gets the same GPU.
+	if (headless === true && utilsDeps.hostOsKey() === "lin") {
+		drawHeadlessOnGpu(env, resolvedExecutable);
+	}
+
+	// A Pro build does not start without a lease. The caller's own lease file,
+	// if they hold one, wins, as every other variable in the environment does.
+	const proBuild = pro.readBuild(
+		buildFile(resolvedExecutable, "pro-build.json"),
+	);
+	const leased = Boolean(proBuild) && !(pro.LEASE_FILE_ENV in env);
+	// A caller who brings their own lease file already holds one; any other
+	// launch of a Pro build mints one, with a key.
+	if (leased) {
+		pro.requireKey(
+			`The ${PRODUCT.title} Pro build at ${resolvedExecutable}`,
+			pro_key,
+		);
+	}
+	const proRequest: pro.LeaseRequest = {};
+	if (profile != null) proRequest.profile = profile;
+	if (warm_plan != null) {
+		if (profile == null) {
+			throw new ValueError("warm_plan applies to a profile: pass profile too.");
+		}
+		proRequest.warm_plan = warm_plan;
+	}
+	if (hardware != null) {
+		if (profile == null) {
+			throw new ValueError("hardware applies to a profile: pass profile too.");
+		}
+		if (hardware !== "drawn" && hardware !== "host") {
+			throw new ValueError(
+				`hardware is 'drawn' or 'host', not ${JSON.stringify(hardware)}.`,
+			);
+		}
+		proRequest.hardware = hardware;
+	}
+	const wire = managedRequest(managed, { profile, proxy });
+	// A Pro build's managed proxy is a section of its lease, and your own proxy tells the lease to
+	// add none. A standard build has no lease: it opens a proxy session of its own, below, and only
+	// when the launch asked for one, so nobody is put on a metered proxy they did not choose.
+	let proxyWire: Managed | boolean | undefined;
+	if (!proBuild) {
+		if (wire !== undefined && wire !== false) proxyWire = wire;
+	} else if (wire !== undefined && (leased || managed !== undefined)) {
+		proRequest.managed = wire;
+	}
+	if (pool_profile != null) {
+		if (profile != null) {
+			throw new ValueError(
+				"pool_profile and profile conflict: a warm launch presents a pool profile.",
+			);
+		}
+		proRequest.pool_profile = pool_profile;
+	}
+	if (farm_gpu === true && !leased) {
+		throw new ValueError(
+			proBuild
+				? `farm_gpu: true is a lease option, and this launch carries its own ${pro.LEASE_FILE_ENV}.`
+				: `farm_gpu: true needs a ${PRODUCT.title} Pro build: a standard build renders on this machine.`,
+		);
+	}
+	if (Object.keys(proRequest).length && !leased) {
+		throw new ValueError(
+			proBuild
+				? `profile, warm_plan, managed, pool_profile and hardware are lease options, and this launch carries its own ${pro.LEASE_FILE_ENV}.`
+				: `profile, warm_plan, pool_profile and hardware need a ${PRODUCT.title} Pro build.`,
+		);
+	}
+	// What the lease adds to the environment, after every launch rule.
+	const proEnv: EnvVars = {};
+
+	if (leased) {
+		// Left to the draw, the identity's OS is one Pro supports here: this
+		// machine's, or Windows (pro.identityOses). Any other the caller names
+		// launches as on a standard build, with a warning, once it is drawn.
+		if (targetOsOption == null && cpu == null)
+			targetOsOption = pro.identityOses();
+	}
+
+	// This machine's class, sent with every mint (host_machine): read once, before the first.
+	const machine = leased
+		? utilsDeps.machineClass(
+				presentedScreen(headless, virtual_display, env),
+				renderingGpu(headless, virtual_display, env, resolvedExecutable),
+			)
+		: null;
+	// A host profile presents this machine's hardware: nothing of it is drawn, unless the caller names some.
+	let hostHardware = false;
+	if (profile != null && proBuild) {
+		if (typeof targetOsOption !== "string") {
+			throw new ValueError(
+				"A profile launch needs `os`: the one OS its identity presents.",
+			);
+		}
+		checkValidOs(targetOsOption);
+		if (
+			fingerprint != null ||
+			pyTruthy(fingerprint_preset) ||
+			Object.keys(config).length ||
+			passthrough.user_data_dir !== undefined ||
+			passthrough.userDataDir !== undefined
+		) {
+			throw new ValueError(
+				"A profile carries its own identity and browser state: pass no config, fingerprint, " +
+					"fingerprint_preset or user_data_dir with it.",
+			);
+		}
+		if (hardware === "host") {
+			// Never on the farm: its hardware is this machine's, GPU included.
+			if (farm_gpu)
+				console.warn(
+					`${PRODUCT.name}-pro: a host profile renders on this machine's own GPU; farm_gpu: true is ignored`,
+				);
+			proRequest.gpu = false;
+			if (!(pro.RENDER_LOCAL_PREF in firefox_user_prefs))
+				firefox_user_prefs[pro.RENDER_LOCAL_PREF] = true;
+		} else {
+			chooseRendering(
+				OS_CODE[targetOsOption],
+				farm_gpu,
+				proRequest,
+				firefox_user_prefs,
+				i_know_what_im_doing,
+			);
+		}
+		held.lease = await pro.acquire(
+			proBuild,
+			OS_CODE[targetOsOption],
+			pro_key,
+			proRequest,
+			machine,
+		);
+		const { identity, userDataDir } = await openProfile(
+			held.lease,
+			firefoxVersion(resolvedExecutable),
+		);
+		if (identity.hardware === "host") {
+			if (!(pro.RENDER_LOCAL_PREF in firefox_user_prefs))
+				firefox_user_prefs[pro.RENDER_LOCAL_PREF] = true;
+			const overrides = hostOverrides({
+				screen,
+				webgl_config,
+				cpu,
+				canvas_noise,
+			});
+			if (overrides.length)
+				LeakWarning.warn(
+					loadWarnings().host_profile_override.replace(
+						"{options}",
+						overrides.join(", "),
+					),
+					i_know_what_im_doing,
+				);
+			hostHardware = !overrides.length;
+		}
+		// The identity is the bundle's, whole: nothing is drawn for it here.
+		config = identity.config;
+		fingerprint = identity.fingerprint ?? undefined;
+		targetOsOption = identity.os;
+		ff_version = identity.ff_version;
+		exclude_addons = identity.exclude_addons as DefaultAddon[];
+		i_know_what_im_doing = true;
+		Object.assign(firefox_user_prefs, identity.firefox_user_prefs);
+		for (const key of Object.keys(identity.firefox_user_prefs)) {
+			userPrefKeys.add(key);
+		}
+		passthrough.user_data_dir = userDataDir;
+	}
 
 	// Handle virtual display
 	if (virtual_display) {
@@ -2012,7 +2391,15 @@ async function buildLaunchOptions({
 			? utilsDeps.getScreenCons(headless)
 			: null;
 
-	if (!usedPreset && fingerprint == null) {
+	if (hostHardware) {
+		// A host profile presents this machine: its platform, user agent, cores,
+		// screen, GPU and media devices are the browser's own, and none is drawn.
+		// A window size is not hardware, so the caller's is kept.
+		if (window) {
+			config["window.outerWidth"] = Math.trunc(window[0]);
+			config["window.outerHeight"] = Math.trunc(window[1]);
+		}
+	} else if (!usedPreset && fingerprint == null) {
 		// Default: synthetic generation via fpgen (infinite unique fingerprints)
 		fingerprint = await utilsDeps.generateFingerprint({
 			screen: screenCons ?? undefined,
@@ -2065,23 +2452,114 @@ async function buildLaunchOptions({
 		}
 	}
 
+	if (leased && !held.lease) {
+		chooseRendering(
+			targetOs,
+			farm_gpu,
+			proRequest,
+			firefox_user_prefs,
+			i_know_what_im_doing,
+		);
+	}
+	if (leased && !held.lease && proRequest.gpu !== false && !block_webgl) {
+		// The farm draws only the GPUs it has, so the identity claims one of them, and the mint names
+		// it: the lease is drawn on that GPU, never on one the page's WebGL strings do not claim.
+		const served = await pro.servedGpus(
+			proBuild as pro.ProBuild,
+			targetOs,
+			pro_key,
+		);
+		if (served.size) {
+			if (
+				!pyTruthy(webgl_config) &&
+				!(
+					pyTruthy(config["webGl:vendor"]) && pyTruthy(config["webGl:renderer"])
+				)
+			) {
+				const drawn = await utilsDeps.sampleWebglForScreen(
+					targetOs,
+					config["screen.width"],
+					config["screen.height"],
+					utilsDeps.identitySeed(config, salt),
+					config["navigator.hardwareConcurrency"],
+					config,
+					served,
+				);
+				config["webGl:vendor"] = drawn["webGl:vendor"];
+				config["webGl:renderer"] = drawn["webGl:renderer"];
+			}
+			// A caller's or a preset's pair the farm does not serve is refused by the mint, loudly.
+			proRequest.persona = pyTruthy(webgl_config)
+				? [(webgl_config as Gpu)[0], (webgl_config as Gpu)[1]]
+				: [config["webGl:vendor"], config["webGl:renderer"]];
+		}
+	}
+	if (leased) {
+		held.lease ??= await pro.acquire(
+			proBuild as pro.ProBuild,
+			targetOs,
+			pro_key,
+			proRequest,
+			machine,
+		);
+		proEnv[pro.LEASE_FILE_ENV] = held.lease.path;
+		const grants = held.lease.grants;
+		if (grants.egress) {
+			proxy = {
+				server: grants.egress.server,
+				username: grants.egress.username,
+				password: grants.egress.password,
+				// The managed proxy refuses local destinations, so they go direct.
+				bypass: "localhost,127.0.0.1,::1,*.local",
+			};
+			geoip ??= grants.egress.exit_ip ?? true;
+		}
+		// A profile's bundle leaves timezone and locale to the exit it runs behind.
+		if (grants.profile) geoip ??= true;
+		if (grants.gpu) {
+			proEnv[pro.RENDER_FILE_ENV] = held.lease.renderPath as string;
+			Object.assign(firefox_user_prefs, grants.gpu.prefs);
+			for (const key of Object.keys(grants.gpu.prefs)) userPrefKeys.add(key);
+			// The farm draws the canvas on the identity's own OS, so there is nothing to cover.
+			canvas_noise ??= false;
+			// The farm is reached directly: the page's proxy is for the page, and one that cannot reach
+			// the render gateway leaves every farm call waiting on a route that never opens.
+			if (proxy) {
+				const farmHost = new URL(grants.gpu.render.endpoint).hostname;
+				const bypass = (proxy.bypass ?? "").split(",").filter(Boolean);
+				proxy = { ...proxy, bypass: [...bypass, farmHost].join(",") };
+			}
+		}
+	}
+
+	if (proxyWire !== undefined) {
+		held.proxy ??= await ProxySession.open(proxyWire, pro_key);
+		proxy = held.proxy.proxy();
+		geoip ??= held.proxy.egress.exit_ip ?? true;
+	}
+
 	// A preset whose screen is a phone viewport is not a real desktop device.
-	if (!userSetScreenWindow && coherence.screenIsImplausible(config)) {
+	if (
+		!hostHardware &&
+		!userSetScreenWindow &&
+		coherence.screenIsImplausible(config)
+	) {
 		coherence.repairScreenOrientation(config);
 		utilsDeps.raiseScreenToModernFloor(config);
 	}
 
 	// Correct fingerprint inconsistencies that leak as headless /
 	// impossible-geometry tells, unless the user is driving these themselves.
-	if (!userSetArch) utilsDeps.fixNavigatorArch(config, targetOs);
-	if (!userSetNavigator)
+	if (!userSetArch && !hostHardware)
+		utilsDeps.fixNavigatorArch(config, targetOs);
+	if (!userSetNavigator && !hostHardware)
 		utilsDeps.fixHardwareConcurrency(
 			config,
 			Boolean(pin_cpu_cores),
 			{},
 			targetOs,
 		);
-	if (!userSetScreenWindow) {
+	if (!userSetScreenWindow && !hostHardware) {
 		// Lift netbook-era geometry to something current hardware reports,
 		// before the display clamp below so a genuinely small real monitor still
 		// wins (#729). Synthetic draws only: a preset is a real device.
@@ -2154,7 +2632,7 @@ async function buildLaunchOptions({
 	// Draw the identity's media devices unless the caller set any mediaDevices:
 	// key. An empty enumerateDevices() list is a headless tell; a wrong label
 	// after a grant is a spoof tell.
-	if (!userSetMediaDevices) {
+	if (!userSetMediaDevices && !hostHardware) {
 		await utilsDeps.setMediaDevicesDefaults(config, salt);
 	}
 
@@ -2483,20 +2961,18 @@ async function buildLaunchOptions({
 	// Drop values the source supplied that this identity cannot keep, before the
 	// WebGL pool below defers to them. Here, not earlier, because the check
 	// reads the core count and the screen, which the launch replaces above.
-	warnKeptIncoherent(
-		coherence.dropIncoherentSourceValues(config, targetOs, callerKeys),
-	);
+	if (!hostHardware)
+		warnKeptIncoherent(
+			coherence.dropIncoherentSourceValues(config, targetOs, callerKeys),
+		);
 
 	const named = pyTruthy(webgl_config)
 		? (webgl_config as Gpu)
 		: [config["webGl:vendor"], config["webGl:renderer"]];
-	const [coverCanvas, host] = await planRendering(
+	const [coverCanvas, nativeGpu] = planRendering(
 		targetOs,
 		canvas_noise,
 		named.every(pyTruthy) ? [named[0], named[1]] : null,
-		Boolean(block_webgl),
-		() =>
-			utilsDeps.hostGpu(resolvedExecutable, headless, env, firefox_user_prefs),
 	);
 	if (coverCanvas) {
 		addCanvasPlaceholder(firefox_user_prefs);
@@ -2506,6 +2982,9 @@ async function buildLaunchOptions({
 	if (block_webgl) {
 		firefox_user_prefs["webgl.disabled"] = true;
 		LeakWarning.warn(loadWarnings().block_webgl, i_know_what_im_doing);
+	} else if (nativeGpu) {
+		// The browser reports its own GPU and WebGL parameters: no webGl:* key
+		// and no WebGL pref, as stock Firefox on this machine.
 	} else {
 		let webglFp: Record<string, any>;
 		const seed = () =>
@@ -2526,9 +3005,6 @@ async function buildLaunchOptions({
 				config["webGl:renderer"],
 				seed(),
 			);
-		} else if (host) {
-			// Claim the GPU the canvas really renders on.
-			webglFp = await utilsDeps.webglForGpu(targetOs, ...host, seed());
 		} else {
 			// Synthetic path: keep the GPU coherent with the screen fpgen already
 			// picked. Sampling the two independently yields pairs no real machine
@@ -2561,12 +3037,18 @@ async function buildLaunchOptions({
 		const conflict = coherence.cpuConflict(config, targetOs);
 		if (conflict) throw new ValueError(`cpu=${pyRepr(cpu)}: ${conflict}`);
 	}
-	setCpuDefault(config, targetOs, salt);
+	// A native identity computes as this machine's CPU does, as its GPU draws:
+	// no CPU is drawn for it (general.cpu_identity stays 0), unless named.
+	if (!nativeGpu || (cpu !== undefined && cpu !== null))
+		setCpuDefault(config, targetOs, salt);
 
 	// Every identity passes the whole-identity checks, whatever built it. The
 	// pools are sampled independently, so a machine that never existed can be
 	// assembled from parts that are each fine on their own. See coherence.ts.
-	const incoherent = coherence.apply(config, targetOs, callerKeys);
+	// A host profile's hardware is a real machine's, coherent by construction.
+	const incoherent = hostHardware
+		? []
+		: coherence.apply(config, targetOs, callerKeys);
 	warnKeptIncoherent(incoherent);
 	if (incoherent.length && debug) {
 		for (const violation of incoherent) {
@@ -2613,12 +3095,11 @@ async function buildLaunchOptions({
 		}
 	}
 
-	setWebgpu(
-		firefox_user_prefs,
-		targetOs,
-		[config["webGl:vendor"], config["webGl:renderer"]],
-		host,
-	);
+	if (!nativeGpu)
+		setWebgpu(firefox_user_prefs, targetOs, [
+			config["webGl:vendor"],
+			config["webGl:renderer"],
+		]);
 
 	// Cache previous pages, requests, etc (uses more memory)
 	if (enable_cache) {
@@ -2646,6 +3127,7 @@ async function buildLaunchOptions({
 		...(proxyAuth ? proxyAuthEnv(proxyAuth) : {}),
 		...env,
 	};
+	Object.assign(envVars, proEnv);
 
 	const result: Record<string, any> = {
 		executablePath: resolvedExecutable,

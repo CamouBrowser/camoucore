@@ -106,6 +106,14 @@ export function fakeBrowser() {
 		async isChecked() {
 			return this.owner.checked.has(this.selector);
 		}
+		async elementHandle() {
+			const page = this.owner;
+			return new FakeHandle(
+				page,
+				`handle of ${this.selector}`,
+				page.frameOf[this.selector] ?? page.mainFrame(),
+			);
+		}
 		async boundingBox() {
 			const box = this.box();
 			if (this.selector === "#framed") {
@@ -176,9 +184,48 @@ export function fakeBrowser() {
 		}
 	}
 
+	/** An ElementHandle: of a locator's element, or of a frame's. */
+	class FakeHandle {
+		constructor(
+			readonly owner: FakePage,
+			readonly name: string,
+			readonly frame: FakeFrame | null = null,
+		) {}
+		async ownerFrame() {
+			return this.frame;
+		}
+		async dispose() {
+			this.owner.handles.push(["dispose", this.name]);
+		}
+		async evaluate(fn: any, arg?: any) {
+			this.owner.handles.push(["evaluate", this.name, fn, arg]);
+			if (fn === HIT_TEST_JS) return null;
+			// Anything else asks a frame element where its window is and what
+			// shows of it: all of it, at FRAME.
+			const view = {
+				x: FRAME[0],
+				y: FRAME[1],
+				width: SIZE[0] - FRAME[0],
+				height: SIZE[1] - FRAME[1],
+			};
+			return { box: { ...view }, clip: { ...view }, scrolls: true };
+		}
+	}
+
 	class FakeFrame extends SelectorMethods {
-		constructor(readonly owner: FakePage) {
+		constructor(
+			readonly owner: FakePage,
+			readonly parent: FakeFrame | null = null,
+			readonly name = "main",
+		) {
 			super();
+		}
+		parentFrame() {
+			return this.parent;
+		}
+		async frameElement() {
+			this.owner.handles.push(["frameElement", this.name]);
+			return new FakeHandle(this.owner, `element of ${this.name}`);
 		}
 		page() {
 			return this.owner;
@@ -201,6 +248,13 @@ export function fakeBrowser() {
 		// Playwright's client keeps the default timeout here.
 		_timeoutSettings = { timeout: () => ({ timeout: this.timeout }) };
 		private readonly frame = new FakeFrame(this);
+		// The frame each selector's element is in, when not the main one, and
+		// what was asked of frames and handles.
+		readonly frameOf: Record<string, FakeFrame> = {
+			"#framed": new FakeFrame(this, this.frame, "child"),
+		};
+		readonly handles: unknown[][] = [];
+		readonly FakeFrame = FakeFrame;
 		readonly mouse = {
 			move: async (x: number, y: number) => log("mouse.move", x, y),
 			down: async (o: any = {}) =>

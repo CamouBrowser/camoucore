@@ -44,6 +44,7 @@ const PRODUCTS = [
 let server: {
 	on: ReturnType<typeof vi.fn>;
 	close: ReturnType<typeof vi.fn>;
+	kill: ReturnType<typeof vi.fn>;
 	wsEndpoint: ReturnType<typeof vi.fn>;
 };
 let browser: { close: ReturnType<typeof vi.fn> };
@@ -66,6 +67,7 @@ beforeEach(() => {
 	server = {
 		on: vi.fn(),
 		close: vi.fn(async () => {}),
+		kill: vi.fn(async () => {}),
 		wsEndpoint: vi.fn(() => "ws://127.0.0.1:1/x"),
 	};
 	browser = { close: vi.fn(async () => {}) };
@@ -96,6 +98,63 @@ describe.each(PRODUCTS)("$name", (product) => {
 				"context over a websocket endpoint. Use " +
 				`${product.title}(persistent_context=True, ...) in-process instead.`,
 		);
+	});
+
+	it("close() resolves only once what the server held is released", async () => {
+		// As Playwright's BrowserServer does: "close" fires, then close() resolves,
+		// and neither waits for a listener's promise. A host that exits as soon as
+		// close() resolves must not lose the release.
+		const listeners: Array<() => void> = [];
+		server.on = vi.fn((event: string, listener: () => void) => {
+			if (event === "close") listeners.push(listener);
+		});
+		server.close = vi.fn(async () => {
+			for (const listener of listeners) listener();
+		});
+		let released = false;
+		const release = vi.fn(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			released = true;
+		});
+		const served = await serve(product, {
+			startVirtualDisplay: async () => [null, true],
+			claim: async () => ({ release }),
+		}).launchServer({});
+		expect(release).not.toHaveBeenCalled();
+		await served.close();
+		expect(released).toBe(true);
+	});
+
+	it("kill() resolves only once what the server held is released, even when the kill fails", async () => {
+		const failure = new Error("no such process");
+		server.kill = vi.fn(async () => {
+			throw failure;
+		});
+		let released = false;
+		const release = vi.fn(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			released = true;
+		});
+		const served = await serve(product, {
+			startVirtualDisplay: async () => [null, true],
+			claim: async () => ({ release }),
+		}).launchServer({});
+		await expect(served.kill()).rejects.toBe(failure);
+		expect(released).toBe(true);
+	});
+
+	it("releases what the server held when its browser goes away by itself", async () => {
+		const listeners: Array<() => void> = [];
+		server.on = vi.fn((event: string, listener: () => void) => {
+			if (event === "close") listeners.push(listener);
+		});
+		const release = vi.fn(async () => {});
+		await serve(product, {
+			startVirtualDisplay: async () => [null, true],
+			claim: async () => ({ release }),
+		}).launchServer({});
+		for (const listener of listeners) listener();
+		expect(release).toHaveBeenCalled();
 	});
 
 	it("returns the server and leaves it running when the GPU proof passes", async () => {

@@ -26,17 +26,6 @@ SETTINGS = Path(__file__).resolve().parent / 'data'
 
 
 @pytest.fixture(autouse=True)
-def no_host_gpu_probe(monkeypatch):
-    """launch_options launches the browser to read the host's GPU when an
-    identity claims the host's OS. This suite has no browser, and its results
-    must not depend on the machine running it, so the host reads as having no
-    WebGL. Tests of the probe's consumers patch it themselves."""
-    from camoucore.camoucat import utils
-
-    monkeypatch.setattr(utils, 'host_gpu', lambda *args: None)
-
-
-@pytest.fixture(autouse=True)
 def properties_of_this_checkout(monkeypatch):
     """launch_options reads properties.json from the installed build. This
     suite runs without a browser, so it reads the snapshot in tests/data; the

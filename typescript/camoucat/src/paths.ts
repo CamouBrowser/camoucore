@@ -39,6 +39,7 @@ export const DATA_FILES: readonly string[] = [
 	"headless-desktop.json",
 	"launcher-constants.json",
 	"media-devices.json",
+	"pro-release-public-keys.json",
 	"repos.yml",
 	"voice-manifests.json",
 	"voice-uris.json",

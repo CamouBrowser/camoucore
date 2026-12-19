@@ -145,16 +145,43 @@ def test_a_named_executable_without_application_ini_raises(tmp_path, monkeypatch
         utils.resolve_verstr(tmp_path / "camoucat-bin")
 
 
-@pytest.mark.parametrize("env, node", [({}, "/dev/dri/renderD129"),
-                                       ({"DISPLAY": ":0"}, None),
-                                       ({"CAMOU_HEADLESS_RENDER_NODE": "/dev/dri/renderD130"}, "/dev/dri/renderD130")])
-def test_launch_options_alone_names_the_headless_gpu(selected_build, monkeypatch, tmp_path, env, node):
+NODE = "CAMOU_HEADLESS_RENDER_NODE"
+BOOT = "/dev/dri/renderD129"
+X11, WAYLAND = {"DISPLAY": ":0"}, {"WAYLAND_DISPLAY": "wayland-0"}
+
+
+@pytest.mark.parametrize("draws_on_gpu, gpu, env, expected", [
+    (True, BOOT, {}, {NODE: BOOT}),
+    (True, BOOT, {**X11, **WAYLAND}, {NODE: BOOT}),
+    (True, BOOT, {**X11, NODE: "/dev/dri/renderD130"}, {NODE: "/dev/dri/renderD130"}),
+    (True, BOOT, {**X11, NODE: ""}, {NODE: ""}),
+    # A server or VM with no GPU draws in software, on Xvfb or with no display.
+    (True, None, {}, {}),
+    (True, None, X11, X11),
+    # An older build ignores the name, and its WebGL is the display's.
+    (False, BOOT, X11, X11),
+    (False, BOOT, WAYLAND, WAYLAND),
+])  # fmt: skip
+def test_launch_options_alone_names_the_headless_gpu(
+    selected_build, monkeypatch, tmp_path, draws_on_gpu, gpu, env, expected
+):
     """A caller that launches with launch_options() itself (Playwright's launch(), a Pro lease, camoufox-parity)
-    got no GPU for a display-less headless launch: only NewBrowser picked one, and the browser drew in software."""
+    got no GPU for a headless launch: only NewBrowser picked one, and the browser drew in software. So did any
+    headless launch from a desktop, whose display kept the browser off the GPU."""
     monkeypatch.setattr(utils, "_host_os_key", lambda: "lin")
-    monkeypatch.setattr(utils, "headless_render_node", lambda gpu: "/dev/dri/renderD129")
+    monkeypatch.setattr(utils, "_draws_headless_on_gpu", lambda path: draws_on_gpu)
+    monkeypatch.setattr(utils, "headless_render_node", lambda selector: gpu)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         options = utils.launch_options(browser="beta.31", os="linux", canvas_noise=False, block_webgl=True,
                                        headless=True, i_know_what_im_doing=True, env={"HOME": str(tmp_path), **env})
-    assert options["env"].get(utils.HEADLESS_RENDER_NODE_ENV) == node
+    assert {k: v for k, v in options["env"].items() if k in (NODE, *X11, *WAYLAND)} == expected
+
+
+def test_an_older_build_on_a_display_refuses_a_named_gpu(selected_build, monkeypatch, tmp_path):
+    """It would draw on the display's card and say nothing."""
+    monkeypatch.setattr(utils, "_host_os_key", lambda: "lin")
+    monkeypatch.setattr(utils, "_draws_headless_on_gpu", lambda path: False)
+    with pytest.raises(ValueError, match="not on a GPU you name"):
+        utils.launch_options(browser="beta.31", os="linux", headless=True, i_know_what_im_doing=True,
+                             env={"HOME": str(tmp_path), **X11, NODE: BOOT})

@@ -27,7 +27,15 @@ import type { VirtualDisplay } from "../../core/src/virtdisplay.js";
 import { attach } from "./_humanize_playwright.js";
 import { attachDriverDefaults } from "./driver_defaults.js";
 import { generateContextFingerprint } from "./fingerprints.js";
+import { GpuDisplay } from "./gpudisplay.js";
 import { normalize } from "./humanize.js";
+import {
+	attachLease,
+	claim,
+	launchFailed,
+	observe,
+	type ProSession,
+} from "./pro.js";
 import {
 	applyNoViewport,
 	attachDesktopOnlyWarning,
@@ -80,9 +88,12 @@ export interface NewBrowserOptions
  * spawned, is torn down with it.
  */
 export async function Camoucat(
-	options: NewBrowserOptions & { persistent_context: true },
-): Promise<BrowserContext>;
-export async function Camoucat(options?: NewBrowserOptions): Promise<Browser>;
+	options: NewBrowserOptions &
+		({ persistent_context: true } | { profile: string }),
+): Promise<BrowserContext & { pro?: ProSession }>;
+export async function Camoucat(
+	options?: NewBrowserOptions,
+): Promise<Browser & { pro?: ProSession }>;
 export async function Camoucat(
 	options: NewBrowserOptions = {},
 ): Promise<Browser | BrowserContext> {
@@ -98,12 +109,13 @@ export async function Camoucat(
  */
 export async function NewBrowser(
 	playwright: BrowserType,
-	options: NewBrowserOptions & { persistent_context: true },
-): Promise<BrowserContext>;
+	options: NewBrowserOptions &
+		({ persistent_context: true } | { profile: string }),
+): Promise<BrowserContext & { pro?: ProSession }>;
 export async function NewBrowser(
 	playwright: BrowserType,
 	options?: NewBrowserOptions,
-): Promise<Browser>;
+): Promise<Browser & { pro?: ProSession }>;
 export async function NewBrowser(
 	playwright: BrowserType,
 	{
@@ -127,6 +139,7 @@ export async function NewBrowser(
 	// Options the caller built leave its contexts to the caller
 	// (hostIdentity).
 	let canvasNoise: boolean | undefined = false;
+	let lease: Awaited<ReturnType<typeof claim>> = null;
 	try {
 		if (!fromOptions || !Object.keys(fromOptions).length) {
 			canvasNoise = kwargs.canvas_noise ?? undefined;
@@ -135,6 +148,9 @@ export async function NewBrowser(
 			// needs a launch lock, and does nothing on macOS. Off, the host's own
 			// snapped count is reported, so reported and measurable still agree.
 			kwargs.pin_cpu_cores ??= false;
+			// headless: "virtual-gpu" draws on this machine's GPU, so a Pro lease
+			// asks for no farm GPU unless the caller said otherwise.
+			if (virtualDisplay instanceof GpuDisplay) kwargs.farm_gpu ??= false;
 			fromOptions = await launchOptions({
 				...kwargs,
 				headless: headlessBool,
@@ -142,6 +158,7 @@ export async function NewBrowser(
 			});
 		}
 		warnIfVirtualDisplayDeprecated(virtualDisplay, fromOptions.executablePath);
+		lease = await claim(fromOptions, virtualDisplay);
 	} catch (error) {
 		// A failed launch must not leave the display behind.
 		virtualDisplay?.kill();
@@ -165,6 +182,7 @@ export async function NewBrowser(
 				noViewportDefault,
 				virtualDisplay,
 				canvasNoise,
+				lease,
 			),
 			kwargs.humanize,
 			launchOs(fromOptions as Record<string, any>),
@@ -187,6 +205,7 @@ export async function NewBrowser(
 		});
 	} catch (error) {
 		virtualDisplay?.kill();
+		await launchFailed(lease, error);
 		throw error;
 	}
 }
@@ -198,10 +217,12 @@ async function launchWith(
 	noViewportDefault: boolean,
 	virtualDisplay: VirtualDisplay | null,
 	canvasNoise: boolean | undefined,
+	lease: Awaited<ReturnType<typeof claim>>,
 ): Promise<Browser | BrowserContext> {
 	// Persistent context. Python passes user_data_dir inside the options; the
 	// JS API takes it positionally. A user_data_dir alone also selects it.
 	const userDataDir = fromOptions.user_data_dir ?? fromOptions.userDataDir;
+	// A Pro profile runs in its own user-data directory.
 	if (persistentContext || userDataDir !== undefined) {
 		let options: Record<string, any> = { ...fromOptions };
 		delete options.user_data_dir;
@@ -224,13 +245,16 @@ async function launchWith(
 			options,
 		);
 		attachDriverDefaults(context);
+		if (lease) attachLease(lease, context, "close");
+		await observe(lease, context);
 		return attachVirtualDisplay(context, virtualDisplay);
 	}
 
 	// Browser
-	const identity = await hostIdentity(fromOptions, canvasNoise);
+	const identity = hostIdentity(fromOptions, canvasNoise);
 	const browser = await playwright.launch(fromOptions);
 	attachSocks5Auth(browser);
+	if (lease) attachLease(lease, browser, "disconnected");
 	if (!fromOptions.proxy) attachSharedTrafficWarning(browser);
 	if (noViewportDefault) {
 		attachNoViewportDefault(browser);
@@ -313,13 +337,13 @@ export async function NewContext(
 			).asString;
 	}
 
-	const [contextOs, webglConfig] = contextIdentity(browser, os, preset);
+	const [contextOs, nativeGpu] = contextIdentity(browser, os, preset);
 	const fp = generateContextFingerprint({
 		preset: preset as any,
 		os: contextOs,
 		ff_version: ffVersion,
 		webrtc_ip: webrtcIp,
-		webgl_config: webglConfig,
+		native_gpu: nativeGpu,
 	});
 
 	// Merge the generated context options with user overrides (user wins). They

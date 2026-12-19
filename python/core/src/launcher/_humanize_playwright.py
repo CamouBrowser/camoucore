@@ -69,11 +69,23 @@ _TIMEOUT: ContextVar[Optional[float]] = ContextVar('camoucore_humanize_timeout',
 _SETUP = '_camoucore_humanize'
 _ACTIONS = '_camoucore_actions'
 _ROUTED_FRAMES = '_camoucore_humanize_routed'
+_FRAME_ELEMENT = '_camoucore_humanize_frame_element'
 
 _VIEWPORT = '() => [innerWidth, innerHeight]'
 # The element's client origin in its frame, or null in the top window, whose
 # viewport is the page's.
 _FRAME_ORIGIN = 'e => { if (window === window.top) return null; const r = e.getBoundingClientRect(); return [r.x, r.y]; }'
+
+
+class _FrameElement:
+    """A frame's element as a target of the host's page reads. It is an
+    ElementHandle, whose evaluate takes no timeout."""
+
+    def __init__(self, handle: Any) -> None:
+        self.handle = handle
+
+    def evaluate(self, fn: str, arg: Any = None, timeout: Optional[float] = None) -> Any:
+        return self.handle.evaluate(fn, arg)
 
 
 class _Host:
@@ -131,6 +143,34 @@ class _Host:
             return (0, 0)
         box = yield target.bounding_box(timeout=timeout)
         return None if box is None else (box['x'] - origin[0], box['y'] - origin[1])
+
+    def frames(self, target: Any) -> Any:
+        return self.run(self._frames(target))
+
+    def _frames(self, target: Any) -> Flow:
+        """The element of each frame around the target's window, innermost
+        first. A page function sees only its own window, so myuri asks each of
+        these what it shows of the frame inside it: a target that a frame
+        around it cuts off is scrolled to there, and a press on a point one
+        cuts off or the page covers misses, where it would land on the page
+        behind."""
+        timeout = _TIMEOUT.get()
+        if (yield target.evaluate(_FRAME_ORIGIN, timeout=timeout)) is None:
+            return []
+        handle = yield target.element_handle(timeout=timeout)
+        frame = yield handle.owner_frame()
+        yield handle.dispose()
+        frames = []
+        while frame is not None and frame.parent_frame is not None:
+            # A frame keeps its element for as long as it is attached, so one
+            # handle serves every read.
+            element = getattr(frame, _FRAME_ELEMENT, None)
+            if element is None:
+                element = _FrameElement((yield frame.frame_element()))
+                setattr(frame, _FRAME_ELEMENT, element)
+            frames.append(element)
+            frame = frame.parent_frame
+        return frames
 
     def viewport(self) -> Any:
         return self.page.evaluate(_VIEWPORT)

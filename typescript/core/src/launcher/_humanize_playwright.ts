@@ -92,6 +92,7 @@ const SETUP = Symbol.for("camoucore.humanize");
 const ACTIONS = Symbol.for("camoucore.humanize-actions");
 const ROUTED_FRAMES = Symbol.for("camoucore.humanize-routed");
 const DISPATCH_ISOLATED = Symbol.for("camoucore.humanize-dispatch");
+const FRAME_ELEMENT = Symbol.for("camoucore.humanize-frame-element");
 
 // Byte-identical to the Python constants (tests/package-parity.test.ts).
 export const VIEWPORT = "() => [innerWidth, innerHeight]";
@@ -123,7 +124,7 @@ function direct<F extends Original>(fn: F): F {
 }
 
 /** myuri's host on one page: every event is a Playwright input call. */
-function host(page: any): Host<any> {
+function host(page: any): Host<any> & { frames(target: any): Promise<any[]> } {
 	const { mouse, keyboard } = page;
 	const down = direct(mouse.down.bind(mouse));
 	const up = direct(mouse.up.bind(mouse));
@@ -152,6 +153,31 @@ function host(page: any): Host<any> {
 			if (origin === null) return [0, 0];
 			const box = await target.boundingBox({ timeout: timeout() });
 			return box ? [box.x - origin[0], box.y - origin[1]] : null;
+		},
+		// The element of each frame around the target's window, innermost first.
+		// A page function sees only its own window, so myuri asks each of these
+		// what it shows of the frame inside it: a target that a frame around it
+		// cuts off is scrolled to there, and a press on a point one cuts off or
+		// the page covers misses, where it would land on the page behind.
+		frames: async (target) => {
+			const origin = await target.evaluate(
+				pageFunction(FRAME_ORIGIN),
+				undefined,
+				{ timeout: timeout() },
+			);
+			if (origin === null) return [];
+			const handle = await target.elementHandle({ timeout: timeout() });
+			let frame = await handle.ownerFrame();
+			await handle.dispose();
+			const frames = [];
+			for (; frame?.parentFrame(); frame = frame.parentFrame()) {
+				// A frame keeps its element for as long as it is attached, so one
+				// handle serves every read. An ElementHandle's evaluate takes no
+				// timeout, and ignores the one the host passes.
+				frame[FRAME_ELEMENT] ??= await frame.frameElement();
+				frames.push(frame[FRAME_ELEMENT]);
+			}
+			return frames;
 		},
 		viewport: () => page.evaluate(pageFunction(VIEWPORT)),
 		now: () => clock.now(),
