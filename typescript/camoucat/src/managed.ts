@@ -8,8 +8,8 @@
  */
 import { ValueError } from "./pycompat.js";
 
-/** Who runs the exit. `CAMOULINK` is Pro's own Starlink network, for Pro plans; the
- * partners (`EVOMI`, `RAYOBYTE`, `BYTEFUL`) are open to every account. */
+/** Who runs the exit. `CAMOULINK` is Pro's own Starlink network; the partners are
+ * `EVOMI`, `RAYOBYTE` and `BYTEFUL`. Every account may buy any of them the API offers. */
 export const ProxyProvider = {
 	CAMOULINK: "camoulink",
 	EVOMI: "evomi",
@@ -51,8 +51,8 @@ export type ProxyDimension =
 
 /**
  * The managed proxy a launch asks for. A field left out takes the API's
- * default: provider `CAMOULINK` on a Pro build, `EVOMI` on a standard one
- * (CamouLink needs a Pro plan); type `STATIC` with a profile or a name,
+ * default: provider `CAMOULINK`, on a Pro build and a standard one alike; type
+ * `STATIC` with a profile or a name,
  * `ROTATING` without; network `RESIDENTIAL`, or `ISP` for a static exit from a
  * partner; any country.
  *
@@ -216,8 +216,8 @@ export function managedRequest(
 			);
 		}
 	}
-	// Only when named: an unset provider is CamouLink on a Pro lease but a partner on a standard
-	// build's proxy session, and the API checks whichever it turns out to be.
+	// Only when named: an unset provider is the API's to choose (CamouLink today), and the API
+	// checks whichever it turns out to be.
 	if (managed.provider === ProxyProvider.CAMOULINK) checkCamouLink(managed);
 	const hasProfile = profile != null;
 	const named = managed.name !== undefined;
@@ -262,7 +262,7 @@ export function managedRequest(
 }
 
 /** The API's CamouLink rules (SPEC-EGRESS § 1.1, § 9.2), checked before any call. Whether the
- * account may buy CamouLink (a Pro plan) is the API's to say: `PlanRequired`. */
+ * account can pay for it is the API's to say. */
 function checkCamouLink(managed: Managed): void {
 	if (
 		managed.network !== undefined &&

@@ -114,8 +114,8 @@ describe("a proxy session", () => {
 		fakeApi(() =>
 			answer(402, {
 				error: "plan_required",
-				message: "CamouLink is part of Camoufox Pro.",
-				details: { feature: "camoulink" },
+				message: "This needs a Camoucat Pro plan.",
+				details: { feature: "profiles" },
 			}),
 		);
 		await expect(
@@ -174,7 +174,7 @@ describe("what the launcher checks before any call", () => {
 				asn: "AS14593",
 			},
 		);
-		// Unnamed, the provider is the API's to choose (a partner on a standard build).
+		// Unnamed, the provider is the API's to choose.
 		expect(
 			managedRequest({ network: ProxyNetwork.ISP, name: "shop-ip" }, {}),
 		).toEqual({

@@ -116,7 +116,7 @@ def test_camoulink_is_residential(network):
 
 
 def test_an_unset_provider_is_left_to_the_api():
-    # CamouLink on a Pro lease, a partner on a standard build's proxy session: only the API knows which.
+    # Unnamed, the provider is the API's to choose.
     Managed(network=ProxyNetwork.ISP, type=ProxyType.STATIC, name="shop-ip")
     Managed(asn=7018)
 
