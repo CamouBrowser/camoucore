@@ -13,6 +13,8 @@ Run with:
 import warnings
 from pathlib import Path
 
+import pytest
+
 from camoucore.camoucat.addons import DefaultAddons, add_default_addons, get_addon_path
 
 
@@ -49,13 +51,19 @@ def test_a_mac_app_bundle_keeps_it_in_resources(tmp_path):
     assert out == [str(expected)]
 
 
-def test_an_excluded_addon_is_left_out_without_a_warning(tmp_path):
+@pytest.mark.parametrize("excluded", [DefaultAddons.UBO, "UBO"])
+def test_an_excluded_addon_is_left_out_without_a_warning(tmp_path, excluded):
     binary = _build(tmp_path, bundled=False)
     out = []
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        add_default_addons(out, [DefaultAddons.UBO], binary)
+        add_default_addons(out, [excluded], binary)
     assert out == []
+
+
+def test_an_unknown_name_is_refused_rather_than_leaving_the_addon_on(tmp_path):
+    with pytest.raises(ValueError, match="uBlock"):
+        add_default_addons([], ["uBlock"], _build(tmp_path))
 
 
 def test_a_build_without_the_addon_launches_without_it_and_says_so(tmp_path):

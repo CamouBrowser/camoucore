@@ -197,6 +197,21 @@ WebGPU: `navigator.gpu` exists only where Firefox on the claimed device has it
 adapter: `requestAdapter()` returns `null`, as Firefox does for a blocked or
 software GPU. A native identity keeps the browser's own WebGPU, untouched.
 
+### Turn off ad blocking
+
+uBlock Origin is on by default and runs in each browser, where it takes memory:
+most in the first minute, less once it settles. If ads are already blocked elsewhere, such as by your proxy or
+DNS, leave it out:
+
+```ts
+import { Camoucat } from "camoucat";
+
+const browser = await Camoucat({ exclude_addons: ["UBO"] });
+const page = await browser.newPage();
+await page.goto("https://example.com");
+await browser.close();
+```
+
 ### Headless modes
 
 | `headless:` | What runs | Notes |
@@ -458,7 +473,7 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 | `fonts` | `string[]` | none | Extra font families on top of the OS's own. |
 | `custom_fonts_only` | `boolean` | `false` | Use only `fonts`, not the OS fonts. Warns: the font set no longer matches the OS. |
 | `addons` | `string[]` | none | Paths to extracted Firefox addons (folders with a `manifest.json`). |
-| `exclude_addons` | `("UBO")[]` | none | Default addons to leave out. |
+| `exclude_addons` | `("UBO")[]` | none | Default addons to leave out. uBlock Origin blocks ads by default; `["UBO"]` turns it off. |
 | `block_images` | `boolean` | `false` | Block image loading. Warns: some WAFs detect it. |
 | `block_webrtc` | `boolean` | `false` | Disable WebRTC entirely. |
 | `block_webgl` | `boolean` | `false` | Disable WebGL. Warns: many WAFs check for it. |

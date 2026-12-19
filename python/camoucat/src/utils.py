@@ -1394,7 +1394,7 @@ def _passthrough_options(
     proxy: Optional[Dict[str, str]],
     proxy_dns: Optional[str],
     addons: List[str],
-    exclude_addons: Optional[List[DefaultAddons]],
+    exclude_addons: Optional[List[Union[DefaultAddons, str]]],
     config: Dict[str, Any],
     firefox_user_prefs: Dict[str, Any],
     env: Dict[str, Union[str, float, bool]],
@@ -1501,7 +1501,7 @@ def launch_options(
     addons: Optional[List[str]] = None,
     fonts: Optional[List[str]] = None,
     custom_fonts_only: Optional[bool] = None,
-    exclude_addons: Optional[List[DefaultAddons]] = None,
+    exclude_addons: Optional[List[Union[DefaultAddons, str]]] = None,
     screen: Optional[Screen] = None,
     window: Optional[Tuple[int, int]] = None,
     fingerprint: Optional[Dict[str, Any]] = None,
@@ -1575,8 +1575,8 @@ def launch_options(
             Takes a list of font family names that are installed on the system.
         custom_fonts_only (Optional[bool]):
             If enabled, OS-specific system fonts will be not be passed to Camoucat.
-        exclude_addons (Optional[List[DefaultAddons]]):
-            Default addons to exclude. Passed as a list of camoucat.DefaultAddons enums.
+        exclude_addons (Optional[List[Union[DefaultAddons, str]]]):
+            Default addons to exclude, e.g. ["UBO"] to launch without uBlock Origin.
         screen (Optional[Screen]):
             Constrains the screen dimensions of the generated fingerprint.
             Takes a camoucat.fingerprints.Screen instance.
