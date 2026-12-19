@@ -12,8 +12,8 @@ importers:
         specifier: 1.19.1
         version: 1.19.1
       '@jwriter20/myuri':
-        specifier: 5.1.1
-        version: 5.1.1(playwright-core@1.62.0)
+        specifier: 5.1.5
+        version: 5.1.5(playwright-core@1.62.0)
       '@modelcontextprotocol/sdk':
         specifier: 1.30.0
         version: 1.30.0(zod@3.25.76)
@@ -177,8 +177,8 @@ packages:
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
 
-  '@jwriter20/myuri@5.1.1':
-    resolution: {integrity: sha512-BZhmlVrwWetuaEum0OK/MaKxAsF2Fq+LYJf1nM0vpQcYcUMVQY+x8Wdy9JZ0vs7YdvaX8ftP9KNVq6k7uT+gBA==}
+  '@jwriter20/myuri@5.1.5':
+    resolution: {integrity: sha512-30FY4ltKrpkeFICvmlgx7WWg3762GAveQrhC7+/oRU0c64pKHNMwAYpEg1SXMp+CQa7mMjfo+0sDoQkfe7ZdFA==}
     peerDependencies:
       playwright-core: '>=1.40.0'
     peerDependenciesMeta:
@@ -1254,7 +1254,7 @@ snapshots:
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
 
-  '@jwriter20/myuri@5.1.1(playwright-core@1.62.0)':
+  '@jwriter20/myuri@5.1.5(playwright-core@1.62.0)':
     dependencies:
       cursory-js: 2.1.0
     optionalDependencies:

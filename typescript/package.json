@@ -70,7 +70,7 @@
   "//browserforge-js": "Each release bundles the weekly fingerprint model; pin the same version as python/pyproject.toml's browserforge for the same model.",
   "dependencies": {
     "@hpcc-js/wasm-zstd": "1.19.1",
-    "@jwriter20/myuri": "5.1.1",
+    "@jwriter20/myuri": "5.1.5",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@noble/ciphers": "2.4.0",
     "adm-zip": "^0.6.1",
