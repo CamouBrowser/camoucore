@@ -63,14 +63,37 @@ export function allowGeoip(): boolean {
 	}
 }
 
+/** The databases opened so far, by path, each with the file it was read from. */
+const OPENED = new Map<
+	string,
+	{ mtimeMs: number; size: number; reader: Promise<MmdbReader> }
+>();
+
 /**
  * Injection points (tests replace them): opening an mmdb, and downloading.
  */
 export const geoipDeps = {
+	/**
+	 * A reader over the database at `mmdbPath`. The file is over 100 MB, so it
+	 * is read once, off the main thread's turn, and the reader is kept for
+	 * every later lookup until the file on disk changes (a refresh replaces it).
+	 */
 	async openDatabase(mmdbPath: string): Promise<MmdbReader> {
-		const { Reader } = await import("maxmind");
-		const buffer = fs.readFileSync(mmdbPath);
-		return new Reader(buffer);
+		const { mtimeMs, size } = await fs.promises.stat(mmdbPath);
+		const kept = OPENED.get(mmdbPath);
+		if (kept && kept.mtimeMs === mtimeMs && kept.size === size) {
+			return kept.reader;
+		}
+		const reader = (async () => {
+			const { Reader } = await import("maxmind");
+			return new Reader(await fs.promises.readFile(mmdbPath)) as MmdbReader;
+		})();
+		OPENED.set(mmdbPath, { mtimeMs, size, reader });
+		// A file that could not be read is tried again by the next lookup.
+		reader.catch(() => {
+			if (OPENED.get(mmdbPath)?.reader === reader) OPENED.delete(mmdbPath);
+		});
+		return reader;
 	},
 	downloadMmdb: (source?: string) =>
 		downloadMmdb(source, undefined, source === undefined),
