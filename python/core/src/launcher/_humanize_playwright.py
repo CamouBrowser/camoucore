@@ -172,6 +172,13 @@ class _Host:
             frame = frame.parent_frame
         return frames
 
+    def scroll_into_view(self, target: Any) -> Any:
+        """Playwright's scroll into view, from script. myuri asks for it only
+        where no wheel brings the target into view (a box or frame that hides
+        its overflow, a frame with scrolling="no"), so a humanized click
+        reaches what Playwright's own click does."""
+        return _raw_into_view(self, target)
+
     def viewport(self) -> Any:
         return self.page.evaluate(_VIEWPORT)
 

@@ -239,6 +239,20 @@ describe("myuri", () => {
 		expect(page.handles).toEqual([]);
 	});
 
+	it("scrolls from script as Playwright does, where myuri asks the host to", async () => {
+		// myuri's scroll channel wheels; what no wheel reaches, the host scrolls
+		// as Playwright does.
+		const { browser, page } = await attachedPage({
+			mouse: myuri(),
+			scroll: myuri(),
+		});
+		const host = page[Symbol.for("camoucore.humanize-actions")].host;
+		await host.scrollIntoView(page.locator("#far"));
+		expect(browser.events).toEqual([
+			["locator.scrollIntoViewIfNeeded", "#far"],
+		]);
+	});
+
 	it("wheels an element into view in mouse notches", async () => {
 		const { browser, page } = await attachedPage({
 			mouse: myuri(),

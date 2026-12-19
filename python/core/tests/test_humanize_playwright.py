@@ -565,6 +565,28 @@ def test_the_host_names_no_frame_around_a_locator_in_the_pages_own_window():
     assert page.handles == []
 
 
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_the_hosts_script_scroll_is_playwrights_own_with_the_actions_timeout(is_async):
+    # myuri's scroll channel wheels; what no wheel reaches, the host scrolls as Playwright does.
+    browser, page = attached_page({"mouse": myuri(), "scroll": myuri()}, is_async)
+    host = getattr(page, hp._ACTIONS).host
+    seen = []
+    original = hp._LOCATOR_ORIGINALS[type(page.locator("#far"))]["scroll_into_view_if_needed"]
+
+    def scroll(locator, *, timeout=None):
+        seen.append(timeout)
+        return original(locator, timeout=timeout)
+
+    hp._LOCATOR_ORIGINALS[type(page.locator("#far"))]["scroll_into_view_if_needed"] = scroll
+    token = hp._TIMEOUT.set(500)
+    try:
+        run(browser.rec, host.scroll_into_view(page.locator("#far")))
+    finally:
+        hp._TIMEOUT.reset(token)
+    assert browser.rec.events == [["locator.scrollIntoViewIfNeeded", "#far"]]
+    assert seen == [500]
+
+
 def test_myuri_wheels_an_element_into_view_in_mouse_notches():
     browser, page = attached_page({"mouse": myuri(), "scroll": myuri()})
     page.locator("#far").click()

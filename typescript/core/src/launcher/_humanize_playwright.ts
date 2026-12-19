@@ -124,7 +124,10 @@ function direct<F extends Original>(fn: F): F {
 }
 
 /** myuri's host on one page: every event is a Playwright input call. */
-function host(page: any): Host<any> & { frames(target: any): Promise<any[]> } {
+function host(page: any): Host<any> & {
+	frames(target: any): Promise<any[]>;
+	scrollIntoView(target: any): Promise<unknown>;
+} {
 	const { mouse, keyboard } = page;
 	const down = direct(mouse.down.bind(mouse));
 	const up = direct(mouse.up.bind(mouse));
@@ -179,6 +182,11 @@ function host(page: any): Host<any> & { frames(target: any): Promise<any[]> } {
 			}
 			return frames;
 		},
+		// Playwright's scroll into view, from script. myuri asks for it only
+		// where no wheel brings the target into view (a box or frame that hides
+		// its overflow, a frame with scrolling="no"), so a humanized click
+		// reaches what Playwright's own click does.
+		scrollIntoView: (target) => rawIntoView(target),
 		viewport: () => page.evaluate(pageFunction(VIEWPORT)),
 		now: () => clock.now(),
 		sleep: (ms) => clock.sleep(ms),
@@ -195,16 +203,18 @@ function locatorOriginal(locator: any, name: string): Original {
 	)[name];
 }
 
+/** Playwright's own scroll into view of a locator. */
+function rawIntoView(locator: any): Promise<unknown> {
+	return locatorOriginal(locator, "scrollIntoViewIfNeeded")(locator, {
+		timeout: scope.getStore()?.timeout,
+	});
+}
+
 // What myuri calls for a raw() channel: the parts its other channels' flows use.
 const RAW_PARTS: Record<Channel, Parts<any>> = {
 	mouse: { move: (_host, x, y, { play }) => play([["move", x, y, 0]]) },
 	keyboard: {},
-	scroll: {
-		intoView: (_host, locator) =>
-			locatorOriginal(locator, "scrollIntoViewIfNeeded")(locator, {
-				timeout: scope.getStore()?.timeout,
-			}),
-	},
+	scroll: { intoView: (_host, locator) => rawIntoView(locator) },
 };
 
 class Setup {
