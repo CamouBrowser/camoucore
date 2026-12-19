@@ -1,6 +1,6 @@
 """
 Managed proxies: the `managed` launch option (docs/pro.md, "Managed proxies"). Any Camoucat build can
-use one with a Camoucat Pro key, pay-as-you-go included; CamouLink needs a Camoucat Pro plan.
+use one with a Camoucat Pro key, pay-as-you-go included, and CamouLink is open to every account.
 
 The launcher checks the request before minting so a mistake fails here, with a message naming the
 option, rather than as an API refusal. The API applies the same rules and every default.
@@ -13,8 +13,8 @@ from typing import Any, Dict, Optional, Type, Union
 
 
 class ProxyProvider(str, Enum):
-    """Who runs the exit. CAMOULINK is Camoucat Pro's own Starlink network, for Pro plans; the partners
-    (EVOMI, RAYOBYTE, BYTEFUL) are open to every account."""
+    """Who runs the exit. CAMOULINK is Camoucat Pro's own Starlink network; the partners are
+    EVOMI, RAYOBYTE and BYTEFUL. Every account may buy any of them the API offers."""
 
     CAMOULINK = "camoulink"
     EVOMI = "evomi"
@@ -67,7 +67,7 @@ _CAMOULINK_UNTARGETED = ("region", "city", "zip", "isp")
 class Managed:
     """
     The managed proxy a launch asks for. A field left as None takes the API's default: provider
-    CAMOULINK on a Pro build, EVOMI on a standard one (CamouLink needs a Pro plan); type STATIC with a
+    CAMOULINK, on a Pro build and a standard one alike; type STATIC with a
     profile or a name, ROTATING without; network RESIDENTIAL, or ISP for
     a static exit from a partner; any country.
 
@@ -118,15 +118,15 @@ class Managed:
                     "A name keeps a STATIC exit, and ProxyType.ROTATING takes a fresh one each launch: "
                     "drop the name, or use ProxyType.STATIC."
                 )
-        # Only when named: an unset provider is CamouLink on a Pro lease but a partner (Evomi) on a
-        # standard build's proxy session, and the API checks whichever it turns out to be.
+        # Only when named: an unset provider is the API's to choose (CamouLink today), and the API
+        # checks whichever it turns out to be.
         if self.provider is ProxyProvider.CAMOULINK:
             _check_camoulink(self)
 
 
 def _check_camoulink(managed: "Managed") -> None:
     """The API's CamouLink rules (SPEC-EGRESS § 1.1, § 9.2), checked before any call. Whether the account
-    may buy CamouLink (a Pro plan) is the API's to say: `PlanRequired`."""
+    can pay for it is the API's to say."""
     if managed.network not in (None, ProxyNetwork.RESIDENTIAL):
         raise ValueError(
             f"CamouLink exits are residential Starlink, so its network is ProxyNetwork.RESIDENTIAL, not "

@@ -220,9 +220,9 @@ def test_the_api_s_notices_are_said(api, launch, caplog):
 
 
 def test_a_refusal_is_the_api_s_error(api, launch):
-    api.refuse = (402, {"error": "plan_required", "message": "CamouLink needs a Camoucat Pro plan.",
-                        "details": {"feature": "camoulink"}})  # fmt: skip
-    with pytest.raises(PlanRequired, match="CamouLink needs a Camoucat Pro plan"):
+    api.refuse = (402, {"error": "plan_required", "message": "This needs a Camoucat Pro plan.",
+                        "details": {"feature": "profiles"}})  # fmt: skip
+    with pytest.raises(PlanRequired, match="This needs a Camoucat Pro plan"):
         launch(managed=Managed(provider=ProxyProvider.CAMOULINK))
 
 
