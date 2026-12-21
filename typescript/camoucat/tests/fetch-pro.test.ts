@@ -23,7 +23,7 @@ import AdmZip from "adm-zip";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const API = "https://api.camoufox.test";
-const DEFAULT_API = "https://api.camoufox.com";
+const DEFAULT_API = "https://api.camoubrowser.com";
 const KEY = `cfp_live_${"k".repeat(43)}`;
 const FIRST = "159.0-pro.1";
 const SECOND = "159.0-pro.2";
@@ -474,6 +474,19 @@ it("ships the signing-keys listing both launchers read", async () => {
 			listing.keys.map((entry: { kid: number }) => entry.kid).sort(),
 		);
 	}
+});
+
+it("checks the API's former name with the shipped keys", async () => {
+	// A Pro build from before the move names api.camoufox.com in its pro-build.json.
+	vi.doUnmock("../src/pro-update.js");
+	vi.resetModules();
+	delete process.env.CAMOUCAT_PRO_KEYS;
+	const { releaseKeys } = await import("../src/pro-update.js");
+	const { FORMER_APIS } = await import("../src/pro.js");
+	expect(FORMER_APIS).toEqual(["https://api.camoufox.com"]);
+	expect(releaseKeys("https://api.camoufox.com")).toEqual(
+		releaseKeys(DEFAULT_API),
+	);
 });
 
 it("does not download a release this launcher is too old to drive", async () => {

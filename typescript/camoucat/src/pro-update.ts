@@ -30,6 +30,7 @@ import {
 	apiBase,
 	call,
 	DEFAULT_API,
+	FORMER_APIS,
 	HOST_OS,
 	type ProBuild,
 	readEnv,
@@ -82,7 +83,7 @@ export function hostTarget(): string {
 export function releaseKeys(base: string): Map<number, Buffer> {
 	let file = proUpdateDeps.releaseKeys;
 	let missing = `This ${PRODUCT.name} ships no ${PRODUCT.title} Pro release key yet. Update ${PRODUCT.name}.`;
-	if (base !== DEFAULT_API) {
+	if (base !== DEFAULT_API && !FORMER_APIS.includes(base)) {
 		file = (readEnv(KEYS_ENV) ?? "").trim();
 		missing = `${file} names no key.`;
 		if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {

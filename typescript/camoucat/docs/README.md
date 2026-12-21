@@ -382,7 +382,8 @@ The key comes from the `pro_key` option, then `CAMOUCAT_PRO_KEY`, then the one
 read). `camoucat login` signs in with a device code: it runs for an installed
 Pro build, with `CAMOUCAT_PRO_API` set, or with a key already at hand. The API
 is `CAMOUCAT_PRO_API`, else the one the Pro build names in its
-`pro-build.json`. Every request names the launcher as `camoucat-js/<version>`.
+`pro-build.json`, else `https://api.camoubrowser.com` (`api.camoufox.com`, its
+former name, is the same API). Every request names the launcher as `camoucat-js/<version>`.
 Each `CAMOUCAT_PRO_*` variable is also read under its old `CAMOUFOX_PRO_*` name.
 
 ```ts

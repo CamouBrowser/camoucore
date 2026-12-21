@@ -222,7 +222,7 @@ def test_a_standby_key_the_launcher_ships_signs_after_a_rotation(gate, monkeypat
 
 @pytest.fixture
 def default_api(api, monkeypatch):  # noqa: F811
-    """The fake API is the one the launcher asks by default, as api.camoufox.com is."""
+    """The fake API is the one the launcher asks by default, as api.camoubrowser.com is."""
     monkeypatch.setattr(pro, "DEFAULT_API", pro.api_base())
     monkeypatch.delenv(pro.API_ENV)
 
@@ -272,6 +272,13 @@ def test_the_shipped_keys_file_is_the_signing_keys_listing():
         assert entry["kid"] in (0, 1, 2) and entry["algorithm"] == "ed25519"
     if listing["keys"]:
         assert sorted(pro_update.release_keys(pro.DEFAULT_API)) == sorted(entry["kid"] for entry in listing["keys"])
+
+
+def test_the_apis_former_name_is_checked_with_the_shipped_keys(monkeypatch):
+    # A Pro build from before the move names api.camoufox.com in its pro-build.json.
+    monkeypatch.delenv(pro_update.KEYS_ENV, raising=False)
+    assert pro.FORMER_APIS == ("https://api.camoufox.com",)
+    assert pro_update.release_keys("https://api.camoufox.com") == pro_update.release_keys(pro.DEFAULT_API)
 
 
 def test_a_release_this_launcher_is_too_old_to_drive_is_not_downloaded(gate, monkeypatch):

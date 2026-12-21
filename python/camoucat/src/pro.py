@@ -75,7 +75,10 @@ RENDER_FILE_ENV = "RENDERFARM_FIREFOX_CONFIG"
 # canvas on this machine's GPU, and does not refuse to start for drawing an
 # identity whose GPU is not the farm's.
 RENDER_LOCAL_PREF = "camoufox.pro.render_local"
-DEFAULT_API = "https://api.camoufox.com"
+DEFAULT_API = "https://api.camoubrowser.com"
+# The same API under its name before 2026-12-20, which it still answers to: a Pro
+# build from before then names it in its pro-build.json.
+FORMER_APIS = ("https://api.camoufox.com",)
 KEY_PREFIX = "cfp_live_"
 
 # SPEC-LEASE § 10: mint retries, the heartbeat backoff table, and the skew
