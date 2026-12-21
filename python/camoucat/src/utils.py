@@ -1636,9 +1636,10 @@ def launch_options(
             Pin the browser to navigator.hardwareConcurrency cores
             (Linux/Windows) so the fingerprint's own core count can be kept:
             a page timing N parallel workers then measures the number it was
-            told. OFF by default -- it costs real CPU and serializes concurrent
-            launches. Without it the host's own (snapped) count is reported,
-            which is equally coherent, just less diverse.
+            told. None (the default) pins where the OS can; False turns it
+            off. It costs the browser the host's other cores and serializes
+            concurrent launches. Off, the drawn count is still reported, and a
+            page timing workers can measure the host's parallelism instead.
         pro_key (Optional[str]):
             Camoucat Pro key (cfp_live_...). Defaults to CAMOUCAT_PRO_KEY, then
             the key `camoucat login` stored. A Pro build is launched with a lease
@@ -2085,24 +2086,28 @@ def launch_options(
     if cpu is not None:
         config.update(coherence.resolve_cpu(cpu, target_os))
 
-    # fpgen.yml leaves devicePixelRatio unmapped, so the page reports the
-    # rendering scale while the screen keeps fpgen's CSS sizes. A drawn ratio
-    # no display offers is a browser zoom that shrank those sizes (1760x990 at
-    # 1.0909 is a 1920x1080 monitor at 110%): it moves to the display's scale
-    # with the geometry rescaled, so the screen is the display it was recorded
-    # on. Here, before the display clamp and the available area are derived
-    # from it. A caller's layout.css.devPixelsPerPx is the scale the page
-    # renders at, so the ratio moves to that instead: otherwise the page reports
-    # one devicePixelRatio and matches another in matchMedia('(resolution)').
+    # The display scale is part of the drawn identity, as its screen is: a
+    # MacBook's 1512x982 is only ever recorded at 2. fpgen.yml leaves it
+    # unmapped, and unmapped the page reported this host's scale instead. A
+    # drawn ratio no display offers is a browser zoom that shrank the CSS sizes
+    # (1760x990 at 1.0909 is a 1920x1080 monitor at 110%): it moves to the
+    # display's scale with the geometry rescaled, so the screen is the display
+    # it was recorded on. Here, before the display clamp and the available area
+    # are derived from it. A caller's layout.css.devPixelsPerPx is the scale the
+    # page renders at, so a zoomed ratio moves to that instead: otherwise the
+    # page reports one devicePixelRatio and matches another in
+    # matchMedia('(resolution)').
     if not _used_preset and isinstance(fingerprint, dict) and not _user_set_screen_window:
         drawn_dpr = (fingerprint.get('window') or {}).get('devicePixelRatio')
-        if 'window.devicePixelRatio' not in config and coherence.is_zoomed_ratio(drawn_dpr, target_os):
-            try:
-                caller_scale = float(firefox_user_prefs.get('layout.css.devPixelsPerPx') or -1)
-            except (TypeError, ValueError):
-                caller_scale = -1.0
+        if ('window.devicePixelRatio' not in config and isinstance(drawn_dpr, (int, float))
+                and not isinstance(drawn_dpr, bool) and drawn_dpr > 0):
             config['window.devicePixelRatio'] = drawn_dpr
-            coherence.repair_device_pixel_ratio(config, target_os, caller_scale if caller_scale > 0 else None)
+            if coherence.is_zoomed_ratio(drawn_dpr, target_os):
+                try:
+                    caller_scale = float(firefox_user_prefs.get('layout.css.devPixelsPerPx') or -1)
+                except (TypeError, ValueError):
+                    caller_scale = -1.0
+                coherence.repair_device_pixel_ratio(config, target_os, caller_scale if caller_scale > 0 else None)
 
     if leased and _HELD.lease is None:
         _choose_rendering(target_os, farm_gpu, pro_request, firefox_user_prefs, i_know_what_im_doing)
@@ -2168,7 +2173,7 @@ def launch_options(
     if not _user_set_arch and not host_hardware:
         fix_navigator_arch(config, target_os)
     if not _user_set_navigator and not host_hardware:
-        fix_hardware_concurrency(config, can_pin=bool(pin_cpu_cores), target_os=target_os)
+        fix_hardware_concurrency(config, target_os=target_os)
     if not _user_set_screen_window and not host_hardware:
         # Lift netbook-era geometry to something current hardware reports,
         # before the display clamp below so a genuinely small real monitor
@@ -2562,7 +2567,7 @@ def launch_options(
     # Drop values the source supplied that this identity cannot keep, before the
     # WebGL pool below defers to them (a preset's own GPU pair wins over
     # sampling). Here, not earlier, because the check reads the core count and
-    # the screen, which the host core count and the display clamp replace.
+    # the screen, which the host's core cap and the display clamp can lower.
     if not host_hardware:
         warn_kept_incoherent(coherence.drop_incoherent_source_values(config, target_os, _caller_keys))
 

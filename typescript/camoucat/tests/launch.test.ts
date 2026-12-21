@@ -1462,14 +1462,50 @@ describe.skipIf(!MODEL.ok)(
 			expect(config["screen.width"]).toBe(Math.round(1760 * drawn));
 		});
 
-		it("a real display scale from fpgen stays unmapped", async () => {
-			withDisplay({ maxWidth: 1920, maxHeight: 1080 });
+		it("a real display scale is the identity's", async () => {
+			// 1.25 is a scale Windows offers: the page reports it and renders at
+			// it, whatever this host's scale is (test_launch_geometry.py).
+			withDisplay({ maxWidth: 2560, maxHeight: 1440 });
 			const config = await launchConfig({
 				headless: true,
 				fingerprint: zoomedWindows(1.25),
 			});
-			expect("window.devicePixelRatio" in config).toBe(false);
+			expect(config["window.devicePixelRatio"]).toBe(1.25);
 			expect(config["screen.width"]).toBe(1760);
+		});
+
+		it("a MacBook screen reports its Retina scale", async () => {
+			// identity-dpr-is-drawn: 1512x982 is recorded at devicePixelRatio 2 only; unmapped, the page
+			// read the host's 1 (test_launch_geometry.py).
+			withDisplay({ maxWidth: 3440, maxHeight: 1440 });
+			const fp = fingerprints.generateFingerprint({ os: "macos" }) as Record<
+				string,
+				any
+			>;
+			Object.assign(fp.screen, {
+				width: 1512,
+				height: 982,
+				availWidth: 1512,
+				availHeight: 906,
+				availLeft: 0,
+				availTop: 25,
+			});
+			Object.assign(fp.window, {
+				devicePixelRatio: 2,
+				outerWidth: 1512,
+				outerHeight: 906,
+				screenX: 0,
+				screenY: 25,
+			});
+			const config = await launchConfig({
+				headless: true,
+				os: "macos",
+				fingerprint: fp,
+			});
+			expect(config["window.devicePixelRatio"]).toBe(2);
+			expect([config["screen.width"], config["screen.height"]]).toEqual([
+				1512, 982,
+			]);
 		});
 
 		it("headful generated geometry never exceeds the display (15 draws)", async () => {
@@ -1700,13 +1736,8 @@ describe.skipIf(!MODEL.ok)(
 					unmaskedRenderer: intel[1],
 				},
 			};
-			deps.fixHardwareConcurrency = (config, canPin, _host, targetOs) =>
-				fingerprints.fixHardwareConcurrency(
-					config,
-					canPin,
-					{ cpuCount: 20 },
-					targetOs,
-				);
+			deps.fixHardwareConcurrency = (config, _host, targetOs) =>
+				fingerprints.fixHardwareConcurrency(config, { cpuCount: 20 }, targetOs);
 			const config = await launchConfig({
 				os: "macos",
 				fingerprint_preset: preset,
@@ -1833,15 +1864,14 @@ describe.skipIf(!MODEL.ok)(
 		it.each([
 			12, 32,
 		])("every bundled macos preset keeps its GPU on a %i-core host", async (cores) => {
-			// The launch replaces the preset's core count with the host's; on a
+			// The launch caps the preset's core count by the host's; on a
 			// host whose count no Intel-iGPU Mac reports, that used to cost the
 			// preset its GPU, redrawn from the generic pool
 			// (daijro/camoucat#1090). The host count is pinned so the guard
 			// holds on runners of any size (test_identity_salt.py).
-			deps.fixHardwareConcurrency = (config, canPin, _host, targetOs) =>
+			deps.fixHardwareConcurrency = (config, _host, targetOs) =>
 				fingerprints.fixHardwareConcurrency(
 					config,
-					canPin,
 					{ cpuCount: cores },
 					targetOs,
 				);

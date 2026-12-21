@@ -148,8 +148,8 @@ beforeAll(async () => {
 	}
 	const deps = mods.utils.utilsDeps;
 	const realFix = mods.fingerprints.fixHardwareConcurrency;
-	deps.fixHardwareConcurrency = (config, canPin) =>
-		realFix(config, canPin, { cpuCount: HOST.cpu_count, canPinHost: true });
+	deps.fixHardwareConcurrency = (config, _host, targetOs) =>
+		realFix(config, { cpuCount: HOST.cpu_count }, targetOs);
 	deps.stockProfileDiskCapacityKb = () => HOST.disk_capacity_kb;
 	deps.hostOsKey = () => HOST.host_os_key;
 	deps.largestDisplay = () => ({

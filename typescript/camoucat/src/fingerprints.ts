@@ -20,7 +20,6 @@ import {
 	InvalidConstraints,
 	RestrictiveConstraints,
 } from "../../core/src/browserforge-model.js";
-import { supported as cpuAffinitySupported } from "../../core/src/cpu_affinity.js";
 import { validateIP, validIPv4 } from "../../core/src/ip.js";
 import {
 	FPGEN_OS,
@@ -822,27 +821,23 @@ export const PLAUSIBLE_CORE_COUNTS: readonly number[] =
 export interface HostCpu {
 	/** Logical CPUs of the host (default: hostCpuCount()). */
 	cpuCount?: number | null;
-	/** Whether the host can pin processes to cores (default: cpu_affinity.supported()). */
-	canPinHost?: boolean;
 }
 
 /**
- * navigator.hardwareConcurrency = the host's parallelism, snapped DOWN into
- * PLAUSIBLE_CORE_COUNTS -- or the fingerprint's own value (snapped, capped by
- * the host) when the browser can be pinned to that many cores.
+ * navigator.hardwareConcurrency = the identity's drawn count, snapped DOWN into
+ * PLAUSIBLE_CORE_COUNTS and capped by this host's cores; the host's snapped
+ * count only when nothing was drawn. See fix_hardware_concurrency in
+ * fingerprints.py for why the count is the draw's and not the host's.
  *
  * On an Intel Mac the count yields to the GPU: the GPU is read before this
  * runs, and a count no Mac with it reports would drop it (#1090). Apple
  * Silicon is snapped to its GPU by the apple-silicon-cores repair.
  *
- * @param canPin false when nothing will pin the browser (launchServer, or
- *   launchOptions used directly); undefined/null: whatever the host supports.
  * @param host overrides for the host probes (tests).
  * @param targetOs the launch's OS key; the GPU bound applies to "mac" only.
  */
 export function fixHardwareConcurrency(
 	config: Config,
-	canPin?: boolean | null,
 	host: HostCpu = {},
 	targetOs?: string | null,
 ): void {
@@ -857,26 +852,16 @@ export function fixHardwareConcurrency(
 
 	const n = "cpuCount" in host ? host.cpuCount : hostCpuCount();
 	if (!n) return;
-	const pinnable =
-		(host.canPinHost ?? cpuAffinitySupported()) && canPin !== false;
-
-	const cap = Math.trunc(n);
-	const hostAllowed = table(cap);
-	const hostValue = hostAllowed[hostAllowed.length - 1];
-
 	let drawn = config["navigator.hardwareConcurrency"];
 	if (typeof drawn === "boolean") drawn = Number(drawn); // a Python bool is an int
-	if (
-		pinnable &&
-		typeof drawn === "number" &&
-		Number.isInteger(drawn) &&
-		drawn >= 1
-	) {
-		const allowed = table(Math.min(drawn, cap));
-		config["navigator.hardwareConcurrency"] = allowed[allowed.length - 1];
-		return;
-	}
-	config["navigator.hardwareConcurrency"] = hostValue;
+	// The floor is the table's even on a 1-3 core host: reporting the host's
+	// own 1, 2 or 3 would contradict the drawn GPU.
+	const cap =
+		typeof drawn === "number" && Number.isInteger(drawn) && drawn >= 1
+			? Math.min(drawn, Math.trunc(n))
+			: Math.trunc(n);
+	const allowed = table(cap);
+	config["navigator.hardwareConcurrency"] = allowed[allowed.length - 1];
 }
 
 /** Force navigator.platform AND navigator.oscpu to match the UA's arch (Linux). */

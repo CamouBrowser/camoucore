@@ -170,14 +170,34 @@ def test_a_zoomed_fpgen_ratio_claims_the_display_it_was_recorded_on():
     assert config["screen.availHeight"] == 1032
 
 
-def test_a_real_display_scale_from_fpgen_stays_unmapped():
-    # 1.25 is a scale Windows offers: the identity is left as fpgen.yml maps it.
-    with host(Screen(max_width=1920, max_height=1080)):
-        config = config_of(utils.launch_options(
+def test_a_real_display_scale_is_the_identity_s():
+    # 1.25 is a scale Windows offers, so the draw is a display at that scale:
+    # the page reports it and renders at it, whatever this host's scale is.
+    with host(Screen(max_width=2560, max_height=1440)):
+        opts = utils.launch_options(
             headless=True, os="windows", fingerprint=_zoomed_windows_fingerprint(1.25),
-            i_know_what_im_doing=True))
-    assert "window.devicePixelRatio" not in config
+            i_know_what_im_doing=True)
+    config = config_of(opts)
+    assert config["window.devicePixelRatio"] == 1.25
+    assert opts["firefox_user_prefs"]["layout.css.devPixelsPerPx"] == "1.25"
     assert config["screen.width"] == 1760
+
+
+def test_a_macbook_screen_reports_its_retina_scale():
+    # identity-dpr-is-drawn. A MacBook's 1512x982 is recorded at devicePixelRatio 2 only. The ratio was
+    # left unmapped, so a page read the host's scale: 1 on a Mac Studio's
+    # external monitor and in headless, beside a screen only a Retina panel has.
+    from camoucore.camoucat.fingerprints import generate_fingerprint
+
+    fp = generate_fingerprint(os="macos")
+    fp["screen"].update(width=1512, height=982, availWidth=1512, availHeight=906, availLeft=0, availTop=25)
+    fp["window"].update(devicePixelRatio=2, outerWidth=1512, outerHeight=906, screenX=0, screenY=25)
+    with host(Screen(max_width=3440, max_height=1440)):
+        opts = utils.launch_options(headless=True, os="macos", fingerprint=fp, i_know_what_im_doing=True)
+    config = config_of(opts)
+    assert config["window.devicePixelRatio"] == 2
+    assert opts["firefox_user_prefs"]["layout.css.devPixelsPerPx"] == "2"
+    assert (config["screen.width"], config["screen.height"]) == (1512, 982)
 
 
 def test_a_zoomed_fpgen_ratio_follows_the_caller_s_render_scale():

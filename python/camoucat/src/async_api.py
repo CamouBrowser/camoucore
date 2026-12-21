@@ -144,8 +144,6 @@ async def _new_browser(
     canvas_noise: Optional[bool] = False
     if not from_options:
         canvas_noise = False if passthrough else kwargs.get('canvas_noise')
-        # Opt-in; see the note in sync_api.NewBrowser.
-        kwargs.setdefault('pin_cpu_cores', False)
         # headless='virtual-gpu' draws on this machine's GPU, so a Pro lease
         # asks for no farm GPU unless the caller said otherwise.
         if isinstance(virtual_display, GpuDisplay):
@@ -167,7 +165,9 @@ async def _new_browser(
     from .utils import driver_pid, pinned_core_count
 
     reporter = telemetry.start(from_options, telemetry_setting, passthrough)
-    pin_to = pinned_core_count(from_options)
+    # On unless the caller turned it off: it costs the browser the host's other
+    # cores and a launch lock, and does nothing on macOS, which cannot pin.
+    pin_to = pinned_core_count(from_options) if kwargs.get('pin_cpu_cores') is not False else None
     pid = driver_pid(playwright) if pin_to else None
     if not pid:
         if pin_to:

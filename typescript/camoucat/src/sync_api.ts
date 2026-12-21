@@ -149,11 +149,6 @@ export async function NewBrowser(
 	try {
 		if (!fromOptions || !Object.keys(fromOptions).length) {
 			canvasNoise = passthrough ? false : (kwargs.canvas_noise ?? undefined);
-			// Opt-in (2026-09-17). Pinning keeps the identity's core count by
-			// constraining the browser to that many cores; it costs real CPU,
-			// needs a launch lock, and does nothing on macOS. Off, the host's own
-			// snapped count is reported, so reported and measurable still agree.
-			kwargs.pin_cpu_cores ??= false;
 			// headless: "virtual-gpu" draws on this machine's GPU, so a Pro lease
 			// asks for no farm GPU unless the caller said otherwise.
 			if (virtualDisplay instanceof GpuDisplay) kwargs.farm_gpu ??= false;
@@ -178,7 +173,10 @@ export async function NewBrowser(
 	// Pin the driver (and so the browser it is about to spawn) to as many cores
 	// as the identity reports, so measurable parallelism matches
 	// navigator.hardwareConcurrency; the driver gets its cores back afterwards.
-	const pinTo = pinnedCoreCount(fromOptions);
+	// On unless the caller turned it off: it costs the browser the host's other
+	// cores and a launch lock, and does nothing on macOS, which cannot pin.
+	const pinTo =
+		kwargs.pin_cpu_cores === false ? null : pinnedCoreCount(fromOptions);
 	const launch = async () =>
 		attach(
 			await launchWith(

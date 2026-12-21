@@ -2688,13 +2688,14 @@ async function buildLaunchOptions(
 		Object.assign(config, coherence.resolveCpu(cpu, targetOs));
 	}
 
-	// fpgen.yml leaves devicePixelRatio unmapped, so the page reports the
-	// rendering scale while the screen keeps fpgen's CSS sizes. A drawn ratio no
-	// display offers is a browser zoom that shrank those sizes (1760x990 at
-	// 1.0909 is a 1920x1080 monitor at 110%): it moves to the display's scale
-	// with the geometry rescaled, so the screen is the display it was recorded
-	// on. Here, before the display clamp and the available area are derived
-	// from it.
+	// The display scale is part of the drawn identity, as its screen is: a
+	// MacBook's 1512x982 is only ever recorded at 2. fpgen.yml leaves it
+	// unmapped, and unmapped the page reported this host's scale instead. A
+	// drawn ratio no display offers is a browser zoom that shrank the CSS sizes
+	// (1760x990 at 1.0909 is a 1920x1080 monitor at 110%): it moves to the
+	// display's scale with the geometry rescaled, so the screen is the display
+	// it was recorded on. Here, before the display clamp and the available
+	// area are derived from it.
 	if (
 		!usedPreset &&
 		fingerprint != null &&
@@ -2705,20 +2706,23 @@ async function buildLaunchOptions(
 			?.devicePixelRatio;
 		if (
 			!("window.devicePixelRatio" in config) &&
-			coherence.isZoomedRatio(drawnDpr, targetOs)
+			typeof drawnDpr === "number" &&
+			drawnDpr > 0
 		) {
-			// A caller's layout.css.devPixelsPerPx is the scale the page renders
-			// at, so the ratio moves to that: otherwise the page reports one
-			// devicePixelRatio and matches another in matchMedia('(resolution)').
-			const callerScale = Number(
-				firefox_user_prefs["layout.css.devPixelsPerPx"] ?? -1,
-			);
 			config["window.devicePixelRatio"] = drawnDpr;
-			coherence.repairDevicePixelRatio(
-				config,
-				targetOs,
-				callerScale > 0 ? callerScale : undefined,
-			);
+			if (coherence.isZoomedRatio(drawnDpr, targetOs)) {
+				// A caller's layout.css.devPixelsPerPx is the scale the page renders
+				// at, so a zoomed ratio moves to that: otherwise the page reports one
+				// devicePixelRatio and matches another in matchMedia('(resolution)').
+				const callerScale = Number(
+					firefox_user_prefs["layout.css.devPixelsPerPx"] ?? -1,
+				);
+				coherence.repairDevicePixelRatio(
+					config,
+					targetOs,
+					callerScale > 0 ? callerScale : undefined,
+				);
+			}
 		}
 	}
 
@@ -2823,12 +2827,7 @@ async function buildLaunchOptions(
 	if (!userSetArch && !hostHardware)
 		utilsDeps.fixNavigatorArch(config, targetOs);
 	if (!userSetNavigator && !hostHardware)
-		utilsDeps.fixHardwareConcurrency(
-			config,
-			Boolean(pin_cpu_cores),
-			{},
-			targetOs,
-		);
+		utilsDeps.fixHardwareConcurrency(config, {}, targetOs);
 	if (!userSetScreenWindow && !hostHardware) {
 		// Lift netbook-era geometry to something current hardware reports,
 		// before the display clamp below so a genuinely small real monitor still

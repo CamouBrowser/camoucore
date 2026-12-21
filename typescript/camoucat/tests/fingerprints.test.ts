@@ -340,13 +340,13 @@ describe("fixHardwareConcurrency", () => {
 	it("bounds a Mac's draw to cores a Mac with its GPU has", () => {
 		// An Intel iGPU Mac reports at most 16 threads, so a kept draw snaps
 		// into that table (#1090); a dGPU Mac goes to 56 and keeps 32.
-		const host = { cpuCount: 32, canPinHost: true };
+		const host = { cpuCount: 32 };
 		for (const drawn of [12, 6]) {
 			const c = {
 				"webGl:renderer": "Intel(R) HD Graphics 400, or similar",
 				"navigator.hardwareConcurrency": drawn,
 			};
-			fixHardwareConcurrency(c, undefined, host, "mac");
+			fixHardwareConcurrency(c, host, "mac");
 			expect([...INTEL_MAC_IGP_CORES]).toContain(
 				c["navigator.hardwareConcurrency"],
 			);
@@ -355,7 +355,7 @@ describe("fixHardwareConcurrency", () => {
 			"webGl:renderer": "Radeon Pro 5300M, or similar",
 			"navigator.hardwareConcurrency": 32,
 		};
-		fixHardwareConcurrency(dgpu, undefined, host, "mac");
+		fixHardwareConcurrency(dgpu, host, "mac");
 		expect(dgpu["navigator.hardwareConcurrency"]).toBe(32);
 
 		// Off macOS the GPU does not bound the count.
@@ -363,14 +363,14 @@ describe("fixHardwareConcurrency", () => {
 			"webGl:renderer": "Intel(R) HD Graphics 400, or similar",
 			"navigator.hardwareConcurrency": 12,
 		};
-		fixHardwareConcurrency(lin, undefined, host, "lin");
+		fixHardwareConcurrency(lin, host, "lin");
 		expect(lin["navigator.hardwareConcurrency"]).toBe(12);
 	});
 
-	it("keeps a plausible draw the host can be pinned to", () => {
+	it("keeps a plausible draw", () => {
 		for (const drawn of [4, 6, 8, 10, 12, 14, 16]) {
 			const c = { "navigator.hardwareConcurrency": drawn };
-			fixHardwareConcurrency(c, undefined, { cpuCount: 16, canPinHost: true });
+			fixHardwareConcurrency(c, { cpuCount: 16 });
 			expect(c["navigator.hardwareConcurrency"]).toBe(drawn);
 		}
 	});
@@ -389,15 +389,28 @@ describe("fixHardwareConcurrency", () => {
 			[32, 16],
 		]) {
 			const c = { "navigator.hardwareConcurrency": drawn };
-			fixHardwareConcurrency(c, undefined, { cpuCount: 16, canPinHost: true });
+			fixHardwareConcurrency(c, { cpuCount: 16 });
 			expect(c["navigator.hardwareConcurrency"], String(drawn)).toBe(want);
 		}
 		const c = { "navigator.hardwareConcurrency": 2 };
-		fixHardwareConcurrency(c, undefined, { cpuCount: 4, canPinHost: true });
+		fixHardwareConcurrency(c, { cpuCount: 4 });
 		expect(c["navigator.hardwareConcurrency"]).toBe(4);
 	});
 
-	it("snaps host parallelism when it cannot pin", () => {
+	it("keeps the draw on a host that cannot pin", () => {
+		// A 36-core Mac Studio reported its own 32 on every identity, a count no
+		// recorded Mac has.
+		for (const drawn of [8, 10, 12, 14]) {
+			const c = {
+				"webGl:renderer": "Apple M1, or similar",
+				"navigator.hardwareConcurrency": drawn,
+			};
+			fixHardwareConcurrency(c, { cpuCount: 36 }, "mac");
+			expect(c["navigator.hardwareConcurrency"]).toBe(drawn);
+		}
+	});
+
+	it("snaps host parallelism without a draw", () => {
 		for (const [host, want] of [
 			[16, 16],
 			[10, 10],
@@ -411,32 +424,20 @@ describe("fixHardwareConcurrency", () => {
 			[2, 4],
 			[9, 8],
 		]) {
-			const c = { "navigator.hardwareConcurrency": 2 };
-			fixHardwareConcurrency(c, undefined, {
-				cpuCount: host,
-				canPinHost: false,
-			});
+			const c: Record<string, unknown> = {};
+			fixHardwareConcurrency(c, { cpuCount: host });
 			expect(c["navigator.hardwareConcurrency"], String(host)).toBe(want);
 		}
 		const c = { "navigator.hardwareConcurrency": 32 };
-		fixHardwareConcurrency(c, undefined, { cpuCount: 8, canPinHost: true });
+		fixHardwareConcurrency(c, { cpuCount: 8 });
 		expect(c["navigator.hardwareConcurrency"]).toBe(8);
 	});
 
-	it("reports the host when the launch will not pin", () => {
-		const c = { "navigator.hardwareConcurrency": 8 };
-		fixHardwareConcurrency(c, false, { cpuCount: 16, canPinHost: true });
-		expect(c["navigator.hardwareConcurrency"]).toBe(16);
-	});
-
-	it("reports the table floor on a small pinnable host", () => {
+	it("reports the table floor on a small host", () => {
 		for (const host of [1, 2, 3]) {
 			for (const drawn of [1, 2, 3, 8]) {
 				const c = { "navigator.hardwareConcurrency": drawn };
-				fixHardwareConcurrency(c, undefined, {
-					cpuCount: host,
-					canPinHost: true,
-				});
+				fixHardwareConcurrency(c, { cpuCount: host });
 				expect(c["navigator.hardwareConcurrency"]).toBe(4);
 			}
 		}
@@ -444,7 +445,7 @@ describe("fixHardwareConcurrency", () => {
 
 	it("leaves the draw without a host count", () => {
 		const c = { "navigator.hardwareConcurrency": 8 };
-		fixHardwareConcurrency(c, undefined, { cpuCount: null });
+		fixHardwareConcurrency(c, { cpuCount: null });
 		expect(c["navigator.hardwareConcurrency"]).toBe(8);
 	});
 
