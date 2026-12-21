@@ -135,16 +135,33 @@ describe("Secrets", () => {
 		expect(secrets.contains("nothing here")).toBe(false);
 	});
 
-	it("refuses a secret without a domain, too short, or with a bad seed", () => {
+	it("types a value under 4 characters but leaves it in page text", () => {
+		const short = new Secrets({
+			"dev.example.com": { username: "dev", password: "hunter22" },
+		});
+		expect(short.valueFor("username", "https://dev.example.com/login")).toBe(
+			"dev",
+		);
+		expect(short.redact("developer at dev.example.com: hunter22")).toBe(
+			"developer at dev.example.com: <secret:password>",
+		);
+		expect(short.contains("a developer")).toBe(false);
+		expect(short.unredacted()).toEqual(["dev.example.com username"]);
+	});
+
+	it("refuses a secret without a domain, an empty one, or a bad seed", () => {
 		expect(
 			() => new Secrets({ password: "hunter22" } as unknown as never),
 		).toThrow("Secrets are scoped to a URL pattern");
-		expect(() => new Secrets({ "example.com": { pin: "123" } })).toThrow(
-			"shorter than 4 characters",
-		);
 		expect(
 			() => new Secrets({ "example.com": { otp: { totp: "not base32!" } } }),
 		).toThrow("a TOTP seed is base32");
+		expect(() => new Secrets({ "example.com": { username: "" } })).toThrow(
+			"is empty",
+		);
+		expect(
+			() => new Secrets({ "example.com": { otp: { totp: "ABC" } } }),
+		).toThrow("TOTP seed of otp for example.com is shorter than 4");
 	});
 
 	it.runIf(process.platform !== "win32")(

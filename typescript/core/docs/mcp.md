@@ -100,7 +100,8 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
   `https` unless it says `http` or `http*` (both), `*.` adds subdomains, and a
   path may end in `*`. Every secret has a pattern; there is no secret for any
   site.
-- **Values are redacted from everything the server returns**: snapshots, page
+- **Values are redacted from everything the server returns** (but not one under
+  4 characters, see below): snapshots, page
   titles, URLs and errors, as `<secret:name>`, including their HTML, JSON, URL,
   base64 and hex encodings and any change of case. A snapshot holds every
   field's value, masked or not, so this is what keeps a typed password out of
@@ -110,8 +111,13 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
 - **One-time codes:** `{ "totp": "<base32 seed>" }` types the current 6-digit
   code (RFC 6238, SHA-1, 30 seconds), the seed an authenticator app is set up
   with. The seed is never typed or shown.
-- The file is refused if anyone but its owner can read it, and a value under 4
-  characters is refused, since redacting it would mangle ordinary text.
+- The file is refused if anyone but its owner can read it.
+- A value under 4 characters, such as a username `dev`, is typed but not
+  redacted from anything the server returns, and does not block a screenshot,
+  since redacting it would mangle ordinary text ("developer",
+  `dev.example.com`). The server notes each one on stderr at start. Keep
+  passwords longer than that. An empty value, or a TOTP seed under 4
+  characters, is refused.
 
 What this does not cover: the browser's own memory, and anything you paste into
 the chat yourself. A secret you have not configured, or a payment, is still a
