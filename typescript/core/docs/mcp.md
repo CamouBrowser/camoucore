@@ -110,8 +110,11 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
 - **One-time codes:** `{ "totp": "<base32 seed>" }` types the current 6-digit
   code (RFC 6238, SHA-1, 30 seconds), the seed an authenticator app is set up
   with. The seed is never typed or shown.
-- The file is refused if anyone but its owner can read it, and a value under 4
-  characters is refused, since redacting it would mangle ordinary text.
+- The file is refused if anyone but its owner can read it.
+- A value under 4 characters, such as a username `dev`, is typed but not
+  redacted, since redacting it would mangle ordinary text ("developer",
+  `dev.example.com`). The server notes each one on stderr at start. Keep
+  passwords longer than that.
 
 What this does not cover: the browser's own memory, and anything you paste into
 the chat yourself. A secret you have not configured, or a payment, is still a

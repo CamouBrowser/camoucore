@@ -97,12 +97,19 @@ interface Entry {
 	value: Value;
 }
 
-/** Below this a value would be redacted out of ordinary text too often. */
+/**
+ * Below this a value would be redacted out of ordinary text too often (a
+ * username "dev" in "developer" and in dev.example.com), so a shorter one is
+ * typed but not redacted: a value that short cannot be kept hidden anyway.
+ */
 export const MIN_LENGTH = 4;
 
 export class Secrets {
 	private readonly entries: Entry[] = [];
-	/** Each literal value with its name, longest first, for redaction. */
+	/**
+	 * Each literal value with its name, longest first, for redaction; one under
+	 * MIN_LENGTH is left out.
+	 */
 	private readonly literals: [string, string][];
 
 	/**
@@ -124,11 +131,6 @@ export class Secrets {
 						`Secret ${name} for ${source} is a string or { "totp": "<base32 seed>" }.`,
 					);
 				}
-				if (literal.length < MIN_LENGTH) {
-					throw new Error(
-						`Secret ${name} for ${source} is shorter than ${MIN_LENGTH} characters, too short to keep out of page text.`,
-					);
-				}
 				if (typeof value !== "string") totp(value.totp);
 				this.entries.push({ pattern, name, value });
 			}
@@ -138,6 +140,7 @@ export class Secrets {
 				typeof entry.value === "string" ? entry.value : entry.value.totp,
 				entry.name,
 			])
+			.filter(([value]) => value.length >= MIN_LENGTH)
 			.sort(([a], [b]) => b.length - a.length);
 	}
 
@@ -153,6 +156,17 @@ export class Secrets {
 
 	get empty(): boolean {
 		return this.entries.length === 0;
+	}
+
+	/** The names whose values are too short to redact, so the agent may see them. */
+	unredacted(): string[] {
+		return this.entries
+			.filter(
+				(e) =>
+					(typeof e.value === "string" ? e.value : e.value.totp).length <
+					MIN_LENGTH,
+			)
+			.map((e) => `${e.pattern.source} ${e.name}`);
 	}
 
 	/** Every pattern and the names under it; neither is secret. */

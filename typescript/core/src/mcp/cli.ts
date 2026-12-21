@@ -85,6 +85,11 @@ export async function serve(
 	const secrets = parsed.values.secrets
 		? Secrets.load(parsed.values.secrets)
 		: undefined;
+	for (const name of secrets?.unredacted() ?? []) {
+		console.error(
+			`Secret ${name} is under 4 characters: it is typed, but not redacted from page text.`,
+		);
+	}
 	const profile = parsed.values.profile
 		? path.resolve(parsed.values.profile)
 		: undefined;
