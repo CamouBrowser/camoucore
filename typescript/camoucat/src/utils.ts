@@ -2119,6 +2119,10 @@ async function passthroughOptions({
 			profileDir,
 		);
 	}
+	// A persistent context takes its context options here.
+	if (passthrough.is_mobile || passthrough.isMobile) {
+		LeakWarning.warn(loadWarnings().is_mobile, i_know_what_im_doing);
+	}
 	if (block_webgl) {
 		firefox_user_prefs["webgl.disabled"] = true;
 		LeakWarning.warn(loadWarnings().block_webgl, i_know_what_im_doing);
@@ -2244,6 +2248,11 @@ async function buildLaunchOptions(
 			throw new ValueError(
 				"passthrough=True presents this machine, and a profile presents its own identity: " +
 					"pass one of them.",
+			);
+		}
+		if (farm_gpu === true) {
+			throw new ValueError(
+				"passthrough=True renders on this machine's own GPU, so it takes no farm_gpu: true.",
 			);
 		}
 	}

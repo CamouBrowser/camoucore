@@ -139,7 +139,11 @@ export async function NewBrowser(
 	let fromOptions = from_options;
 	// Options the caller built leave its contexts to the caller
 	// (hostIdentity), and a passthrough browser's contexts claim nothing.
-	const passthrough = Boolean(kwargs.passthrough);
+	// Only a launch built here is known to be passthrough: options the caller
+	// built are theirs, and their contexts are left to them.
+	const passthrough =
+		Boolean(kwargs.passthrough) &&
+		!(from_options && Object.keys(from_options).length);
 	let canvasNoise: boolean | undefined = false;
 	let lease: Awaited<ReturnType<typeof claim>> = null;
 	try {

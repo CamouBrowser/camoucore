@@ -78,6 +78,15 @@ describe("passthrough", () => {
 		["ff_version", 140],
 		["canvas_noise", true],
 		["display_profile", "/x.icc"],
+		["fingerprint", { navigator: { platform: "Win32" } }],
+		["fingerprint_preset", true],
+		["webgl_config", ["Intel", "Intel(R) HD Graphics"]],
+		["cpu", "intel"],
+		["screen", { maxWidth: 1920 }],
+		["fonts", ["Arial"]],
+		["custom_fonts_only", true],
+		["pin_cpu_cores", true],
+		["farm_gpu", true],
 	])("throws for %s alongside it", async (option, value) => {
 		await expect(
 			utils.launchOptions(base({ [option]: value })),
@@ -125,10 +134,33 @@ describe("passthrough", () => {
 		};
 		await NewContext(browser, { proxy: PROXY, locale: "fr-FR" });
 		expect(calls).toEqual([{ locale: "fr-FR", proxy: PROXY }]);
-		await expect(NewContext(browser, { os: "windows" })).rejects.toThrow(/os/);
+		await expect(NewContext(browser, { os: "windows" })).rejects.toThrow(
+			/pass no os\./,
+		);
 	});
 
 	it("is declared to the MCP server", () => {
 		expect(camoucat.PASSTHROUGH).toBe(true);
+	});
+});
+
+describe("passthrough with options the caller built", () => {
+	it("leaves their contexts to them", async () => {
+		const { NewBrowser } = await import("../src/sync_api.js");
+		const browser: any = {
+			on() {},
+			version: () => "159.0",
+			async newContext() {
+				return {};
+			},
+		};
+		const launched: any = await NewBrowser(
+			{ launch: async () => browser } as any,
+			{
+				passthrough: true,
+				from_options: { executablePath: BUNDLE_EXE, env: {} },
+			},
+		);
+		expect(launched._camoucatPassthrough).toBe(false);
 	});
 });
