@@ -103,6 +103,13 @@ interface ProfileEngine {
 	 * from the browser's login dropdown, so fill_saved_login filled nothing.
 	 */
 	extensions: string[];
+	/**
+	 * Where the profile keeps each site's zoom, left out of the copy.
+	 * Playwright's Firefox mouse takes points in CSS pixels times the zoom,
+	 * and its locators measure in CSS pixels, so on a site the person zoomed
+	 * every click landed off its target, Playwright's own as well as myuri's.
+	 */
+	siteZoom?: string;
 }
 
 const PROFILE_ENGINE: Record<EngineName, ProfileEngine> = {
@@ -139,6 +146,7 @@ const PROFILE_ENGINE: Record<EngineName, ProfileEngine> = {
 			"extension-preferences.json",
 			"extension-settings.json",
 		],
+		siteZoom: "content-prefs.sqlite",
 	},
 	chromium: { marker: "Local State", extensions: ["Extensions"] },
 };
@@ -168,8 +176,9 @@ const PROFILE_SKIP = new Set([
  * launched; what the session changes is thrown away with the copy.
  */
 function copyProfile(source: string, engine: EngineName): string {
-	const { marker, forced, extensions } = PROFILE_ENGINE[engine];
+	const { marker, forced, extensions, siteZoom } = PROFILE_ENGINE[engine];
 	const skip = new Set([...PROFILE_SKIP, ...extensions]);
+	if (siteZoom) skip.add(siteZoom);
 	if (!fs.existsSync(path.join(source, marker))) {
 		throw new Error(
 			`${source} has no ${marker}, so it is not a ${engine} profile directory.`,

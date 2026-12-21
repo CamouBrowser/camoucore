@@ -603,7 +603,7 @@ describe("camoucore-mcp tools", () => {
 		);
 	});
 
-	it("runs the copy without the profile's extensions", async () => {
+	it("runs the copy without the profile's extensions or site zoom", async () => {
 		// Regression: a Firefox profile names each add-on by its absolute path,
 		// so the copy ran the person's extensions from the original profile, and
 		// a password manager's locked inline panel took the focus from the
@@ -614,6 +614,8 @@ describe("camoucore-mcp tools", () => {
 			path.join(profile, "extensions", "manager@example.xpi"),
 			"xpi",
 		);
+		// The sites' zoom, which made a session's clicks miss.
+		fs.writeFileSync(path.join(profile, "content-prefs.sqlite"), "");
 		for (const file of [
 			"extensions.json",
 			"addonStartup.json.lz4",

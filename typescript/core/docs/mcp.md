@@ -138,6 +138,9 @@ npx camoucat mcp --profile ~/.mozilla/firefox/abcd1234.default-release
   them from there; and a password manager's extension, locked in a session no
   one unlocks, takes the focus from the browser's login dropdown. Sign in from
   the manager with [`--password-manager`](#password-managers) instead.
+- **Sites open at 100% zoom.** A Firefox copy leaves out `content-prefs.sqlite`,
+  where the profile keeps each site's zoom: Playwright's mouse misses its
+  target on a zoomed page, so a site you zoomed would take no clicks.
 - **The copy gets the settings the browser needs to start,** appended to its
   `user.js` so they win over the profile's own: a Firefox profile that saved
   `browser.dom.window.dump.enabled` off would otherwise hang every launch.

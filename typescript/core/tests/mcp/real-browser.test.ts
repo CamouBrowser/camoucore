@@ -344,6 +344,8 @@ describe.runIf(
  * CLI. fixtures/saved-logins is a profile a stock Firefox saved two logins
  * in (alice@example.com and bob@example.com, dummy passwords); each run
  * points them at this server's origin, which logins.json keeps in plain text.
+ * Its content-prefs.sqlite zooms 127.0.0.1 to 80%, as a person's profile
+ * keeps a zoomed site: with it, every click on the page missed.
  */
 describe.runIf(
 	prerequisite(
