@@ -43,15 +43,15 @@ UA_PLATFORM_TOKEN: Dict[str, str] = {
 #        and 19.0.0 was measured on build 26200. 16-18 have not been seen on a
 #        shipping build, so they are absent.
 #   mac: macOS Sonoma and Sequoia point releases.
-#   lin: the kernel version.
+#   lin: empty. Chromium's GetPlatformVersion() reports no version on Linux.
 PLATFORM_VERSIONS: Dict[str, List[str]] = {
     'win': ['10.0.0', '13.0.0', '14.0.0', '15.0.0', '19.0.0'],
     'mac': ['14.5.0', '14.6.1', '15.1.0', '15.2.0', '15.3.1'],
-    'lin': ['6.8.0', '6.11.0', '6.12.0'],
+    'lin': [''],
 }
 
 # The version a generated identity claims when nothing names one.
-DEFAULT_PLATFORM_VERSION: Dict[str, str] = {'win': '15.0.0', 'mac': '15.3.1', 'lin': '6.12.0'}
+DEFAULT_PLATFORM_VERSION: Dict[str, str] = {'win': '15.0.0', 'mac': '15.3.1', 'lin': ''}
 
 _CHROME_VERSION = re.compile(r'Chrome/\d+(\.\d+)*')
 
@@ -103,7 +103,9 @@ def client_hint_config(identity: ChromeIdentity) -> Dict[str, Any]:
         'navigator.userAgent': build_user_agent(identity),
         'navigator.platform': NAV_PLATFORM[identity.os],
         'userAgentData.platform': CH_PLATFORM[identity.os],
-        'userAgentData.platformVersion': identity.platform_version or DEFAULT_PLATFORM_VERSION[identity.os],
+        'userAgentData.platformVersion': (
+            DEFAULT_PLATFORM_VERSION[identity.os] if identity.platform_version is None else identity.platform_version
+        ),
         'userAgentData.architecture': identity.arch or ('arm' if identity.os == 'mac' else 'x86'),
         'userAgentData.bitness': identity.bitness,
         # Desktop Chrome sends an empty model; a populated one means Android.
@@ -152,7 +154,7 @@ def assert_coherent(config: Dict[str, Any]) -> List[str]:
         )
 
     platform_version = config.get('userAgentData.platformVersion')
-    if os_key and platform_version and platform_version not in PLATFORM_VERSIONS[os_key]:
+    if os_key and platform_version is not None and platform_version not in PLATFORM_VERSIONS[os_key]:
         problems.append(
             f'Sec-CH-UA-Platform-Version "{platform_version}" is not a value Chrome reports on '
             f'{CH_PLATFORM[os_key]} (one of {", ".join(PLATFORM_VERSIONS[os_key])}). On Windows '
