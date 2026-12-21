@@ -74,6 +74,12 @@ export {
 } from "./pkgman.js";
 export type { LeaseRequest, ProSession } from "./pro.js";
 export { PRODUCT } from "./product.js";
+/**
+ * NewBrowser takes `passthrough: true`: Camoucat launches as this machine, with
+ * no fingerprint injected. The MCP server opens a passthrough session only on a
+ * launcher that says so (core/src/mcp/server.ts, Launcher.PASSTHROUGH).
+ */
+export const PASSTHROUGH = true;
 export {
 	listProxies,
 	listStatics,
