@@ -59,7 +59,12 @@ export const KEY_ENV = PRODUCT.envVar("PRO_KEY");
 export const LEASE_FILE_ENV = "CAMOU_LEASE_FILE";
 /** Where a Pro build reads its remote-rendering lease from, when the lease grants one. */
 export const RENDER_FILE_ENV = "RENDERFARM_FIREFOX_CONFIG";
-export const DEFAULT_API = "https://api.camoufox.com";
+export const DEFAULT_API = "https://api.camoubrowser.com";
+/**
+ * The same API under its name before 2026-12-20, which it still answers to: a
+ * Pro build from before then names it in its pro-build.json.
+ */
+export const FORMER_APIS: readonly string[] = ["https://api.camoufox.com"];
 /**
  * The pref a Pro build reads to draw the identity on this machine's GPU (the
  * launch's `farm_gpu: false`), rather than refuse a GPU this host cannot draw.

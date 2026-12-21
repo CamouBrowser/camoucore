@@ -323,7 +323,7 @@ def test_a_report_holds_counts_and_launch_dimensions_only():
     t.tally.observe(1, 'shop.example', ('datadome', 'block', False, True))
     t.close()
     [(url, payload)] = sent
-    assert url == 'https://api.camoufox.com/v1/telemetry/antibot'
+    assert url == 'https://api.camoubrowser.com/v1/telemetry/antibot'
     assert payload == {
         'schema': 1, 'product': 'camoufox', 'version': '1.2.3', 'browser_version': '146.0',
         # fp-process's ingest refuses a report without a boolean `pro`.

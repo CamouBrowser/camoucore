@@ -120,7 +120,7 @@ def trusted_keys(executable: Path) -> Dict[int, bytes]:
 
 def release_keys(base: str) -> Dict[int, bytes]:
     """The Ed25519 public keys that sign the releases of the API at `base`, by key id."""
-    if base == pro.DEFAULT_API:
+    if base == pro.DEFAULT_API or base in pro.FORMER_APIS:
         path, missing = RELEASE_KEYS, "This camoucat ships no Camoucat Pro release key yet. Update camoucat."
     else:
         path = Path(pro._env(KEYS_ENV))

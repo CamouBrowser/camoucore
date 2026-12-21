@@ -469,7 +469,7 @@ describe("reports", () => {
 		await t.close();
 		expect(sent).toEqual([
 			[
-				"https://api.camoufox.com/v1/telemetry/antibot",
+				"https://api.camoubrowser.com/v1/telemetry/antibot",
 				{
 					schema: 1,
 					product: "camoufox",

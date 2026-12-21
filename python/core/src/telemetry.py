@@ -46,7 +46,7 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 from .product import Product
 
-DEFAULT_ENDPOINT = 'https://api.camoufox.com/v1/telemetry/antibot'
+DEFAULT_ENDPOINT = 'https://api.camoubrowser.com/v1/telemetry/antibot'
 SCHEMA = 1
 OUTCOMES = ('success', 'challenge', 'block', 'unknown')
 FLUSH_INTERVAL = 600.0
