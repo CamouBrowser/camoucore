@@ -2210,14 +2210,8 @@ async function buildLaunchOptions(
 	}: LaunchOptions,
 	held: Held,
 ): Promise<Record<string, any>> {
-	// Before anything is downloaded, written or leased.
-	pro.checkProOptions(
-		{ profile, warm_plan, managed, farm_gpu, pool_profile, hardware },
-		pro_key,
-	);
-	pro.checkFarmGpu(farm_gpu);
 	if (hostFingerprint) {
-		// Before anything is downloaded: the caller asked for two launches at once.
+		// Before anything else, a Pro key check included: the caller asked for two launches at once.
 		try {
 			checkPassthrough(PRODUCT, {
 				config,
@@ -2256,6 +2250,12 @@ async function buildLaunchOptions(
 			);
 		}
 	}
+	// Before anything is downloaded, written or leased.
+	pro.checkProOptions(
+		{ profile, warm_plan, managed, farm_gpu, pool_profile, hardware },
+		pro_key,
+	);
+	pro.checkFarmGpu(farm_gpu);
 	// The launch fills these in, so it works on copies: a caller's object
 	// reused for a second launch would otherwise carry the first identity's
 	// values in, as if the caller had set them.
