@@ -1645,7 +1645,7 @@ describe.skipIf(!MODEL.ok)(
 
 		it("a failed font draw warns and uses the OS's font list", async () => {
 			deps.generateRandomFontSubset = () => {
-				throw new OSError("font-bases.json missing");
+				throw new OSError("font-lists.json missing");
 			};
 			const { config, warned } = await launchWarning(
 				{
@@ -1654,7 +1654,7 @@ describe.skipIf(!MODEL.ok)(
 					executable_path: BUNDLE_EXE,
 				},
 				"FallbackWarning",
-				"OSError: font-bases.json missing",
+				"OSError: font-lists.json missing",
 			);
 			expect(warned).toBe(true);
 			expect(config.fonts.length).toBeGreaterThan(0);

@@ -37,7 +37,6 @@ import {
 	setMediaDevicesDefaults,
 	speechdVoices,
 	versionlessUa,
-	WINDOWS_11_MARKER_FONTS,
 } from "../src/fingerprints.js";
 import { LOCAL_DATA } from "../src/paths.js";
 import { MODEL } from "./fpgen-setup.js";
@@ -706,142 +705,44 @@ describe("font distribution (test_font_distribution.py)", () => {
 		macos: "mac",
 		linux: "lin",
 	};
-	const N = 1500;
-	const BASES = data("font-bases.json");
-	const GROUPS = data("font-groups.json");
+	const N = 3000;
+	const LISTS = data("font-lists.json");
 	const REPORTABLE = data("fonts.json");
-	const samples: Record<string, Set<string>[]> = {};
-	for (const os of Object.keys(OS_KEYS)) {
-		samples[os] = Array.from(
-			{ length: N },
-			(_, i) => new Set(generateRandomFontSubset(os, i)),
-		);
-	}
-	const tolerance = (p: number, n = N, sigmas = 5.0, floor = 0.03) =>
+	const tolerance = (p: number, n = N, sigmas = 5.0, floor = 0.01) =>
 		Math.max(floor, sigmas * Math.sqrt(Math.max(p * (1 - p), 1e-6) / n));
-	const union = (sets: Iterable<string>[]) => {
-		const out = new Set<string>();
-		for (const s of sets) for (const x of s) out.add(x);
-		return out;
-	};
-	const unitExclusive = (osKey: string, unit: any) => {
-		const others = union(
-			GROUPS[osKey]
-				.filter((u: any) => u.id !== unit.id)
-				.map((u: any) => u.fonts),
-		);
-		const inBase = union(BASES[osKey].map((b: any) => b.fonts));
-		return new Set<string>(
-			unit.fonts.filter((f: string) => !others.has(f) && !inBase.has(f)),
-		);
-	};
 
 	for (const os of Object.keys(OS_KEYS)) {
 		const key = OS_KEYS[os];
-		it(`${os}: every draw contains one complete base`, () => {
-			const bases = BASES[key].map((b: any) => new Set<string>(b.fonts));
-			samples[os].forEach((fonts, i) => {
-				const ok = bases.some((b: Set<string>) =>
-					[...b].every((f) => fonts.has(f)),
-				);
-				expect(ok, `draw #${i}`).toBe(true);
-			});
-		});
+		const draws = Array.from({ length: N }, (_, i) =>
+			generateRandomFontSubset(os, i).join("\n"),
+		);
 
-		it(`${os}: base weights and unit probabilities match the manifest`, () => {
-			const bases = BASES[key];
-			if (bases.length >= 2) {
-				for (const b of bases) {
-					const others = union(
-						bases.filter((o: any) => o.id !== b.id).map((o: any) => o.fonts),
-					);
-					const ex = b.fonts.filter((f: string) => !others.has(f));
-					if (!ex.length) continue;
-					const seen =
-						samples[os].filter((fonts) => ex.every((f: string) => fonts.has(f)))
-							.length / N;
-					expect(Math.abs(seen - b.weight), `base ${b.id}`).toBeLessThanOrEqual(
-						tolerance(b.weight),
-					);
-				}
-			}
-			let checked = 0;
-			for (const unit of GROUPS[key]) {
-				if (unit.requiresLocale) continue;
-				const ex = unitExclusive(key, unit);
-				if (!ex.size) continue;
-				const hits = samples[os].filter((fonts) =>
-					[...ex].some((f) => fonts.has(f)),
-				).length;
-				checked++;
-				expect(
-					Math.abs(hits / N - unit.prob),
-					`unit ${unit.id}`,
-				).toBeLessThanOrEqual(tolerance(unit.prob));
-			}
-			expect(checked).toBeGreaterThan(0);
-		});
-
-		it(`${os}: bundles are all-or-nothing, a-la-carte units piecemeal`, () => {
-			let alacarte = 0;
-			for (const unit of GROUPS[key]) {
-				const ex = unitExclusive(key, unit);
-				if (unit.kind === "bundle" && ex.size >= 2) {
-					for (const fonts of samples[os]) {
-						const present = [...ex].filter((f) => fonts.has(f)).length;
-						expect(
-							present === 0 || present === ex.size,
-							`bundle ${unit.id}`,
-						).toBe(true);
-					}
-				}
-				if (unit.kind === "alacarte" && ex.size >= 4) {
-					alacarte++;
-					const counts = new Set(
-						samples[os].map(
-							(fonts) => [...ex].filter((f) => fonts.has(f)).length,
-						),
-					);
-					expect(
-						[...counts].some((c) => c > 0 && c < ex.size),
-						`alacarte ${unit.id}`,
-					).toBe(true);
-				}
-			}
-			expect(alacarte).toBeGreaterThan(0);
-		});
-
-		it(`${os}: draws vary, stay renderable, repeat per seed, never duplicate`, () => {
-			const lists = samples[os].map((s) => [...s].sort().join("\n"));
+		it(`${os}: every draw is a recorded list, at its recorded rate`, () => {
 			const counts = new Map<string, number>();
-			for (const l of lists) counts.set(l, (counts.get(l) ?? 0) + 1);
-			expect(counts.size).toBeGreaterThanOrEqual(50);
-			expect(Math.max(...counts.values()) / N).toBeLessThanOrEqual(0.5);
-			expect(
-				new Set(samples[os].map((s) => s.size)).size,
-			).toBeGreaterThanOrEqual(5);
+			for (const d of draws) counts.set(d, (counts.get(d) ?? 0) + 1);
+			const recorded = new Set(LISTS[key].map((e: any) => e.fonts.join("\n")));
+			for (const d of counts.keys()) expect(recorded.has(d)).toBe(true);
+			for (const entry of LISTS[key]) {
+				const got = (counts.get(entry.fonts.join("\n")) ?? 0) / N;
+				expect(Math.abs(got - entry.p)).toBeLessThanOrEqual(tolerance(entry.p));
+			}
+			expect(counts.size).toBeGreaterThanOrEqual(
+				Math.min(5, LISTS[key].length),
+			);
+		});
+
+		it(`${os}: recorded lists are renderable, and draws repeat per seed`, () => {
 			const pool = new Set<string>(REPORTABLE[key]);
-			for (const fonts of samples[os]) {
-				for (const f of fonts) expect(pool.has(f), f).toBe(true);
+			for (const entry of LISTS[key]) {
+				for (const f of entry.fonts) expect(pool.has(f), f).toBe(true);
 			}
 			for (const seed of [1, 7, 99]) {
 				expect(generateRandomFontSubset(os, seed)).toEqual(
 					generateRandomFontSubset(os, seed),
 				);
 			}
-			for (let i = 0; i < 200; i++) {
-				const list = generateRandomFontSubset(os, i);
-				expect(new Set(list).size).toBe(list.length);
-			}
 		});
 	}
-
-	it("every Windows identity presents Windows 11", () => {
-		for (let i = 0; i < 50; i++) {
-			const fonts = new Set(generateRandomFontSubset("windows", i));
-			for (const f of WINDOWS_11_MARKER_FONTS) expect(fonts.has(f)).toBe(true);
-		}
-	});
 
 	it("a native identity claims only the OS base", () => {
 		const native = generateRandomFontSubset("linux", 0, true);

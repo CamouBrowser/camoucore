@@ -204,7 +204,7 @@ def _generate_fontconfig(
     #
     # The bundle stores each face ONCE, in a directory named for the set of
     # OSes that use it (L, M, W, LM, LW, MW, LMW) -- see browser/bundle/fonts/groups.json
-    # and browser/scripts/gen-font-groups.py. Storing per-OS instead meant 41% of the
+    # and docs/FONTS.md in daijro/camoucat. Storing per-OS instead meant 41% of the
     # bundle was byte-identical copies. An OS reads the four groups its letter
     # appears in, so nothing has to be hidden after the fact: a face Windows
     # must not see is simply not in a group Windows reads.
