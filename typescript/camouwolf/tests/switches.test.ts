@@ -96,6 +96,10 @@ describe("switches", () => {
 				"--enable-automation",
 				"--disable-extensions",
 				"--disable-popup-blocking",
+				"--disable-ipc-flooding-protection",
+				"--disable-background-timer-throttling",
+				"--disable-backgrounding-occluded-windows",
+				"--disable-renderer-backgrounding",
 			]),
 		);
 	});

@@ -62,9 +62,15 @@ def test_a_caller_repeat_of_a_base_switch_is_not_doubled():
 
 
 def test_playwright_defaults_that_mark_automation_are_left_out():
-    assert {'--enable-automation', '--disable-extensions', '--disable-popup-blocking'} <= set(
-        switches.IGNORED_DEFAULT_ARGS
-    )
+    assert {
+        '--enable-automation',
+        '--disable-extensions',
+        '--disable-popup-blocking',
+        '--disable-ipc-flooding-protection',
+        '--disable-background-timer-throttling',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+    } <= set(switches.IGNORED_DEFAULT_ARGS)
 
 
 def test_the_restated_playwright_feature_list_matches_the_installed_driver():
