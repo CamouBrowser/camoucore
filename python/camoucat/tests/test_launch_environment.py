@@ -418,6 +418,11 @@ class TestWindowsScrollbarsFollowVersion:
     def test_windows_10_fonts_get_classic(self, isolated_launch_dependencies):
         assert self._prefs(["Arial", "Segoe UI", "Calibri"])[self.PREF] == 0
 
+    def test_windows_10_with_sans_serif_collection_gets_classic(self, isolated_launch_dependencies):
+        # A Windows 10 update ships Sans Serif Collection: 16% of real Windows
+        # Firefox font lists have it without any Windows 11 family.
+        assert self._prefs(["Arial", "Segoe UI", "Sans Serif Collection"])[self.PREF] == 0
+
     def test_other_oses_overlay(self, isolated_launch_dependencies):
         ua = "Mozilla/5.0 (X11; Linux x86_64; rv:152.0) Gecko/20100101 Firefox/152.0"
         assert self._prefs(["DejaVu Sans"], ua=ua)[self.PREF] == 1

@@ -33,7 +33,7 @@ export const DATA_FILES: readonly string[] = [
 	"fingerprint-presets.json",
 	"fingerprint-presets-v150.json",
 	"font-bases.json",
-	"font-groups.json",
+	"font-lists.json",
 	"fonts.json",
 	"fpgen.yml",
 	"headless-desktop.json",

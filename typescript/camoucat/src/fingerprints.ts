@@ -298,13 +298,9 @@ function rng(seed: number | bigint | null | undefined): random.Random {
 	return new random.Random(seed ?? null);
 }
 
-interface FontUnit {
-	id: string;
-	kind: "bundle" | "alacarte" | string;
-	prob?: number;
+interface FontList {
+	p: number;
 	fonts: string[];
-	requiresLocale?: string;
-	sizes?: Array<{ n: number; w: number }>;
 }
 
 interface FontBase {
@@ -313,25 +309,13 @@ interface FontBase {
 	fonts: string[];
 }
 
-let fontGroupsCache: Record<string, FontUnit[]> | null = null;
+let fontListsCache: Record<string, FontList[]> | null = null;
 
-/** The addition units per OS (font-groups.json), each with its own probability. */
-function loadFontGroups(): Record<string, FontUnit[]> {
-	if (!fontGroupsCache) {
-		try {
-			fontGroupsCache =
-				loadDataFile<Record<string, FontUnit[]>>("font-groups.json");
-		} catch (e) {
-			if (!isPyError(e, "OSError", "ValueError")) throw e;
-			FallbackWarning.warn(
-				"Reading font-groups.json",
-				"an OS-version base with no font additions",
-				e,
-			);
-			fontGroupsCache = {};
-		}
-	}
-	return fontGroupsCache;
+/** The real Firefox font lists per OS (font-lists.json), each with its probability. */
+function loadFontLists(): Record<string, FontList[]> {
+	fontListsCache ??=
+		loadDataFile<Record<string, FontList[]>>("font-lists.json");
+	return fontListsCache;
 }
 
 let fontBasesCache: Record<string, FontBase[]> | null = null;
@@ -380,42 +364,6 @@ function localeMatches(
 	return (locale ?? "").toLowerCase().startsWith(required.toLowerCase());
 }
 
-/** The additions this machine has, each unit judged on its own probability. */
-function drawUnits(
-	osKey: string,
-	r: random.Random,
-	exclude: Set<string>,
-	locale?: string | null,
-): string[] {
-	const out: string[] = [];
-	for (const unit of loadFontGroups()[osKey] ?? []) {
-		const required = unit.requiresLocale;
-		if (required && !localeMatches(locale, required)) continue;
-		if (r.random() >= (unit.prob ?? 0.0)) continue;
-		let members = unit.fonts.filter((f) => !exclude.has(f));
-		if (!members.length) continue;
-		if (unit.kind === "alacarte") {
-			const sizes = unit.sizes?.length
-				? unit.sizes
-				: [{ n: members.length, w: 1.0 }];
-			const roll = r.random() * pySumFloats(sizes.map((s) => s.w));
-			let cumulative = 0.0;
-			let count = sizes[sizes.length - 1].n;
-			for (const size of sizes) {
-				cumulative += size.w;
-				if (roll < cumulative) {
-					count = size.n;
-					break;
-				}
-			}
-			count = Math.max(1, Math.min(count, members.length));
-			members = r.sample(members, count);
-		}
-		out.push(...members);
-	}
-	return out;
-}
-
 /** Whether the host itself ships the OS-version font variant (native identities only). */
 function hostHasVariantFonts(targetOs: string): boolean {
 	if (targetOs !== "windows") return false;
@@ -435,12 +383,10 @@ function osKeyOf(targetOs: string): TargetOS {
 }
 
 /**
- * The font list of one plausible machine of the given OS
- * (`_generate_random_font_subset`): one OS-version base by weight, never
- * subsetted, then each addition unit at its own measured probability, then
- * the marker fonts.
+ * The font list of one real machine of the given OS
+ * (`_generate_random_font_subset`): one of the lists real Firefox devices of
+ * that OS report (font-lists.json), drawn by how common it is.
  *
- * @param locale gates the units the manifest marks `requiresLocale`.
  * @param native the identity is the host's own OS (macOS / Windows), where the
  *   real system fonts are used: only the OS base is claimed.
  */
@@ -448,27 +394,15 @@ export function generateRandomFontSubset(
 	targetOs: string,
 	seed?: number | bigint | null,
 	native = false,
-	locale?: string | null,
 ): string[] {
 	const r = rng(seed);
-	const osFontsData = loadOsFonts();
 	const osKey = osKeyOf(targetOs);
-	const fullList = osFontsData[osKey] ?? osFontsData.mac ?? [];
-
-	let essential: Set<string>;
-	let markers: readonly string[];
-	if (targetOs === "windows") {
-		essential = new Set(ESSENTIAL_FONTS_WINDOWS);
-		markers = WINDOWS_MARKER_FONTS;
-	} else if (targetOs === "linux") {
-		essential = new Set(ESSENTIAL_FONTS_LINUX);
-		markers = LINUX_MARKER_FONTS;
-	} else {
-		essential = new Set(ESSENTIAL_FONTS_MACOS);
-		markers = MACOS_MARKER_FONTS;
-	}
 
 	if (native) {
+		const fullList = loadOsFonts()[osKey] ?? [];
+		const essential = new Set(
+			targetOs === "windows" ? ESSENTIAL_FONTS_WINDOWS : ESSENTIAL_FONTS_MACOS,
+		);
 		let result = fullList.filter((f) => essential.has(f));
 		const full = new Set(fullList);
 		result.push(
@@ -482,30 +416,14 @@ export function generateRandomFontSubset(
 		return result;
 	}
 
-	const release = pickRelease(osKey, r);
-	let base: string[] = release ? [...release.fonts] : [];
-	if (!base.length) base = fullList.filter((f) => essential.has(f));
-	const result = [...base];
-	const chosen = new Set(result);
-
-	// The guaranteed floor underneath whichever base was drawn.
-	for (const font of fullList) {
-		if (essential.has(font) && !chosen.has(font)) {
-			result.push(font);
-			chosen.add(font);
-		}
+	const lists = loadFontLists()[osKey];
+	const roll = r.random();
+	let cumulative = 0.0;
+	for (const entry of lists) {
+		cumulative += entry.p;
+		if (roll < cumulative) return [...entry.fonts];
 	}
-
-	// Every addition unit on its own real-world probability, atomically.
-	for (const font of drawUnits(osKey, r, chosen, locale)) {
-		if (!chosen.has(font)) {
-			result.push(font);
-			chosen.add(font);
-		}
-	}
-
-	ensureMarkerFonts(result, markers);
-	return result;
+	return [...lists[lists.length - 1].fonts];
 }
 
 // ---------------------------------------------------------------------------

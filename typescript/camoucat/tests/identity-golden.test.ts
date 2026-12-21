@@ -216,9 +216,8 @@ describe("font draws", () => {
 				c.os,
 				big(c.seed),
 				c.native ?? false,
-				c.locale,
 			);
-			const label = `${c.os} seed ${c.seed} ${c.locale} native=${c.native}`;
+			const label = `${c.os} seed ${c.seed} native=${c.native}`;
 			if (c.fonts) expect(fonts, label).toEqual(c.fonts);
 			expect(fonts.length, label).toBe(c.len);
 			expect(h(fonts), label).toBe(c.hash);
