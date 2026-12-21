@@ -2,7 +2,8 @@
  * Secrets the agent can type but never read, after browser-use's
  * `sensitive_data`: the model names a secret, the server types its value into
  * a field whose frame is on the secret's domain, and every value is replaced
- * by `<secret:name>` in whatever goes back to the model.
+ * by `<secret:name>` in whatever goes back to the model, except a plain value
+ * under MIN_LENGTH, which is typed but not redacted.
  */
 import { createHmac } from "node:crypto";
 import fs from "node:fs";
@@ -99,16 +100,18 @@ interface Entry {
 
 /**
  * Below this a value would be redacted out of ordinary text too often (a
- * username "dev" in "developer" and in dev.example.com), so a shorter one is
- * typed but not redacted: a value that short cannot be kept hidden anyway.
+ * username "dev" in "developer" and in dev.example.com), so a shorter plain
+ * value is typed but never redacted: the agent can see it in any result and
+ * in a screenshot. A value that short cannot be kept hidden anyway. A TOTP
+ * seed is never that short, so a short one is refused.
  */
 export const MIN_LENGTH = 4;
 
 export class Secrets {
 	private readonly entries: Entry[] = [];
 	/**
-	 * Each literal value with its name, longest first, for redaction; one under
-	 * MIN_LENGTH is left out.
+	 * Each literal value with its name, longest first, for redaction and the
+	 * screenshot guard; a plain value under MIN_LENGTH is left out of both.
 	 */
 	private readonly literals: [string, string][];
 
@@ -131,7 +134,17 @@ export class Secrets {
 						`Secret ${name} for ${source} is a string or { "totp": "<base32 seed>" }.`,
 					);
 				}
-				if (typeof value !== "string") totp(value.totp);
+				if (literal.length === 0) {
+					throw new Error(`Secret ${name} for ${source} is empty.`);
+				}
+				if (typeof value !== "string") {
+					if (literal.length < MIN_LENGTH) {
+						throw new Error(
+							`The TOTP seed of ${name} for ${source} is shorter than ${MIN_LENGTH} characters.`,
+						);
+					}
+					totp(value.totp);
+				}
 				this.entries.push({ pattern, name, value });
 			}
 		}
@@ -158,14 +171,13 @@ export class Secrets {
 		return this.entries.length === 0;
 	}
 
-	/** The names whose values are too short to redact, so the agent may see them. */
+	/**
+	 * `<pattern> <name>` of each value too short to redact: the agent can see
+	 * it in any result and in a screenshot.
+	 */
 	unredacted(): string[] {
 		return this.entries
-			.filter(
-				(e) =>
-					(typeof e.value === "string" ? e.value : e.value.totp).length <
-					MIN_LENGTH,
-			)
+			.filter((e) => typeof e.value === "string" && e.value.length < MIN_LENGTH)
 			.map((e) => `${e.pattern.source} ${e.name}`);
 	}
 

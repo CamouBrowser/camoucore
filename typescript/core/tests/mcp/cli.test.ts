@@ -80,6 +80,25 @@ describe("camoucore-mcp", () => {
 		expect(noUploads.status).toBe(2);
 		expect(noUploads.stderr).toContain("no-such-uploads is not a directory");
 
+		const secretsFile = path.join(
+			fs.mkdtempSync(path.join(os.tmpdir(), "camoucore-mcp-")),
+			"secrets.json",
+		);
+		fs.writeFileSync(
+			secretsFile,
+			JSON.stringify({ "example.com": { username: "dev", password: "abcd" } }),
+		);
+		fs.chmodSync(secretsFile, 0o600);
+		const shortSecret = spawnSync(
+			process.execPath,
+			[CLI, "zod", "--secrets", secretsFile],
+			{ encoding: "utf8" },
+		);
+		expect(shortSecret.stderr).toContain(
+			"Secret example.com username is under 4 characters",
+		);
+		expect(shortSecret.stderr).not.toContain("password is under");
+
 		const none = spawnSync(process.execPath, [CLI], { encoding: "utf8" });
 		expect(none.status).toBe(2);
 		expect(none.stderr).toContain("usage: camoucore-mcp <launcher>");

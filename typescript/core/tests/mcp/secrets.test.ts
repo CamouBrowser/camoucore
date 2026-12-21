@@ -149,13 +149,19 @@ describe("Secrets", () => {
 		expect(short.unredacted()).toEqual(["dev.example.com username"]);
 	});
 
-	it("refuses a secret without a domain, or with a bad seed", () => {
+	it("refuses a secret without a domain, an empty one, or a bad seed", () => {
 		expect(
 			() => new Secrets({ password: "hunter22" } as unknown as never),
 		).toThrow("Secrets are scoped to a URL pattern");
 		expect(
 			() => new Secrets({ "example.com": { otp: { totp: "not base32!" } } }),
 		).toThrow("a TOTP seed is base32");
+		expect(() => new Secrets({ "example.com": { username: "" } })).toThrow(
+			"is empty",
+		);
+		expect(
+			() => new Secrets({ "example.com": { otp: { totp: "ABC" } } }),
+		).toThrow("TOTP seed of otp for example.com is shorter than 4");
 	});
 
 	it.runIf(process.platform !== "win32")(
