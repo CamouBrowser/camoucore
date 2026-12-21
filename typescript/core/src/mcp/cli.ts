@@ -13,6 +13,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
 import { Secrets } from "./secrets.js";
 import { createServer, loadLauncher } from "./server.js";
+import { vaultFor } from "./vaults.js";
 
 export interface ServeOptions {
 	/**
@@ -46,14 +47,15 @@ export async function serve(
 
 	const program = options.program ?? "camoucore-mcp";
 	const flags =
-		"[--secrets <file>] [--allowed-domains <pattern,...>] [--profile <dir>] [--uploads <dir>]";
+		"[--secrets <file>] [--allowed-domains <pattern,...>] [--profile <dir>] [--uploads <dir>] [--password-manager <name>]";
 	const USAGE =
 		(options.launcher
 			? `usage: ${program} ${flags}\n`
 			: `usage: ${program} <launcher> ${flags}\n` +
 				"  <launcher>  the launcher module to drive: camoucore/camoucat or camoucore/camouwolf\n") +
 		"  --profile   your own browser profile, which session_open { profile: true } runs a copy of\n" +
-		"  --uploads   the one directory upload_file may attach files from";
+		"  --uploads   the one directory upload_file may attach files from\n" +
+		"  --password-manager  1password, bitwarden or exec:<program>, which fill_vault_login signs in from";
 	let parsed: ReturnType<typeof parse>;
 	function parse() {
 		return parseArgs({
@@ -64,6 +66,7 @@ export async function serve(
 				"allowed-domains": { type: "string" },
 				profile: { type: "string" },
 				uploads: { type: "string" },
+				"password-manager": { type: "string" },
 			},
 		});
 	}
@@ -105,6 +108,15 @@ export async function serve(
 		console.error(`--uploads ${uploads} is not a directory.`);
 		process.exit(2);
 	}
+	let vault: ReturnType<typeof vaultFor> | undefined;
+	try {
+		vault = parsed.values["password-manager"]
+			? vaultFor(parsed.values["password-manager"])
+			: undefined;
+	} catch (error) {
+		console.error((error as Error).message);
+		process.exit(2);
+	}
 	const allowedDomains = parsed.values["allowed-domains"]
 		?.split(",")
 		.map((pattern) => pattern.trim())
@@ -116,6 +128,7 @@ export async function serve(
 		allowedDomains,
 		profile,
 		uploads,
+		vault,
 	});
 
 	/** A client going away must not leave its browsers running. */

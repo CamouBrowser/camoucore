@@ -56,6 +56,7 @@ the server at a build of your own. Node.js 20 or newer.
 | `type { session_id, ref, text, submit? }` | Key by key; `submit` presses Enter. |
 | `type_secret { session_id, ref, name, submit? }` | Types a [secret](#secrets) by name. Only when secrets are configured. |
 | `fill_saved_login { session_id, ref, username? }` | Has the browser fill a login form from [your saved logins](#saved-logins). Only with `--profile`, in a `profile: true` session. |
+| `fill_vault_login { session_id, ref, username?, field?, submit? }` | Signs in with a login from [your password manager](#password-managers): username, password, or one-time code. Only with `--password-manager`. |
 | `select_option { session_id, ref, options }` | Chooses options in a `<select>` by label or value. |
 | `press_key { session_id, key }` | A key or chord on the focused element: `Enter`, `Escape`, `Control+a`. |
 | `go_back { session_id }` | One page back in the tab's history. |
@@ -132,6 +133,11 @@ npx camoucat mcp --profile ~/.mozilla/firefox/abcd1234.default-release
   it closes. The browser writes to its profile, Playwright's prefs included, so
   the original is never launched, and nothing the session does is saved back.
   Your own browser can stay open.
+- **The copy runs without the profile's extensions.** Firefox names each
+  add-on by its absolute path in the original profile, so a copy would run
+  them from there; and a password manager's extension, locked in a session no
+  one unlocks, takes the focus from the browser's login dropdown. Sign in from
+  the manager with [`--password-manager`](#password-managers) instead.
 - **The copy gets the settings the browser needs to start,** appended to its
   `user.js` so they win over the profile's own: a Firefox profile that saved
   `browser.dom.window.dump.enabled` off would otherwise hang every launch.
@@ -168,6 +174,42 @@ types or pastes it.
   importing.
 - It needs a browser release of 159 or later; the dropdown of 158 releases fills
   nothing, and the tool says so.
+
+## Password managers
+
+`--password-manager` signs in from the manager you already use, through its
+own command-line tool, with `fill_vault_login`:
+
+```bash
+npx camoucat mcp --password-manager 1password    # the 1Password CLI, unlocked by its app
+npx camoucat mcp --password-manager bitwarden    # bw, with the BW_SESSION `bw unlock` prints
+npx camoucat mcp --password-manager exec:~/bin/my-vault
+```
+
+- **The agent names a field; the server types the login.** The username,
+  password and one-time code go from the manager's CLI into the page inside
+  the server process. The password and code are then hidden from every result
+  as `<hidden password>`, and a screenshot is refused while a field holds one.
+- **Logins are matched to the field's frame,** as the managers' extensions
+  match them: the saved site's host or a subdomain of it, on https (or http
+  for a login saved for http), on its port when it names one. A saved site
+  without a scheme is https.
+- **No guessing between accounts.** With several logins for the site and no
+  `username`, it fills nothing and lists their usernames.
+- **One field or the whole form.** From the username field it types the
+  username, and the password into the frame's visible password field; a
+  sign-in that asks for the password on its next page says so, and the agent
+  calls it again with `field: "password"` there. `field: "otp"` types the
+  login's current one-time code.
+- **A locked manager says how to unlock it.** The 1Password CLI asks its app
+  to unlock (Settings > Developer > Integrate with 1Password CLI), so the
+  first fill may wait for you to approve it. A failure repeats only what the
+  CLI printed to stderr, never its output.
+- **Any other manager** is a program of your own: `<program> list` prints a
+  JSON array of `{ "id", "username", "urls" }`, and `<program> get <id>`
+  prints `{ "username", "password", "otp"? }`. For `pass`, a few lines of
+  shell that list entries named after their sites and print the first line of
+  each entry are enough.
 
 ## Uploads
 
