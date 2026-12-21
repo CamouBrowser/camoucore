@@ -49,7 +49,7 @@ the server at a build of your own. Node.js 20 or newer.
 
 | Tool | What it does |
 |---|---|
-| `session_open { os?, visible?, humanize?, passthrough?, profile? }` | Launches one browser with a fresh identity. `visible` opens a window a person can take over; `humanize` defaults to true. `passthrough` launches with this machine's own fingerprint instead, on a launcher that exports `PASSTHROUGH`. `profile` runs on a copy of [your own profile](#your-own-profile). |
+| `session_open { os?, visible?, humanize?, passthrough?, profile? }` | Launches one browser with a fresh identity. `visible` opens a window a person can take over; `humanize` defaults to true. `passthrough` launches with this machine's own fingerprint instead, on a launcher that exports `PASSTHROUGH` (camoucat and camouwolf from camoucore 0.9.1). `profile` runs on a copy of [your own profile](#your-own-profile). |
 | `navigate { session_id, url }` | http and https only. |
 | `snapshot { session_id, ref?, depth?, find? }` | The accessibility tree with refs. Refs last until the page changes URL; a ref whose node the page has redrawn since (a re-render, a list that redraws its options under the pointer) is found again by its role and name, and one that is truly gone is refused at once, asking for a new snapshot. On a large page, read only what you need: `ref` is one element's subtree, `depth` stops that many levels down, and `find` keeps the lines containing its text (ignoring case) under their named ancestors. `find` searches the redacted tree, so it cannot test for a secret. |
 | `click`, `hover { session_id, ref }` | |

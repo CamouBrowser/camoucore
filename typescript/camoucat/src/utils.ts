@@ -39,6 +39,10 @@ import {
 	validateTimezone,
 } from "../../core/src/launcher/utils.js";
 import { handleLocales } from "../../core/src/locales.js";
+import {
+	checkPassthrough,
+	warnPassthrough,
+} from "../../core/src/passthrough.js";
 import { SCREEN_KEY, VirtualDisplay } from "../../core/src/virtdisplay.js";
 import { addDefaultAddons, confirmPaths, type DefaultAddon } from "./addons.js";
 import * as coherence from "./coherence.js";
@@ -395,8 +399,12 @@ export const utilsDeps = {
 	getGeolocation,
 	validateConfig: (config: Record<string, any>, p?: string | null) =>
 		validateConfig(config, p),
-	getEnvVars: (config: Record<string, any>, uaOs: string, p?: string | null) =>
-		getEnvVars(config, uaOs, p),
+	getEnvVars: (
+		config: Record<string, any>,
+		uaOs: string,
+		p?: string | null,
+		fontconfig?: boolean,
+	) => getEnvVars(config, uaOs, p, fontconfig),
 };
 
 /*
@@ -585,6 +593,8 @@ export function getEnvVars(
 	configMap: Record<string, any>,
 	userAgentOs: string,
 	executablePath?: string | null,
+	/** false leaves the host's own fontconfig, for a passthrough launch. */
+	fontconfig = true,
 ): EnvVars {
 	const envVars: EnvVars = {};
 	const configStr = configJson(configMap);
@@ -596,7 +606,7 @@ export function getEnvVars(
 		envVars[`CAMOU_CONFIG_${i + 1}`] = chunk;
 	});
 
-	if (osName === "lin") {
+	if (osName === "lin" && fontconfig) {
 		// https://github.com/coryking/camoufox/commit/f21eeb2850a74cc104fb57e17e0a2fa27b7a2a28
 		// Thanks @coryking
 		const directoryMap: Record<string, string> = {
@@ -1622,9 +1632,12 @@ export async function startVirtualDisplay(
 		// the lease says whether a profile is one, and it is minted after this
 		// display starts, so every profile gets that monitor: a drawn one injects
 		// its own screen over it.
+		// So does a passthrough browser's.
+		const presentsDisplay =
+			Boolean(options.passthrough) || options.profile != null;
 		const screen =
-			options.profile != null && !PRODUCT.getenv(SCREEN_KEY)
-				? PROFILE_SCREEN
+			presentsDisplay && !PRODUCT.getenv(SCREEN_KEY)
+				? PASSTHROUGH_SCREEN
 				: undefined;
 		display = new VirtualDisplay(PRODUCT, debug ?? false, screen);
 	} else {
@@ -1841,6 +1854,12 @@ export interface LaunchOptions {
 	 * again, as a standard launch does, with a warning: the profile then no
 	 * longer presents its machine. */
 	hardware?: "drawn" | "host";
+	/** Launch the browser as this machine's own: no identity is drawn or sent, so
+	 * pages read this machine's user agent, screen, GPU, fonts, timezone and
+	 * languages. Behaviour options (proxy, headless, addons, humanize, block_*)
+	 * still apply; an option that sets an identity throws ValueError. A Camoucat
+	 * Pro build takes a lease for this machine's own OS, rendered here. */
+	passthrough?: boolean;
 	/** Additional Firefox launch options, passed straight through to Playwright. */
 	[key: string]: any;
 }
@@ -1917,6 +1936,8 @@ const OS_CODE: Record<string, "win" | "mac" | "lin"> = {
 
 /** A profile's virtual display: a common monitor, since a host profile's browser presents its own screen. */
 export const PROFILE_SCREEN = "1920x1080x24";
+/** A passthrough launch's virtual display, for the same reason: the browser reports the display's own size. */
+export const PASSTHROUGH_SCREEN = PROFILE_SCREEN;
 
 /** The size of each virtual display startVirtualDisplay started, by its DISPLAY. */
 export const DISPLAY_SIZES = new Map<string, [number, number]>();
@@ -1990,6 +2011,153 @@ function firefoxVersion(executablePath: string): string {
 	return resolveVerstr(executablePath).split("-", 1)[0];
 }
 
+/**
+ * launchOptions() for `passthrough: true`: the behaviour options, and no
+ * identity. The browser gets a config of switches only (addons, main world,
+ * addon tabs) and the host's own fontconfig, so every value a page reads is
+ * this machine's. Twin of Python's _passthrough_options.
+ */
+async function passthroughOptions({
+	resolvedExecutable,
+	executable_path,
+	proxyWire,
+	pro_key,
+	proxy,
+	proxy_dns,
+	addons,
+	exclude_addons,
+	config,
+	firefox_user_prefs,
+	env,
+	proEnv,
+	args,
+	headless,
+	humanize,
+	main_world_eval,
+	allow_addon_new_tab,
+	block_images,
+	block_webrtc,
+	block_webgl,
+	disable_coop,
+	enable_cache,
+	i_know_what_im_doing,
+	debug,
+	passthrough,
+	held,
+}: {
+	resolvedExecutable: string;
+	executable_path: string | undefined;
+	proxyWire: Managed | boolean | undefined;
+	pro_key: string | undefined;
+	proxy: LaunchOptions["proxy"];
+	proxy_dns: LaunchOptions["proxy_dns"];
+	addons: string[];
+	exclude_addons: LaunchOptions["exclude_addons"];
+	config: Record<string, any>;
+	firefox_user_prefs: Record<string, any>;
+	env: EnvVars;
+	proEnv: EnvVars;
+	args: string[];
+	headless: LaunchOptions["headless"];
+	humanize: LaunchOptions["humanize"];
+	main_world_eval: boolean | undefined;
+	allow_addon_new_tab: boolean | undefined;
+	block_images: boolean | undefined;
+	block_webrtc: boolean | undefined;
+	block_webgl: boolean | undefined;
+	disable_coop: boolean | undefined;
+	enable_cache: boolean | undefined;
+	i_know_what_im_doing: boolean;
+	debug: boolean | undefined;
+	passthrough: Record<string, any>;
+	held: Held;
+}): Promise<Record<string, any>> {
+	if (proxyWire !== undefined) {
+		held.proxy ??= await ProxySession.open(proxyWire, pro_key);
+		proxy = held.proxy.proxy();
+	}
+	warnPassthrough(PRODUCT, proxy, i_know_what_im_doing);
+	if (proxy && proxyCarriesNoUdp(String(proxy.server ?? ""))) {
+		LeakWarning.warn(loadWarnings().proxy_http_no_udp, i_know_what_im_doing);
+	}
+	await applyProxyDns(proxy_dns, proxy, config, firefox_user_prefs, false);
+
+	await utilsDeps.addDefaultAddons(addons, exclude_addons, resolvedExecutable);
+	if (addons.length) {
+		utilsDeps.confirmPaths(addons);
+		config.addons = addons;
+	}
+	normalize(humanize);
+	if (main_world_eval) setInto(config, "allowMainWorld", true);
+	if (allow_addon_new_tab) setInto(config, "allowAddonNewtab", true);
+
+	if (block_images) {
+		LeakWarning.warn(loadWarnings().block_images, i_know_what_im_doing);
+	}
+	if (disable_coop) {
+		LeakWarning.warn(loadWarnings().disable_coop, i_know_what_im_doing);
+	}
+	const profileDir = (passthrough.user_data_dir ?? passthrough.userDataDir) as
+		| string
+		| undefined;
+	for (const [on, pref, stock, toggled] of [
+		[block_images, "permissions.default.image", 1, 2],
+		[block_webrtc, "media.peerconnection.enabled", true, false],
+		[
+			disable_coop,
+			"browser.tabs.remote.useCrossOriginOpenerPolicy",
+			true,
+			false,
+		],
+	] as [unknown, string, unknown, unknown][]) {
+		setTogglePref(
+			firefox_user_prefs,
+			pref,
+			Boolean(on),
+			stock,
+			toggled,
+			profileDir,
+		);
+	}
+	// A persistent context takes its context options here.
+	if (passthrough.is_mobile || passthrough.isMobile) {
+		LeakWarning.warn(loadWarnings().is_mobile, i_know_what_im_doing);
+	}
+	if (block_webgl) {
+		firefox_user_prefs["webgl.disabled"] = true;
+		LeakWarning.warn(loadWarnings().block_webgl, i_know_what_im_doing);
+	}
+	if (enable_cache) {
+		mergeInto(firefox_user_prefs, CACHE_PREFS);
+	}
+	if (debug) {
+		console.log("[DEBUG] Config:");
+		console.log(inspect(config, { depth: null, sorted: true }));
+	}
+
+	warnIfExecutablePredatesPlaywright(executable_path);
+	utilsDeps.validateConfig(config, executable_path);
+
+	const [launchProxy, proxyAuth] = socks5Auth(proxy);
+	const envVars: EnvVars = {
+		...utilsDeps.getEnvVars(config, utilsDeps.osName(), executable_path, false),
+		...getPrefEnvVars(firefox_user_prefs),
+		...(proxyAuth ? proxyAuthEnv(proxyAuth) : {}),
+		...env,
+	};
+	Object.assign(envVars, proEnv);
+	const result: Record<string, any> = {
+		executablePath: resolvedExecutable,
+		args,
+		env: envVars,
+		firefoxUserPrefs: firefox_user_prefs,
+		headless,
+		...passthrough,
+	};
+	if (launchProxy != null) result.proxy = launchProxy;
+	return result;
+}
+
 async function buildLaunchOptions(
 	{
 		config,
@@ -2037,10 +2205,51 @@ async function buildLaunchOptions(
 		farm_gpu,
 		pool_profile,
 		hardware,
+		passthrough: hostFingerprint,
 		...passthrough
 	}: LaunchOptions,
 	held: Held,
 ): Promise<Record<string, any>> {
+	if (hostFingerprint) {
+		// Before anything else, a Pro key check included: the caller asked for two launches at once.
+		try {
+			checkPassthrough(PRODUCT, {
+				config,
+				os: targetOsOption,
+				fingerprint,
+				fingerprint_preset,
+				webgl_config,
+				cpu,
+				screen,
+				window,
+				fonts,
+				custom_fonts_only,
+				locale,
+				geoip,
+				canvas_noise,
+				pin_cpu_cores,
+				ff_version,
+			});
+		} catch (error) {
+			throw new ValueError((error as Error).message);
+		}
+		if (display_profile != null && display_profile !== false) {
+			throw new ValueError(
+				"passthrough=True keeps the display's own colour profile: pass no display_profile.",
+			);
+		}
+		if (profile != null || pool_profile != null) {
+			throw new ValueError(
+				"passthrough=True presents this machine, and a profile presents its own identity: " +
+					"pass one of them.",
+			);
+		}
+		if (farm_gpu === true) {
+			throw new ValueError(
+				"passthrough=True renders on this machine's own GPU, so it takes no farm_gpu: true.",
+			);
+		}
+	}
 	// Before anything is downloaded, written or leased.
 	pro.checkProOptions(
 		{ profile, warm_plan, managed, farm_gpu, pool_profile, hardware },
@@ -2279,6 +2488,67 @@ async function buildLaunchOptions(
 		env.GDK_BACKEND = "x11";
 		delete env.WAYLAND_DISPLAY;
 		env.MOZ_ENABLE_WAYLAND = "0";
+	}
+
+	if (hostFingerprint) {
+		if (leased) {
+			// A Pro build starts with a lease, so a passthrough launch takes one
+			// for this machine's own OS, rendered here: the page sees this machine.
+			const hostOs = utilsDeps.hostOsKey();
+			if (!hostOs) {
+				throw new ValueError(
+					`passthrough=True on a ${PRODUCT.title} Pro build needs a Windows, macOS or Linux host.`,
+				);
+			}
+			proRequest.gpu = false;
+			if (!(pro.RENDER_LOCAL_PREF in firefox_user_prefs))
+				firefox_user_prefs[pro.RENDER_LOCAL_PREF] = true;
+			held.lease = await pro.acquire(
+				proBuild as pro.ProBuild,
+				hostOs,
+				pro_key,
+				proRequest,
+				machine,
+			);
+			proEnv[pro.LEASE_FILE_ENV] = held.lease.path;
+			const egress = held.lease.grants.egress;
+			if (egress) {
+				proxy = {
+					server: egress.server,
+					username: egress.username,
+					password: egress.password,
+					bypass: "localhost,127.0.0.1,::1,*.local",
+				};
+			}
+		}
+		return passthroughOptions({
+			resolvedExecutable,
+			executable_path: executable_path as string | undefined,
+			proxyWire,
+			pro_key,
+			proxy,
+			proxy_dns,
+			addons,
+			exclude_addons,
+			config,
+			firefox_user_prefs,
+			env,
+			proEnv,
+			args,
+			headless,
+			humanize,
+			main_world_eval,
+			allow_addon_new_tab,
+			block_images,
+			block_webrtc,
+			block_webgl,
+			disable_coop,
+			enable_cache,
+			i_know_what_im_doing,
+			debug,
+			passthrough,
+			held,
+		});
 	}
 
 	// Warn the user for manual config settings
