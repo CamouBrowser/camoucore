@@ -434,26 +434,15 @@ describe("geometry fixes", () => {
 		}
 	});
 	it(`fixHardwareConcurrency (${fx.hardwareConcurrency.length} host/draw combinations)`, () => {
-		for (const [
-			drawn,
-			host,
-			supported,
-			canPin,
-			out,
-		] of fx.hardwareConcurrency) {
+		for (const [drawn, host, out] of fx.hardwareConcurrency) {
 			const c: Record<string, any> =
 				drawn === null ? {} : { "navigator.hardwareConcurrency": drawn };
-			fp.fixHardwareConcurrency(c, canPin, {
-				cpuCount: host,
-				canPinHost: supported,
-			});
+			fp.fixHardwareConcurrency(c, { cpuCount: host });
 			const got =
 				"navigator.hardwareConcurrency" in c
 					? c["navigator.hardwareConcurrency"]
 					: "__missing__";
-			expect(got, JSON.stringify([drawn, host, supported, canPin])).toEqual(
-				out,
-			);
+			expect(got, JSON.stringify([drawn, host])).toEqual(out);
 		}
 	});
 });

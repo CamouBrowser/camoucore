@@ -660,31 +660,20 @@ def _normalize_preset_voices(
 PLAUSIBLE_CORE_COUNTS = tuple(LAUNCHER_CONSTANTS['plausibleCoreCounts'])
 
 
-def fix_hardware_concurrency(
-    config: Dict[str, Any], can_pin: Optional[bool] = None, target_os: Optional[str] = None
-) -> None:
-    """navigator.hardwareConcurrency = the host's parallelism, snapped DOWN
-    into PLAUSIBLE_CORE_COUNTS.
+def fix_hardware_concurrency(config: Dict[str, Any], target_os: Optional[str] = None) -> None:
+    """navigator.hardwareConcurrency = the identity's drawn count, snapped DOWN
+    into PLAUSIBLE_CORE_COUNTS and capped by this host's cores.
 
-    A drawn value that differs from the machine the browser runs on is
-    measurable from a page: timing N parallel workers reveals how many cores
-    are really usable, and both "more usable than reported" and "fewer usable
-    than reported" are flagged by WebCPU-style checks (sundial "CPU: reported
-    vs measured cores"; daijro/camoucat#442 for the drift across launches).
-    So the drawn value is discarded, not clamped: min(drawn, host) still lets
-    a draw of 2 be measured as 16.
-
-    Stock Firefox 152 reports the true count in a normal window (capped by
-    dom.maxHardwareConcurrency = 128; measured 2026-09-14: 16-thread Linux and
-    Windows hosts -> 16, a 10-core Mac mini -> 10). Its 8/4 tiering
-    (RFPTarget NavigatorHWConcurrencyTiered: >= 8 -> 8, else 4) applies only
-    with fingerprinting protection on, i.e. private windows and ETP strict,
-    and resistFingerprinting hardcodes 4 (8 on macOS) -- neither is a normal
-    window's behaviour, so nothing is rounded here beyond the table snap.
-    The two tails (host > 20 or < 4) are the residual where reported and
-    measurable can disagree; closing them needs CPU affinity pinning, not a
-    launcher value. A caller that sets navigator.hardwareConcurrency
-    themselves is left alone (see the _user_set_navigator guard).
+    The count is part of the drawn identity, like the screen: reporting the
+    host's own count instead made every identity on one machine report it, and
+    a 36-core Mac Studio's 32 is a count no recorded Mac has. A page timing N
+    parallel workers can measure the host's parallelism; pin_cpu_cores (on by
+    default where the OS can pin: Linux, Windows) makes the two agree, and on
+    macOS, which cannot pin, that measurement is the residual. The cap keeps a
+    draw the browser could never run (32 on an 8-core host) from being
+    reported. The host's snapped count is the value only when nothing was
+    drawn. A caller that sets navigator.hardwareConcurrency themselves is left
+    alone (see the _user_set_navigator guard).
     """
     # On an Intel Mac the count yields to the GPU: the GPU is read before this
     # runs, and a count no Mac with it reports would drop it (#1090). Apple
@@ -699,32 +688,11 @@ def fix_hardware_concurrency(
     n = host_cpu_count()
     if not n:
         return
-    # The fingerprint's own value survives when the browser can be pinned to
-    # that many cores (cpu_affinity: Linux, Windows): reported and measurable
-    # then agree by construction, and the identity keeps its diversity. A draw
-    # the host cannot honour (more cores than it has), a host that cannot pin
-    # (macOS), or pin_cpu_cores left off -- the default since 2026-09-17 --
-    # falls back to the snapped host count, which is equally coherent.
-    from camoucore.cpu_affinity import supported as _can_pin
-
-    # can_pin=False: the caller launches the browser itself and nothing will
-    # pin it (launch_server, launch_options used directly), so a kept draw
-    # would be measured as the host count. None: whatever the host supports.
-    pinnable = _can_pin() and can_pin is not False
-
-    cap = int(n)
-    host_value = table(cap)[-1]
-
     drawn = config.get('navigator.hardwareConcurrency')
-    if pinnable and isinstance(drawn, int) and drawn >= 1:
-        # The draw is kept for diversity, snapped down into the table and capped
-        # by the host so pinning can honour it.
-        allowed = table(min(drawn, cap))
-        # The floor is the table's even on a 1-3 core host: reporting the host's
-        # own 1, 2 or 3 would contradict the drawn GPU (see the table above).
-        config['navigator.hardwareConcurrency'] = allowed[-1]
-        return
-    config['navigator.hardwareConcurrency'] = host_value
+    # The floor is the table's even on a 1-3 core host: reporting the host's
+    # own 1, 2 or 3 would contradict the drawn GPU (see the table above).
+    cap = min(drawn, int(n)) if isinstance(drawn, int) and drawn >= 1 else int(n)
+    config['navigator.hardwareConcurrency'] = table(cap)[-1]
 
 
 def fix_navigator_arch(config: Dict[str, Any], target_os: str) -> None:

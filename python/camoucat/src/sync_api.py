@@ -139,13 +139,6 @@ def _launch(
     canvas_noise: Optional[bool] = False
     if not from_options:
         canvas_noise = False if passthrough else kwargs.get('canvas_noise')
-        # Opt-in (2026-09-17). Pinning keeps the identity's core count by
-        # constraining the browser to that many cores; it costs real CPU, needs
-        # a launch lock, and does nothing on macOS. What it defends against is a
-        # page timing N parallel workers, which is expensive and noisy on a busy
-        # machine. Off, the host's own snapped count is reported, so reported
-        # and measurable still agree -- the identity just loses that one draw.
-        kwargs.setdefault('pin_cpu_cores', False)
         # headless='virtual-gpu' draws on this machine's GPU, so a Pro lease
         # asks for no farm GPU unless the caller said otherwise.
         if isinstance(virtual_display, GpuDisplay):
@@ -166,7 +159,9 @@ def _launch(
     lease = pro.claim(from_options, virtual_display)
     # A Camoucat Pro profile runs in its own user-data directory.
     persistent_context = persistent_context or bool(lease and lease.grants.get('profile'))
-    pin_to = pinned_core_count(from_options)
+    # On unless the caller turned it off: it costs the browser the host's other
+    # cores and a launch lock, and does nothing on macOS, which cannot pin.
+    pin_to = pinned_core_count(from_options) if kwargs.get('pin_cpu_cores') is not False else None
     pid = driver_pid(playwright) if pin_to else None
     previous = cpu_affinity.pin_driver(pid, pin_to) if pin_to else None
     try:

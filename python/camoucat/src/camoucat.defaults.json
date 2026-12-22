@@ -151,8 +151,8 @@
     "examples": [true, false]
   },
   "pin_cpu_cores": {
-    "default": false,
-    "about": "Linux and Windows: pin the browser to as many cores as navigator.hardwareConcurrency claims. Costs CPU and serializes concurrent launches.",
+    "default": null,
+    "about": "Linux and Windows: pin the browser to as many cores as navigator.hardwareConcurrency claims, so a page measures the count it is told. null pins where the OS can; false turns it off. Costs CPU and serializes concurrent launches. macOS cannot pin.",
     "examples": [true]
   },
   "display_profile": {

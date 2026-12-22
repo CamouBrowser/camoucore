@@ -184,12 +184,12 @@ class TestCoreCountFloor:
                 fp.fix_hardware_concurrency(c)
                 assert c["navigator.hardwareConcurrency"] == 4, (host_cores, drawn_cores)
 
-    def test_unpinned_launch_reports_host(self, monkeypatch):
-        monkeypatch.setattr(cpu_affinity, "supported", lambda: True)
+    def test_unpinned_launch_keeps_the_draw(self, monkeypatch):
+        monkeypatch.setattr(cpu_affinity, "supported", lambda: False)
         monkeypatch.setattr(fp, "host_cpu_count", lambda: 16)
         c = {"navigator.hardwareConcurrency": 8}
-        fp.fix_hardware_concurrency(c, can_pin=False)
-        assert c["navigator.hardwareConcurrency"] == 16
+        fp.fix_hardware_concurrency(c)
+        assert c["navigator.hardwareConcurrency"] == 8
 
     def test_recorded_counts_are_in_the_table(self):
         for n in (18, 22, 28, 32):
