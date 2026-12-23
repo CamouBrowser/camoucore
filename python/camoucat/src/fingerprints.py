@@ -792,7 +792,7 @@ def clamp_window_position(config: Dict[str, Any], keys: Iterable[str] = ('window
         config[pos_key] = max(0, min(pos, room - outer))
 
 
-def set_media_devices_defaults(config: Dict[str, Any], salt: int = 0) -> None:
+def set_media_devices_defaults(config: Dict[str, Any], salt: int = 0, camera: bool = False) -> None:
     """Give the identity a plausible set of media devices.
 
     The patched media backend (media-device-spoofing.patch) enumerates and
@@ -800,7 +800,7 @@ def set_media_devices_defaults(config: Dict[str, Any], salt: int = 0) -> None:
     webcams, speakers} and the aligned mediaDevices:{microphone,webcam,
     speaker}{Labels,Groups} lists, and Firefox's own pre-/post-grant exposure
     rules apply to them. Nothing is drawn when the caller already set any
-    mediaDevices: key.
+    mediaDevices: key. `camera` draws a machine that has one.
     """
     if any(k.startswith('mediaDevices:') for k in config):
         return
@@ -819,7 +819,7 @@ def set_media_devices_defaults(config: Dict[str, Any], salt: int = 0) -> None:
         os_key = 'mac'
     else:
         os_key = 'lin'
-    config.update(draw_media_devices(os_key, identity_seed(config, salt)))
+    config.update(draw_media_devices(os_key, identity_seed(config, salt), camera))
 
 
 _MEDIA_DEVICES_CACHE: Optional[Dict[str, Any]] = None
@@ -853,7 +853,7 @@ _MEDIA_P_NO_MIC = {'win': 0.08, 'mac': 0.0, 'lin': 0.20}
 _MEDIA_P_BUILTIN_CAM = {'win': 0.78, 'mac': 0.0, 'lin': 0.45}
 
 
-def draw_media_devices(os_key: str, seed: Optional[int]) -> Dict[str, Any]:
+def draw_media_devices(os_key: str, seed: Optional[int], camera: bool = False) -> Dict[str, Any]:
     """Draw one machine's media devices for `os_key` ('win'|'mac'|'lin').
 
     Returns the mediaDevices:* config keys: counts plus aligned label and
@@ -861,6 +861,7 @@ def draw_media_devices(os_key: str, seed: Optional[int]) -> Dict[str, Any]:
     and speakers, a webcam and its microphone) share a group, as their
     groupId does on a real machine; Linux additionally lists the PulseAudio
     "Monitor of ..." source of every output as a microphone, as Firefox does.
+    `camera` draws among the machines with a built-in camera only.
     """
     rng = _rng(seed)
     cat = _load_media_devices().get(os_key) or _load_media_devices()['win']
@@ -882,7 +883,10 @@ def draw_media_devices(os_key: str, seed: Optional[int]) -> Dict[str, Any]:
             cams.append((item['cam'], group()))
 
     # 1. the machine's own sound card (+ built-in camera on macOS models)
-    card = _weighted_choice(rng, cat['cards'])
+    cards = cat['cards']
+    if camera:
+        cards = [c for c in cards if c.get('cam')] or cards
+    card = _weighted_choice(rng, cards)
     no_mic = rng.random() < _MEDIA_P_NO_MIC.get(os_key, 0.0)
     card_grp = group()
     if no_mic:
@@ -891,7 +895,11 @@ def draw_media_devices(os_key: str, seed: Optional[int]) -> Dict[str, Any]:
         add(card, card_grp)
     # 2. a built-in laptop camera (Windows/Linux); rare on a mic-less tower
     p_cam = _MEDIA_P_BUILTIN_CAM.get(os_key, 0.0)
-    if rng.random() < (p_cam * 0.3 if no_mic else p_cam):
+    if no_mic:
+        p_cam *= 0.3
+    if camera and not cams:
+        p_cam = 1.0
+    if rng.random() < p_cam:
         builtin = [c for c in cat['cameras'] if not c.get('mic')]
         if builtin:
             cams.append((_weighted_choice(rng, builtin)['cam'], group()))

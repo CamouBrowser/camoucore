@@ -30,6 +30,7 @@ import { ValueError } from "./exceptions.js";
 import { generateContextFingerprint } from "./fingerprints.js";
 import { GpuDisplay } from "./gpudisplay.js";
 import { normalize } from "./humanize.js";
+import { mark as markCamera } from "./page_camera.js";
 import {
 	attachLease,
 	claim,
@@ -51,6 +52,7 @@ import {
 	type Headless,
 	hostIdentity,
 	type LaunchOptions,
+	launchConfig,
 	launchOptions,
 	launchOs,
 	pinnedCoreCount,
@@ -251,6 +253,7 @@ async function launchWith(
 			options,
 		);
 		attachDriverDefaults(context);
+		markCamera(context, fromOptions, launchConfig(fromOptions));
 		if (lease) attachLease(lease, context, "close");
 		await observe(lease, context);
 		return attachVirtualDisplay(context, virtualDisplay);
@@ -268,6 +271,7 @@ async function launchWith(
 	attachStockMediaDefaults(browser);
 	attachDesktopOnlyWarning(browser);
 	attachDriverDefaults(browser);
+	markCamera(browser, fromOptions, launchConfig(fromOptions));
 	(browser as any)._camoucatHostIdentity = identity;
 	(browser as any)._camoucatPassthrough = passthrough;
 	return attachVirtualDisplay(browser, virtualDisplay);

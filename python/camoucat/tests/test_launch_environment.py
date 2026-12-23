@@ -21,7 +21,7 @@ def isolated_launch_dependencies(monkeypatch):
     monkeypatch.setattr(utils, "fix_navigator_arch", lambda *args: None)
     monkeypatch.setattr(utils, "follow_baseline_protection", lambda *args: None)
     monkeypatch.setattr(utils, "clamp_window_dimensions", lambda *args: None)
-    monkeypatch.setattr(utils, "set_media_devices_defaults", lambda *args: None)
+    monkeypatch.setattr(utils, "set_media_devices_defaults", lambda *args, **kwargs: None)
     monkeypatch.setattr(utils, "installed_verstr", lambda: "152.0.4-beta.28")
     monkeypatch.setattr(utils, "validate_config", lambda *args, **kwargs: None)
     monkeypatch.setattr(utils, "get_env_vars", lambda *args, **kwargs: {})

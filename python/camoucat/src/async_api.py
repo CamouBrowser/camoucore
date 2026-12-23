@@ -14,7 +14,7 @@ from camoucore.launcher.async_api import AsyncBrowserManager
 from camoucore.launcher.async_api import pin_lock as _pin_lock
 from camoucore.virtdisplay import VirtualDisplay
 
-from . import _humanize_playwright, driver_defaults, pro, telemetry
+from . import _humanize_playwright, driver_defaults, page_camera, pro, telemetry
 from .defaults import with_defaults
 from .fingerprints import generate_context_fingerprint
 from .gpudisplay import GpuDisplay
@@ -25,6 +25,7 @@ from .utils import (
     context_identity,
     host_identity,
     launch_options,
+    launch_config,
     launch_os,
     needs_exit_geo,
     new_context_options,
@@ -232,6 +233,7 @@ async def _launch_browser(
             **persistent_context_options(from_options, no_viewport_default)
         )
         driver_defaults.mark(context)
+        page_camera.mark(context, from_options, launch_config(from_options))
         if lease:
             pro.attach_lease(lease, context, 'close', is_async=True)
             await pro.observe_async(lease, context)
@@ -245,6 +247,7 @@ async def _launch_browser(
     attach_context_defaults(browser, no_viewport_default, launch_proxy=bool(from_options.get('proxy')))
     browser._camoucat_host_identity = identity
     browser._camoucat_passthrough = passthrough
+    page_camera.mark(browser, from_options, launch_config(from_options))
     telemetry.attach(browser, reporter, is_async=True)
     return await async_attach_vd(browser, virtual_display)
 

@@ -981,10 +981,12 @@ const MEDIA_P_BUILTIN_CAM: Readonly<Record<string, number>> = {
 /**
  * Draw one machine's media devices for `osKey` ('win'|'mac'|'lin'): the
  * mediaDevices:* config keys, counts plus aligned label and group lists.
+ * `camera` draws among the machines with a built-in camera only.
  */
 export function drawMediaDevices(
 	osKey: string,
 	seed: number | bigint | null | undefined,
+	camera = false,
 ): Config {
 	const r = rng(seed);
 	const catalogue = loadMediaDevices();
@@ -1004,13 +1006,19 @@ export function drawMediaDevices(
 	};
 
 	// 1. the machine's own sound card (+ built-in camera on macOS models)
-	const card = weightedChoice(r, cat.cards);
+	const withCam = (cat.cards as any[]).filter((c) => pyTruthy(c.cam));
+	const card = weightedChoice(
+		r,
+		camera && withCam.length ? withCam : cat.cards,
+	);
 	const noMic = r.random() < (MEDIA_P_NO_MIC[osKey] ?? 0.0);
 	const cardGrp = group();
 	add(noMic ? { ...card, mics: [] } : card, cardGrp);
 	// 2. a built-in laptop camera (Windows/Linux); rare on a mic-less tower
-	const pCam = MEDIA_P_BUILTIN_CAM[osKey] ?? 0.0;
-	if (r.random() < (noMic ? pCam * 0.3 : pCam)) {
+	let pCam = MEDIA_P_BUILTIN_CAM[osKey] ?? 0.0;
+	if (noMic) pCam *= 0.3;
+	if (camera && !cams.length) pCam = 1.0;
+	if (r.random() < pCam) {
 		const builtin = (cat.cameras as any[]).filter((c) => !pyTruthy(c.mic));
 		if (builtin.length) cams.push([weightedChoice(r, builtin).cam, group()]);
 	}
@@ -1052,11 +1060,13 @@ export function drawMediaDevices(
 /**
  * Give the identity a plausible set of media devices, drawn from the common
  * desktop population for its OS and seeded by the identity. Nothing is drawn
- * when the caller already set any mediaDevices: key.
+ * when the caller already set any mediaDevices: key. `camera` draws a machine
+ * that has one.
  */
 export function setMediaDevicesDefaults(
 	config: Config,
 	salt: number | bigint = 0,
+	camera = false,
 ): void {
 	if (Object.keys(config).some((k) => k.startsWith("mediaDevices:"))) return;
 	const plat = pyStr(get(config, "navigator.platform", ""));
@@ -1065,7 +1075,10 @@ export function setMediaDevicesDefaults(
 		: plat.startsWith("Mac")
 			? "mac"
 			: "lin";
-	Object.assign(config, drawMediaDevices(osKey, identitySeed(config, salt)));
+	Object.assign(
+		config,
+		drawMediaDevices(osKey, identitySeed(config, salt), camera),
+	);
 }
 
 /**

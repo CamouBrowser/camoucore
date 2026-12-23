@@ -155,6 +155,11 @@
     "about": "Linux and Windows: pin the browser to as many cores as navigator.hardwareConcurrency claims, so a page measures the count it is told. null pins where the OS can; false turns it off. Costs CPU and serializes concurrent launches. macOS cannot pin.",
     "examples": [true]
   },
+  "camera": {
+    "default": null,
+    "about": "true draws an identity of a machine that has a webcam. null or false: some have one and some have none, as real machines do. Grants no page the camera.",
+    "examples": [true]
+  },
   "display_profile": {
     "default": null,
     "about": "A display ICC colour profile for tagged images, as a path. null or false keeps the browser's own: this display's, as stock Firefox reads it.",
