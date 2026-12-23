@@ -19,7 +19,7 @@ import { pkgmanDeps, RepoConfig, Version } from "../src/pkgman.js";
 
 describe("this launcher's Version", () => {
 	it("accepts builds inside the supported range", () => {
-		// CONSTRAINTS is alpha.1 <= v < 1, with no Playwright floor: Camouwolf is
+		// CONSTRAINTS is alpha.1 <= v < 1000, with no Playwright floor: Camouwolf is
 		// driven over CDP.
 		const saved = pkgmanDeps.resolvedPlaywrightVersion;
 		try {
@@ -29,7 +29,9 @@ describe("this launcher's Version", () => {
 			pkgmanDeps.resolvedPlaywrightVersion = () => [1, 62, 0];
 			expect(new Version("beta.28").isSupported()).toBe(true);
 			expect(new Version("beta.30").isSupported()).toBe(true);
-			expect(new Version("1").isSupported()).toBe(false);
+			// Stable builds are numbered from 1: v158.0.8127.36-1 was the first.
+			expect(new Version("1").isSupported()).toBe(true);
+			expect(new Version("2").isSupported()).toBe(true);
 		} finally {
 			pkgmanDeps.resolvedPlaywrightVersion = saved;
 		}
