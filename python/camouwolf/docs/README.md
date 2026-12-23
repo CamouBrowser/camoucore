@@ -130,6 +130,35 @@ proxy (needs the `geoip` extra), and a failed lookup raises `InvalidIP`.
 Without a proxy it leaves from the browser's address and keeps the launch's
 place and languages.
 
+### A page's camera
+
+On a Camouwolf Pro build, `camera(page)` controls the camera of one page while the
+browser runs. Until you call it, the camera is the browser's: a page that asks for
+it gets the permission prompt, or an error if this machine has no camera.
+
+```python
+from camouwolf import Camouwolf, camera
+
+with Camouwolf() as browser:
+    page = browser.new_page()
+    page.goto("https://example.com")
+    camera(page).play("clip.mp4")
+```
+
+`play(video)` gives the page a webcam, allowed, that shows a file, or the URL of a
+stream (`rtsp://`, `http://`, `udp://`). The page gets it through `getUserMedia`,
+at the size it asks for. Call it before the page asks for the camera. The video
+starts when the page turns the camera on. When it is over the page's track ends,
+and the camera is as it was before; `loop=True` repeats a file instead. A live
+stream is over when its source closes it; one that fails is tried again. `stop()`
+does the same at once. `block()` refuses the page the camera, and `allow()` lets it
+use the video that is playing or, with none, this machine's camera. A second
+`play()` replaces the video while the page watches. Each acts on that page only.
+With the async API, await each call.
+
+It needs `ffmpeg` (`CAMOUWOLF_FFMPEG` names another one), which runs only while the
+page has the camera on.
+
 ### Defaults file
 
 Every option that is not passed to the launch call takes its value from

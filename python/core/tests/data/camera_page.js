@@ -1,5 +1,5 @@
-// What the real-browser camera tests run in a page (test_page_camera_browser.py and
-// page-camera-browser.test.ts): window.cam opens the camera and says what it shows.
+// What each launcher's real-browser camera tests run in a page (test_page_camera_browser.py
+// and page-camera-browser.test.ts): window.cam opens the camera and says what it shows.
 window.cam = {
   async open(video = { width: 1280, height: 720 }) {
     const stream = await navigator.mediaDevices.getUserMedia({ video });
