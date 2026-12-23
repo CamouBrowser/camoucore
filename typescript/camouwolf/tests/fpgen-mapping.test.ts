@@ -392,6 +392,30 @@ function mediaRecord(userAgent: string) {
 	};
 }
 
+describe("webauthnCapabilities", () => {
+	it("claims the record's answers without a Bluetooth adapter", () => {
+		const record = {
+			...WINDOWS_FINGERPRINT,
+			webauthnCapabilities: {
+				"extension:payment": true,
+				hybridTransport: true,
+				passkeyPlatformAuthenticator: true,
+				userVerifyingPlatformAuthenticator: false,
+				note: "not a capability",
+			},
+		};
+		expect(fromFpgen(record)["webauthn:capabilities"]).toEqual({
+			"extension:payment": true,
+			hybridTransport: false,
+			passkeyPlatformAuthenticator: false,
+			userVerifyingPlatformAuthenticator: false,
+		});
+		expect(fromFpgen(WINDOWS_FINGERPRINT)).not.toHaveProperty(
+			"webauthn:capabilities",
+		);
+	});
+});
+
 describe("platformCodecs", () => {
 	it("claims the record's hardware codecs", () => {
 		const config = fromFpgen(

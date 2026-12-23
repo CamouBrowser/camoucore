@@ -528,6 +528,25 @@ def font_list(fonts: Any, target_os: str) -> Optional[List[str]]:
     return list(families.values())
 
 
+def webauthn_capabilities(fingerprint: Dict[str, Any]) -> Dict[str, Any]:
+    """The identity's PublicKeyCredential.getClientCapabilities() answers, as webauthn:capabilities.
+
+    The browser answers Web Bluetooth as a machine with no adapter, and hybrid
+    transport needs one, so it is claimed off and the passkey platform
+    authenticator, which Chrome computes as either, follows Windows Hello alone.
+    """
+    recorded = fingerprint.get('webauthnCapabilities')
+    if not isinstance(recorded, dict):
+        return {}
+    capabilities = {name: value for name, value in recorded.items() if isinstance(value, bool)}
+    if not capabilities:
+        return {}
+    capabilities['hybridTransport'] = False
+    if 'passkeyPlatformAuthenticator' in capabilities:
+        capabilities['passkeyPlatformAuthenticator'] = capabilities.get('userVerifyingPlatformAuthenticator') is True
+    return {'webauthn:capabilities': capabilities}
+
+
 def _cast_to_properties(
     camouwolf_data: Dict[str, Any],
     cast_enum: Dict[str, Any],
@@ -592,6 +611,7 @@ def from_fpgen(
         webgpu_adapter(fingerprint.get('gpuInfo'), camouwolf_data.get('webGl:renderer'), target_os)
     )
     camouwolf_data.update(platform_codecs(fingerprint, target_os))
+    camouwolf_data.update(webauthn_capabilities(fingerprint))
     devices = media_devices(fingerprint.get('devices'))
     if devices:
         camouwolf_data['mediaDevices:enumerated'] = devices

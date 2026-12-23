@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { dropPageVisibleRules } from "../src/addons.js";
 import {
 	InvalidPropertyType,
 	KeyError,
@@ -241,42 +242,66 @@ describe("the environment", () => {
 });
 
 describe("launcher-only keys", () => {
-	it("keys SOCKS5 credentials by the proxy's canonical host and port", () => {
-		expect(utils.socks5ProxyKey("socks5://Proxy.Example:1081")).toBe(
+	it("keys proxy credentials by the proxy's canonical host and port", () => {
+		expect(utils.proxyKey("socks5://Proxy.Example:1081")).toBe(
 			"proxy.example:1081",
 		);
-		expect(utils.socks5ProxyKey("socks5://127.0.0.1")).toBe("127.0.0.1:1080");
-		expect(utils.socks5ProxyKey("socks5://[0:0::1]:9050")).toBe("[::1]:9050");
+		expect(utils.proxyKey("socks5://127.0.0.1")).toBe("127.0.0.1:1080");
+		expect(utils.proxyKey("socks5://[0:0::1]:9050")).toBe("[::1]:9050");
+		expect(utils.proxyKey("127.0.0.1:8081")).toBe("127.0.0.1:8081");
+		expect(utils.proxyKey("http://127.0.0.1")).toBe("127.0.0.1:80");
+		expect(utils.proxyKey("https://[0:0::1]")).toBe("[::1]:443");
 	});
 
-	it("takes SOCKS5 credentials off the proxy Playwright sees", () => {
-		const [proxy, credentials] = utils.splitSocks5Credentials({
+	it("takes proxy credentials off the proxy Playwright sees", () => {
+		const [proxy, config] = utils.splitProxyCredentials({
 			server: "socks5://proxy.example:1081",
 			username: "user",
 			password: "pass",
 		});
 		expect(proxy).toEqual({ server: "socks5://proxy.example:1081" });
-		expect(credentials).toEqual({
-			"proxy.example:1081": { username: "user", password: "pass" },
+		expect(config).toEqual({
+			"proxy:socks5Credentials": {
+				"proxy.example:1081": { username: "user", password: "pass" },
+			},
 		});
-		const http = {
-			server: "http://proxy.example:8080",
-			username: "u",
-			password: "p",
-		};
-		expect(utils.splitSocks5Credentials(http)).toEqual([http, null]);
+		// Playwright answers an HTTP proxy's 407 by intercepting every request,
+		// which turns the cache off: a page sees that.
+		expect(
+			utils.splitProxyCredentials({
+				server: "http://proxy.example:8080",
+				username: "u",
+				password: "p",
+			}),
+		).toEqual([
+			{ server: "http://proxy.example:8080" },
+			{
+				"proxy:httpCredentials": {
+					"proxy.example:8080": { username: "u", password: "p" },
+				},
+			},
+		]);
+		const bare = { server: "http://proxy.example:8080" };
+		expect(utils.splitProxyCredentials(bare)).toEqual([bare, {}]);
 		expect(() =>
-			utils.splitSocks5Credentials({
+			utils.splitProxyCredentials({
 				server: "socks5://proxy.example",
 				username: "u",
 				password: "x".repeat(256),
 			}),
 		).toThrow("A SOCKS5 password is 1 to 255 bytes (RFC 1929)");
-		expect(
-			utils.maskedConfig({ "proxy:socks5Credentials": credentials })[
-				"proxy:socks5Credentials"
-			],
-		).toEqual({ "proxy.example:1081": { username: "user", password: "***" } });
+		const masked = utils.maskedConfig({
+			...config,
+			"proxy:httpCredentials": {
+				"proxy.example:8080": { username: "u", password: "p" },
+			},
+		});
+		expect(masked["proxy:socks5Credentials"]).toEqual({
+			"proxy.example:1081": { username: "user", password: "***" },
+		});
+		expect(masked["proxy:httpCredentials"]).toEqual({
+			"proxy.example:8080": { username: "u", password: "***" },
+		});
 	});
 
 	it("reads certificatePaths into base64 DER certificates", () => {
@@ -293,5 +318,55 @@ describe("launcher-only keys", () => {
 		};
 		utils.readCertificatePaths(config);
 		expect(config).toEqual({ certificates: [body, body] });
+	});
+});
+
+describe("default addons", () => {
+	it("installs one that adds no Permissions-Policy to pages", () => {
+		// uBO Lite's generic rule turns idle-detection and others off on every
+		// page: a page reads "denied" where Chrome answers "prompt".
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "camouwolf-addon-"));
+		const policy = {
+			header: "permissions-policy",
+			operation: "append",
+			value: "idle-detection=()",
+		};
+		const other = { header: "x-other", operation: "remove" };
+		const block = {
+			id: 3,
+			action: { type: "block" },
+			condition: { urlFilter: "ads" },
+		};
+		const ruleset = path.join(dir, "rulesets", "main", "filters.json");
+		fs.mkdirSync(path.dirname(ruleset), { recursive: true });
+		fs.writeFileSync(
+			ruleset,
+			JSON.stringify([
+				{
+					id: 1,
+					action: { type: "modifyHeaders", responseHeaders: [policy] },
+					condition: {},
+				},
+				{
+					id: 2,
+					action: { type: "modifyHeaders", responseHeaders: [policy, other] },
+					condition: {},
+				},
+				block,
+			]),
+		);
+		const details = path.join(dir, "rulesets", "ruleset-details.json");
+		fs.writeFileSync(details, '{"id": "filters"}');
+		dropPageVisibleRules(dir);
+		expect(JSON.parse(fs.readFileSync(ruleset, "utf8"))).toEqual([
+			{
+				id: 2,
+				action: { type: "modifyHeaders", responseHeaders: [other] },
+				condition: {},
+			},
+			block,
+		]);
+		expect(fs.readFileSync(details, "utf8")).toBe('{"id": "filters"}');
+		fs.rmSync(dir, { recursive: true, force: true });
 	});
 });

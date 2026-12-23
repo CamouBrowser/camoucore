@@ -91,7 +91,10 @@ describe("client hints", () => {
 		expect(config["userAgentData.platformVersion"]).toBe("");
 		expect(ch.assertCoherent(config)).toEqual([]);
 		expect(
-			ch.assertCoherent({ ...config, "userAgentData.platformVersion": "6.12.0" }),
+			ch.assertCoherent({
+				...config,
+				"userAgentData.platformVersion": "6.12.0",
+			}),
 		).not.toEqual([]);
 	});
 

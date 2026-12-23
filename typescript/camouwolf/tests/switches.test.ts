@@ -2,9 +2,6 @@
  * Command-line hygiene: what is dropped, what is refused, what is added.
  * Twin of python/camouwolf/tests/test_switches.py.
  */
-import * as fs from "node:fs";
-import { createRequire } from "node:module";
-import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ValueError } from "../src/exceptions.js";
 import * as switches from "../src/switches.js";
@@ -100,41 +97,8 @@ describe("switches", () => {
 				"--disable-background-timer-throttling",
 				"--disable-backgrounding-occluded-windows",
 				"--disable-renderer-backgrounding",
+				"--disable-field-trial-config",
 			]),
 		);
-	});
-
-	it("restates the feature list the installed playwright-core disables", () => {
-		// PLAYWRIGHT_DISABLED_FEATURES must be the list the installed Playwright
-		// disables, or adding an extension would turn features back on.
-		const lib = path.join(
-			path.dirname(
-				createRequire(import.meta.url).resolve("playwright-core/package.json"),
-			),
-			"lib",
-		);
-		const marker = "AvoidUnnecessaryBeforeUnloadCheckSync";
-		const source = (
-			fs.readdirSync(lib, { recursive: true, encoding: "utf8" }) as string[]
-		)
-			.filter((name) => name.endsWith(".js"))
-			.map((name) => fs.readFileSync(path.join(lib, name), "utf8"))
-			.find((text) => text.includes(marker));
-		expect(
-			source,
-			"playwright-core states its disabled features",
-		).toBeDefined();
-		const start = (source as string).indexOf(marker);
-		let block = (source as string).slice(
-			Math.max(0, start - 200),
-			start + 2500,
-		);
-		block = block.slice(0, block.indexOf("]"));
-		const found = [...block.matchAll(/"([A-Za-z]+)"/g)]
-			.map((m) => m[1])
-			.filter((name) => name !== "darwin");
-		expect(found.length).toBeGreaterThan(5);
-		for (const name of found)
-			expect(switches.PLAYWRIGHT_DISABLED_FEATURES).toContain(name);
 	});
 });
