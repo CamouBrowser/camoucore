@@ -443,6 +443,35 @@ caller that brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
   again, as a standard launch does, with a `LeakWarning` that the profile no
   longer presents its machine. With `headless='virtual'`, every profile's
   virtual display is a 1920x1080 monitor, which a host profile presents.
+- **A page's camera**: `camera(page)` controls the camera of one page while the
+  browser runs. Until you call it, the camera is Firefox's: a page that asks for
+  it raises the permission prompt.
+
+  ```python
+  from camoucat import Camoucat, camera
+
+  with Camoucat(camera=True) as browser:
+      page = browser.new_page()
+      page.goto("https://example.com")
+      camera(page).play("clip.mp4")
+  ```
+
+  `play(video)` allows the page the camera and has it show a file, or the URL of
+  a stream (`rtsp://`, `http://`, `udp://`), in place of the test pattern. The
+  page gets it through `getUserMedia` with the identity's camera label, modes
+  and frame rate, cropped to the size it asks for. The video starts when the
+  page turns the camera on. When it is over the page's track ends, and the
+  camera is off and back to the prompt; `loop=True` repeats a file instead.
+  A live stream is over when its source closes it; one that fails is tried again.
+  `stop()` does the same at once, `allow()` lets the page use the camera with no
+  video or goes on with the one playing, and `block()` refuses it. Each acts on
+  that page only. A page that asks for the microphone in the same request still
+  waits at the prompt, for the microphone. With the async API, await each call.
+  A second `play()` replaces the video while the page watches.
+
+  It needs a Pro build whose cameras can play a video, an identity with a camera
+  (`camera=True` draws one) and `ffmpeg` (`CAMOUCAT_FFMPEG` names another one), which
+  runs only while the page has the camera on.
 - **Managed proxies**: `managed=True`, or a `camoucat.Managed(...)`, runs the
   launch behind a proxy paid from the account; any build takes it with a key.
 - **Pro releases**: `camoucat fetch pro [VERSION]` installs a Pro release for
@@ -508,6 +537,7 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 | `webgl_config` | `(vendor, renderer)` | drawn | Use one GPU fpgen has recorded for Firefox on `os` (see `camoucat.webgl.firefox_gpus`); any other pair raises `ValueError`. Needs `os`. |
 | `cpu` | `{'arch': 'x86' or 'arm', 'manufacturer': str}` | follows the GPU and cores, else x86 drawn | The CPU the identity computes as: canvas, Web Audio, Opus, relaxed-SIMD wasm and NaN signs differ between x86-64 and ARM64, and canvas and Opus between Intel and AMD. A manufacturer alone implies its arch. Per OS: macos x86 `intel`, arm `apple`; windows x86 `intel`/`amd`, arm `qualcomm`; linux x86 `intel`/`amd`, arm `apple`, `qualcomm`, `broadcom`, `nvidia`, `ampere`, `rockchip`, `mediatek`, `amlogic`, `allwinner`. A pair no machine on the OS has, or one the GPU contradicts, raises `ValueError`; without `os`, the OS is drawn among those with a recorded GPU for the CPU. By default an Apple GPU is Apple ARM, an Intel iGPU or Intel Mac Intel, a Radeon iGPU AMD, and 10, 14, 18, 22 or 28 logical cores Intel; otherwise x86, 81% Intel. ARM64 is emulated on an x86-64 host, and Intel or AMD x86-64 on an ARM64 host. |
 | `canvas_noise` | `bool` | on for another OS or GPU | Random canvas and WebGL readback, as in LibreWolf. Warns. See [The canvas on another OS](#the-canvas-on-another-os). |
+| `camera` | `bool` | none | Draw an identity of a machine that has a webcam. Otherwise some have one and some have none, as real machines do. Grants no page the camera. |
 | `disable_coop` | `bool` | `False` | Turn off Cross-Origin-Opener-Policy so elements in cross-origin iframes (such as the Turnstile checkbox) can be clicked. Warns. |
 | `main_world_eval` | `bool` | `False` | Allow `page.evaluate("mw:...")` and `mw:` init scripts to run in the page's own world. |
 | `allow_addon_new_tab` | `bool` | `False` | Let addons open tabs. |

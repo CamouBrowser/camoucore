@@ -65,6 +65,7 @@ export {
 	listInstalled,
 	printTree,
 } from "./multiversion.js";
+export { Camera, camera } from "./page_camera.js";
 export { INSTALL_DIR, OS_NAME } from "./paths.js";
 export {
 	CamoucatFetcher,

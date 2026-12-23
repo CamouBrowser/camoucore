@@ -50,7 +50,7 @@ def test_a_proxy_warns_that_the_machine_shows_through():
 
 @pytest.mark.parametrize('option, value', [
     ('os', 'windows'), ('locale', 'en-US'), ('geoip', True), ('window', (1280, 800)),
-    ('config', {'navigator.platform': 'Win32'}), ('ff_version', 140), ('display_profile', '/x.icc'),
+    ('config', {'navigator.platform': 'Win32'}), ('ff_version', 140), ('display_profile', '/x.icc'), ('camera', True),
 ])
 def test_an_identity_option_raises(option, value):
     with pytest.raises(ValueError, match='passthrough'):

@@ -11,7 +11,7 @@ from camoucore.ip import ExitGeo, Proxy, proxy_exit_geo
 from camoucore.launcher.sync_api import BrowserManager
 from camoucore.virtdisplay import VirtualDisplay
 
-from . import _humanize_playwright, driver_defaults, pro, telemetry
+from . import _humanize_playwright, driver_defaults, page_camera, pro, telemetry
 from .defaults import with_defaults
 from .fingerprints import generate_context_fingerprint
 from .gpudisplay import GpuDisplay
@@ -21,6 +21,7 @@ from .utils import (
     context_identity,
     host_identity,
     launch_options,
+    launch_config,
     launch_os,
     needs_exit_geo,
     new_context_options,
@@ -170,6 +171,7 @@ def _launch(
                 **persistent_context_options(from_options, no_viewport_default)
             )
             driver_defaults.mark(context)
+            page_camera.mark(context, from_options, launch_config(from_options))
             if lease:
                 pro.attach_lease(lease, context, 'close')
                 pro.observe(lease, context)
@@ -183,6 +185,7 @@ def _launch(
         attach_context_defaults(browser, no_viewport_default, launch_proxy=bool(from_options.get('proxy')))
         browser._camoucat_host_identity = identity
         browser._camoucat_passthrough = passthrough
+        page_camera.mark(browser, from_options, launch_config(from_options))
         telemetry.attach(browser, telemetry.start(from_options, telemetry_setting, passthrough), is_async=False)
         return sync_attach_vd(browser, virtual_display), launch_os(from_options)
     except Exception as error:

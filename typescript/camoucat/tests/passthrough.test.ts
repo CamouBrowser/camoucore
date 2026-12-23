@@ -78,6 +78,7 @@ describe("passthrough", () => {
 		["ff_version", 140],
 		["canvas_noise", true],
 		["display_profile", "/x.icc"],
+		["camera", true],
 		["fingerprint", { navigator: { platform: "Win32" } }],
 		["fingerprint_preset", true],
 		["webgl_config", ["Intel", "Intel(R) HD Graphics"]],

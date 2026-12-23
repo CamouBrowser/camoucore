@@ -1241,11 +1241,18 @@ export function camouConfigBlob(fromOptions: Record<string, any>): string {
 		.join("");
 }
 
+/** The CAMOU_CONFIG these launch options carry. */
+export function launchConfig(
+	fromOptions: Record<string, any>,
+): Record<string, any> {
+	const blob = camouConfigBlob(fromOptions);
+	return blob ? JSON.parse(blob) : {};
+}
+
 /** The OS of the identity these launch options claim, the host's when they
  * claim no user agent. */
 export function launchOs(fromOptions: Record<string, any>): OsName {
-	const blob = camouConfigBlob(fromOptions);
-	return OS_NAMES[getTargetOs(blob ? JSON.parse(blob) : {})];
+	return OS_NAMES[getTargetOs(launchConfig(fromOptions))];
 }
 
 /**
@@ -1810,6 +1817,11 @@ export interface LaunchOptions {
 	 * one recorded with GetICMProfileW on a real machine. Default (undefined or
 	 * false): the browser's own, the host display's as stock Firefox uses. */
 	display_profile?: DisplayProfileOption;
+	/** Draw an identity of a machine that has a webcam, for pages that need one
+	 * and for camera(page). Default (undefined or false): some have one and some
+	 * have none, as real machines do. Grants nothing: a page still has to be
+	 * allowed it. */
+	camera?: boolean;
 	/** Camoucat Pro key (cfp_live_...). Defaults to CAMOUCAT_PRO_KEY, then the
 	 * key `camoucat login` stored. A Pro build is launched with a lease minted
 	 * with it (see the README's "Camoucat Pro"); the lease is released when the
@@ -2198,6 +2210,7 @@ async function buildLaunchOptions(
 		pin_cpu_cores,
 		canvas_noise,
 		display_profile,
+		camera,
 		pro_key,
 		profile,
 		warm_plan,
@@ -2236,6 +2249,11 @@ async function buildLaunchOptions(
 		if (display_profile != null && display_profile !== false) {
 			throw new ValueError(
 				"passthrough=True keeps the display's own colour profile: pass no display_profile.",
+			);
+		}
+		if (camera) {
+			throw new ValueError(
+				"passthrough=True keeps this machine's own cameras: pass no camera.",
 			);
 		}
 		if (profile != null || pool_profile != null) {
@@ -2902,7 +2920,7 @@ async function buildLaunchOptions(
 	// key. An empty enumerateDevices() list is a headless tell; a wrong label
 	// after a grant is a spoof tell.
 	if (!userSetMediaDevices && !hostHardware) {
-		await utilsDeps.setMediaDevicesDefaults(config, salt);
+		await utilsDeps.setMediaDevicesDefaults(config, salt, camera ?? false);
 	}
 
 	// A caller's display ICC profile, which tagged images are converted to
