@@ -22,7 +22,7 @@ const EXECUTABLE = process.env.CAMOUCAT_EXECUTABLE ?? "";
 const CAM_JS = fs.readFileSync(
 	path.join(
 		path.dirname(fileURLToPath(import.meta.url)),
-		"../../../python/camoucat/tests/data/camera_page.js",
+		"../../../python/core/tests/data/camera_page.js",
 	),
 	"utf-8",
 );

@@ -26,7 +26,7 @@ pytestmark = [
     pytest.mark.skipif(bool(EXECUTABLE) and 'camera' not in page_camera._features(EXECUTABLE), reason='the browser has no camera to control'),
     pytest.mark.skipif(not shutil.which('ffmpeg'), reason='needs ffmpeg'),
 ]
-CAM_JS = (Path(__file__).parent / 'data' / 'camera_page.js').read_text(encoding='utf-8')
+CAM_JS = (Path(__file__).parents[2] / 'core' / 'tests' / 'data' / 'camera_page.js').read_text(encoding='utf-8')
 RED, BLUE = (255, 0, 0), (0, 0, 255)
 
 
