@@ -88,3 +88,11 @@ def test_draw_is_deterministic_per_identity(os_name):
     """
     for seed in (1, 7, 99):
         assert draw(os_name, seed=seed) == draw(os_name, seed=seed)
+
+
+def test_every_windows_list_has_the_dialog_font(samples):
+    """"MS Shell Dlg 2" is the computed font of every Windows button, input and select. The browser
+    draws an alias only when the list holds it, so without it form controls come out the wrong size."""
+    for i, fonts in enumerate(samples['windows']):
+        assert 'MS Shell Dlg 2' in fonts, f'windows draw #{i}'
+    assert 'MS Shell Dlg 2' in draw('windows', seed=1, native=True)
