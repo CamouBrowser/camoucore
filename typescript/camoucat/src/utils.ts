@@ -1079,9 +1079,12 @@ export function socks5Host(
  * "exit", the default: the proxy is given names. "doh", behind a SOCKS5 proxy
  * only: the browser, by DoH through the proxy, as a Firefox at the exit
  * resolves its own; it gets HTTPS records, so it sends ECH where that Firefox
- * does, and the proxy is given addresses. Starting HTTP/3 on them also needs
- * the browser half that carries HTTP/3 over SOCKS5, which no released
- * Camoucat has yet. An HTTP proxy is always given names.
+ * does and starts HTTP/3 on the first connection, and the proxy is given
+ * addresses. With "exit" HTTP/3 starts once the origin's Alt-Svc is known.
+ * "exit" is the default because every SOCKS5 proxy can do it: one that
+ * refuses the DoH host leaves "doh" with no resolver, and every page fails.
+ * HTTP/3 needs a proxy that grants UDP ASSOCIATE, and a Camoucat newer than
+ * 159.0-beta.52. An HTTP proxy is always given names.
  */
 export async function applyProxyDns(
 	proxyDns: string | undefined | null,
@@ -1784,9 +1787,9 @@ export interface LaunchOptions {
 	proxy?: ProxyConfig;
 	/**
 	 * Who resolves names behind a SOCKS5 proxy: "exit" (default), the proxy;
-	 * "doh", the browser, by DoH through the proxy. "doh" needs a browser that
-	 * carries HTTP/3 over SOCKS5, which no released Camoucat does yet. See
-	 * docs/proxy-dns.md.
+	 * "doh", the browser, by DoH through the proxy. Both use HTTP/3 where the
+	 * proxy grants UDP ASSOCIATE, in a Camoucat newer than 159.0-beta.52. See
+	 * docs/proxy-dns.md in the browser's repository.
 	 */
 	proxy_dns?: "doh" | "exit";
 	/** Cache previous pages, requests, etc (uses more memory). */

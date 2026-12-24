@@ -4,8 +4,8 @@
  *
  * The proxy does unless the caller picks `proxy_dns: "doh"` behind a SOCKS5
  * proxy: then the browser resolves by DoH through the proxy. The default is
- * "exit" because no released browser yet carries HTTP/3 over SOCKS5, the half
- * that makes "doh" match a Firefox at the exit.
+ * "exit" because a SOCKS5 proxy that refuses the DoH host leaves "doh" with no
+ * resolver, and HTTP/3 works with either.
  */
 import { afterEach, expect, it, vi } from "vitest";
 import { applyProxyDns, PROXY_DOH_PREFS, utilsDeps } from "../src/utils.js";
