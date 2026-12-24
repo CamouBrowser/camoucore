@@ -1610,6 +1610,19 @@ def from_fpgen(fingerprint: Dict[str, Any], ff_version: Optional[str] = None) ->
     return camoucat_data
 
 
+def _is_gpu_condition_key(key: Any) -> bool:
+    return key in ('gpu', 'videoCard') or (
+        isinstance(key, str) and key.startswith(('gpu.', 'videoCard.'))
+    )
+
+
+def _has_gpu_condition(conditions: Dict[str, Any]) -> bool:
+    if any(_is_gpu_condition_key(key) for key in conditions):
+        return True
+    nested = conditions.get('conditions')
+    return isinstance(nested, dict) and any(_is_gpu_condition_key(key) for key in nested)
+
+
 def generate_fingerprint(
     window: Optional[Tuple[int, int]] = None,
     screen: Optional[Screen] = None,
@@ -1634,13 +1647,7 @@ def generate_fingerprint(
     # Reject software rasterizers and the resistFingerprinting "Mozilla" mask
     # by default, matching webgl.sample_webgl_for_screen(), unless the caller
     # explicitly constrains the GPU node.
-    nested = conditions.get('conditions')
-    has_gpu = (
-        'gpu' in conditions
-        or 'videoCard' in conditions
-        or (isinstance(nested, dict) and ('gpu' in nested or 'videoCard' in nested))
-    )
-    if not has_gpu:
+    if not _has_gpu_condition(conditions):
         conditions['gpu'] = _is_usable_gpu
     screen_conditions = screen.as_conditions() if screen is not None else {}
     try:

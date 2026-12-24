@@ -457,17 +457,31 @@ class TestGenerateFingerprintGpuFilter:
         real_generate = real_gen.generate
 
         def spy_generate(*args, **kwargs):
-            seen.append((kwargs.get("gpu"), kwargs.get("conditions")))
+            seen.append(kwargs)
             return real_generate(*args, **kwargs)
 
         monkeypatch.setattr(real_gen, "generate", spy_generate)
         custom = lambda g: isinstance(g, dict) and bool(g.get("renderer"))
         fp.generate_fingerprint(os="windows", gpu=custom)
-        assert seen[-1][0] is custom
+        assert seen[-1].get("gpu") is custom
 
         fp.generate_fingerprint(os="windows", conditions={"gpu": custom})
-        assert seen[-1][0] is None
-        assert seen[-1][1] == {"gpu": custom}
+        assert "gpu" not in seen[-1]
+        assert seen[-1].get("conditions") == {"gpu": custom}
+
+        software_renderer = (
+            "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) "
+            "Direct3D11 vs_5_0 ps_5_0), or similar"
+        )
+        fp.generate_fingerprint(os="windows", **{"gpu.renderer": software_renderer})
+        assert "gpu" not in seen[-1]
+        assert seen[-1].get("gpu.renderer") == software_renderer
+
+        fp.generate_fingerprint(
+            os="windows", conditions={"videoCard.renderer": software_renderer}
+        )
+        assert "gpu" not in seen[-1]
+        assert seen[-1].get("conditions") == {"videoCard.renderer": software_renderer}
 
     def test_drawn_fingerprints_have_hardware_gpu(self):
         from camoucore.camoucat import fingerprints as fp

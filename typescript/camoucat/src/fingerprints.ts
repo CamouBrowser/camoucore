@@ -1906,6 +1906,21 @@ export function fromFpgen(
 	return camoucatData;
 }
 
+function isGpuConditionKey(key: string): boolean {
+	return (
+		key === "gpu" ||
+		key === "videoCard" ||
+		key.startsWith("gpu.") ||
+		key.startsWith("videoCard.")
+	);
+}
+
+function hasGpuCondition(conditions: Record<string, any>): boolean {
+	if (Object.keys(conditions).some(isGpuConditionKey)) return true;
+	const nested = conditions.conditions;
+	return isPlainObject(nested) && Object.keys(nested).some(isGpuConditionKey);
+}
+
 export interface GenerateFingerprintOptions {
 	/** Outer window size [width, height], applied after generation. */
 	window?: readonly [number, number] | null;
@@ -1944,12 +1959,7 @@ export function generateFingerprint({
 	// Reject software rasterizers and the resistFingerprinting "Mozilla" mask
 	// by default, matching webgl.sampleWebglForScreen(), unless the caller
 	// explicitly constrains the GPU node.
-	const nested = conditions.conditions;
-	const hasGpu =
-		"gpu" in conditions ||
-		"videoCard" in conditions ||
-		(isPlainObject(nested) && ("gpu" in nested || "videoCard" in nested));
-	if (!hasGpu) {
+	if (!hasGpuCondition(conditions)) {
 		conditions.gpu = isUsableGpu;
 	}
 	const screenConditions = screen ? screen.asConditions() : {};

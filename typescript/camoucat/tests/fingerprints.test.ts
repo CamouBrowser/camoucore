@@ -974,17 +974,17 @@ describe.skipIf(!MODEL.ok)("fpgen generation (needs the model)", () => {
 
 	it("filters out software renderers and the RFP Mozilla mask by default", () => {
 		const real = Generator.prototype.generate;
-		const seen: unknown[] = [];
+		const seen: Array<Record<string, any>> = [];
 		const spy = vi
 			.spyOn(Generator.prototype, "generate")
 			.mockImplementation(function (this: Generator, ...args: any[]) {
-				seen.push(((args[0] ?? {}) as Record<string, unknown>).gpu);
+				seen.push((args[0] ?? {}) as Record<string, any>);
 				return (real as any).apply(this, args);
 			});
 		try {
 			generateFingerprint({ os: "windows" });
 			expect(seen).toHaveLength(1);
-			const pred = seen[0] as (gpu: unknown) => boolean;
+			const pred = seen[0].gpu as (gpu: unknown) => boolean;
 			expect(typeof pred).toBe("function");
 			expect(
 				pred({
@@ -1016,16 +1016,35 @@ describe.skipIf(!MODEL.ok)("fpgen generation (needs the model)", () => {
 				screen: new Screen({ maxWidth: 1 }),
 			});
 			expect(seen).toHaveLength(2);
-			expect(seen.every((p) => typeof p === "function")).toBe(true);
+			expect(seen.every((opts) => typeof opts.gpu === "function")).toBe(true);
 
 			seen.length = 0;
 			const custom = (g: any) => Boolean(g?.renderer);
 			generateFingerprint({ os: "windows", gpu: custom });
-			expect(seen[0]).toBe(custom);
+			expect(seen[0].gpu).toBe(custom);
 
 			seen.length = 0;
 			generateFingerprint({ os: "windows", conditions: { gpu: custom } });
-			expect(seen[0]).toBeUndefined();
+			expect(seen[0].gpu).toBeUndefined();
+			expect(seen[0].conditions?.gpu).toBe(custom);
+
+			const softwareRenderer =
+				"ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0), or similar";
+			seen.length = 0;
+			generateFingerprint({
+				os: "windows",
+				"gpu.renderer": softwareRenderer,
+			});
+			expect(seen[0].gpu).toBeUndefined();
+			expect(seen[0]["gpu.renderer"]).toBe(softwareRenderer);
+
+			seen.length = 0;
+			generateFingerprint({
+				os: "windows",
+				conditions: { "videoCard.renderer": softwareRenderer },
+			});
+			expect(seen[0].gpu).toBeUndefined();
+			expect(seen[0].conditions?.["videoCard.renderer"]).toBe(softwareRenderer);
 		} finally {
 			spy.mockRestore();
 		}
