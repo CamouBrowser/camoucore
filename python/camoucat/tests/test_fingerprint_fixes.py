@@ -401,3 +401,84 @@ class TestFixHardwareConcurrency:
         c = {"navigator.hardwareConcurrency": 8}
         fp.fix_hardware_concurrency(c)
         assert c["navigator.hardwareConcurrency"] == 8
+
+
+class TestGenerateFingerprintGpuFilter:
+    """generate_fingerprint() must reject software rasterizers and Firefox's
+    resistFingerprinting 'Mozilla' mask, matching webgl.sample_webgl_for_screen()."""
+
+    def test_passes_gpu_filter_rejecting_software_and_rfp_renderers(self, monkeypatch):
+        from camoucore.camoucat import fingerprints as fp
+
+        seen = []
+        real_gen = fp._generator()
+        real_generate = real_gen.generate
+
+        def spy_generate(*args, **kwargs):
+            seen.append(kwargs.get("gpu"))
+            return real_generate(*args, **kwargs)
+
+        monkeypatch.setattr(real_gen, "generate", spy_generate)
+        fp.generate_fingerprint(os="windows")
+        assert len(seen) == 1
+        pred = seen[0]
+        assert callable(pred)
+        assert not pred({"vendor": "Google Inc. (Microsoft)", "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0), or similar"})
+        assert not pred({"vendor": "Mesa", "renderer": "llvmpipe, or similar"})
+        assert not pred({"vendor": "Google Inc.", "renderer": "Google SwiftShader"})
+        assert not pred({"vendor": "Mozilla", "renderer": "Mozilla"})
+        assert not pred(None)
+        assert not pred({})
+        assert pred({"vendor": "Google Inc. (NVIDIA)", "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar"})
+
+    def test_keeps_gpu_filter_on_screen_constraint_fallback(self, monkeypatch):
+        from camoucore.camoucat import fingerprints as fp
+
+        seen = []
+        real_gen = fp._generator()
+        real_generate = real_gen.generate
+
+        def spy_generate(*args, **kwargs):
+            seen.append(kwargs.get("gpu"))
+            return real_generate(*args, **kwargs)
+
+        monkeypatch.setattr(real_gen, "generate", spy_generate)
+        drawn = fp.generate_fingerprint(os="windows", screen=fp.Screen(max_width=1))
+        assert len(seen) == 2
+        assert all(callable(pred) for pred in seen)
+        renderer = (drawn.get("webgl") or {}).get("renderer")
+        assert renderer and not fp.is_software_renderer(renderer) and renderer != "Mozilla"
+
+    def test_respects_caller_gpu_condition(self, monkeypatch):
+        from camoucore.camoucat import fingerprints as fp
+
+        seen = []
+        real_gen = fp._generator()
+        real_generate = real_gen.generate
+
+        def spy_generate(*args, **kwargs):
+            seen.append((kwargs.get("gpu"), kwargs.get("conditions")))
+            return real_generate(*args, **kwargs)
+
+        monkeypatch.setattr(real_gen, "generate", spy_generate)
+        custom = lambda g: isinstance(g, dict) and bool(g.get("renderer"))
+        fp.generate_fingerprint(os="windows", gpu=custom)
+        assert seen[-1][0] is custom
+
+        fp.generate_fingerprint(os="windows", conditions={"gpu": custom})
+        assert seen[-1][0] is None
+        assert seen[-1][1] == {"gpu": custom}
+
+    def test_drawn_fingerprints_have_hardware_gpu(self):
+        from camoucore.camoucat import fingerprints as fp
+
+        for os_name in ("windows", "linux", "macos"):
+            for _ in range(30):
+                drawn = fp.generate_fingerprint(os=os_name)
+                gpu_renderer = (drawn.get("gpu") or {}).get("renderer")
+                webgl_renderer = (drawn.get("webgl") or {}).get("renderer")
+                for renderer in (gpu_renderer, webgl_renderer):
+                    assert renderer
+                    assert not fp.is_software_renderer(renderer), (os_name, renderer)
+                    assert renderer != "Mozilla", (os_name, renderer)
+
