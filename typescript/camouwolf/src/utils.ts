@@ -749,10 +749,6 @@ export function resolveVersion(executablePath?: string | null): string {
 }
 
 /**
- * What the build claims to be: "chromium" for the public build, "chrome" for
- * one built with Chrome emulation (version.json's `product`).
- */
-/**
  * The browser interface of the build about to launch: its version.json's
  * `interface`, which an install records from its release's manifest. A build
  * that states none is interface 1, as a release from before manifests is.
@@ -765,6 +761,10 @@ export function browserInterface(executablePath: string): number {
 	);
 }
 
+/**
+ * What the build claims to be: "chromium" for the public build, "chrome" for
+ * one built with Chrome emulation (version.json's `product`).
+ */
 export function buildProduct(executablePath: string): string {
 	const versionFile = buildFile(executablePath, "version.json");
 	if (!fs.existsSync(versionFile)) return "chromium";
