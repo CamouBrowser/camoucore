@@ -19,8 +19,9 @@ MAC = {"navigator.userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:
        "screen.width": 1512, "screen.height": 982}
 
 
-def launch(monkeypatch, config):
+def launch(monkeypatch, config, version="158.0-beta.41"):
     launched = {}
+    monkeypatch.setattr(utils, "resolve_verstr", lambda path: version)
     monkeypatch.setattr(utils, "get_env_vars", lambda config_map, *args, **kwargs: launched.update(config_map) or {})
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -71,3 +72,14 @@ def test_drawn_mac_colour_depth_is_30(monkeypatch, isolated_launch_dependencies)
     assert launched["screen.colorDepth"] == 30
     assert launched["screen.pixelDepth"] == 30
     assert not incoherent(messages), messages
+
+
+def test_caller_user_agent_of_another_firefox_is_kept_and_warned(monkeypatch, isolated_launch_dependencies):  # noqa: F811
+    # The user agent says one Firefox, and every feature a page tests for says
+    # the one that runs (daijro/camoucat#1170).
+    config = {**MAC, "screen.colorDepth": 30}
+    launched, messages = launch(monkeypatch, config, "159.0-beta.52")
+    assert launched["navigator.userAgent"] == MAC["navigator.userAgent"]
+    (message,) = incoherent(messages)
+    assert "navigator.userAgent" in message and "Firefox 158" in message and "Firefox 159" in message
+    assert not incoherent(launch(monkeypatch, config, "158.0-beta.41")[1])

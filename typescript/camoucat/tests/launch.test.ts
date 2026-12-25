@@ -1996,6 +1996,18 @@ describe("test_caller_config_kept", () => {
 		expect(gpu.warned).toBe(true);
 	});
 
+	it("keeps a user agent of another Firefox and warns", async () => {
+		// The user agent says one Firefox, and every feature a page tests for
+		// says the one that runs (daijro/camoucat#1170).
+		const ua = MAC_UA.replaceAll("152", "161");
+		const kept = await launchMac(
+			{ ...MAC, "navigator.userAgent": ua, "screen.colorDepth": 30 },
+			"navigator.userAgent",
+		);
+		expect(kept.config["navigator.userAgent"]).toBe(ua);
+		expect(kept.warned).toBe(true);
+	});
+
 	it("is silent when the caller's values are coherent", async () => {
 		const kept = await launchMac(
 			{

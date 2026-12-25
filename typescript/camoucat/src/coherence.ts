@@ -421,6 +421,24 @@ function repairWindowChrome(config: Config, _targetOs: string): void {
 	);
 }
 
+function checkFirefoxVersion(config: Config, _targetOs: string): string | null {
+	const major = firefoxMajor();
+	const claimed = /Firefox\/(\d+)/.exec(
+		pyTruthy(config["navigator.userAgent"])
+			? pyStr(config["navigator.userAgent"])
+			: "",
+	);
+	if (major === null || !claimed || Number(claimed[1]) === major) return null;
+	return `the user agent claims Firefox ${claimed[1]}, and the browser behaves as Firefox ${major}`;
+}
+
+function repairFirefoxVersion(config: Config, _targetOs: string): void {
+	config["navigator.userAgent"] = config["navigator.userAgent"].replace(
+		/(Firefox\/|rv:)\d+\./g,
+		`$1${firefoxMajor()}.`,
+	);
+}
+
 function checkArchAgreement(config: Config, _targetOs: string): string | null {
 	const str = (key: string) =>
 		pyTruthy(config[key]) ? pyStr(config[key]) : "";
@@ -735,6 +753,11 @@ export const RULES: readonly Rule[] = [
 	{ name: "screen-shape", check: checkScreenShape, repair: null },
 	{ name: "avail-bounds", check: checkAvailBounds, repair: repairAvailBounds },
 	{ name: "arch-agreement", check: checkArchAgreement, repair: null },
+	{
+		name: "firefox-version",
+		check: checkFirefoxVersion,
+		repair: repairFirefoxVersion,
+	},
 	{ name: "cpu-matches-hardware", check: checkCpu, repair: repairCpu },
 ];
 
