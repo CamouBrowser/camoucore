@@ -24,7 +24,7 @@ import rich_click as click
 
 from ..download import console, rprint
 from ..exceptions import GpuDisplayError
-from ..fpgen_model import ensure_fpgen_model
+from ..browserforge_model import ensure_browserforge_data
 from ..geolocation import (
     ALLOW_GEOIP,
     GEOIP_DIR,
@@ -125,6 +125,8 @@ class Cli:
         test_config: Optional[Dict[str, Any]] = None,
         fetch_default_addons: Optional[Callable[[], Any]] = None,
         defaults_file: Optional[Path] = None,
+        fetch_named: Optional[Dict[str, Callable[[Optional[str]], None]]] = None,
+        extra_commands: Optional[Callable[[click.Group], None]] = None,
     ) -> None:
         self.pkgman = pkgman
         self.product = pkgman.product
@@ -145,6 +147,14 @@ class Cli:
         self.test_config = test_config
         # Installs the default addons, for a launcher whose browser bundle lacks them.
         self.fetch_default_addons = fetch_default_addons
+        # Builds `fetch <name> [version]` installs from somewhere of the
+        # launcher's own rather than its repositories: each installs that
+        # version, or the newest with None, and makes it the active build.
+        # A plain `fetch` follows the one whose channel (`<name>/stable`) the
+        # user chose that way.
+        self.fetch_named = dict(fetch_named or {})
+        # Adds the launcher's own commands to its group.
+        self.extra_commands = extra_commands
         self.group = self._build()
 
     # ----------------------------------------------------------------------
@@ -264,16 +274,27 @@ class Cli:
             return False
         return True
 
-    def fetch(self, version: Optional[str]) -> None:
+    def fetch(self, version: Optional[str], named_version: Optional[str] = None) -> None:
         """
-        What `fetch` does: the browser, then the GeoIP database, the fpgen
+        What `fetch` does: the browser, then the GeoIP database, the BrowserForge
         model and any default addons
         """
         self.multiversion.remove_incompatible_data()
-        self.fetch_public(self.multiversion.load_config(), version)
+        config = self.multiversion.load_config()
+        channel = next((n for n in self.fetch_named if config.get("channel") == f"{n}/stable"), None)
+        if version in self.fetch_named:
+            self.fetch_named[version](named_version)
+        elif named_version:
+            raise click.UsageError(
+                f"Only `{self.product.name} fetch {' | '.join(self.fetch_named) or '<name>'}` takes a second argument."
+            )
+        elif not version and channel:
+            self.fetch_named[channel](config.get("pinned"))
+        else:
+            self.fetch_public(config, version)
         if ALLOW_GEOIP:
             download_mmdb()
-        ensure_fpgen_model()
+        ensure_browserforge_data()
         if self.fetch_default_addons:
             # The default addons are not part of this browser's bundle: each is
             # downloaded from the release pinned in the launcher's data, and
@@ -607,8 +628,9 @@ class Cli:
 
         @cli.command(name="fetch")
         @click.argument("version", default=None, required=False)
+        @click.argument("named_version", default=None, required=False)
         @doc
-        def fetch(version):
+        def fetch(version, named_version):
             """
             Install the active version, or a specific version
 
@@ -617,7 +639,7 @@ class Cli:
               {name} fetch                         # install active version
               {name} fetch official/{example}  # install specific version
             """
-            cli_self.fetch(version)
+            cli_self.fetch(version, named_version)
 
         @cli.command(name="set")
         @click.argument("specifier", required=False)
@@ -748,6 +770,8 @@ class Cli:
                 """
                 click.echo(write_user_defaults(product, cli_self.defaults_file))
 
+        if self.extra_commands:
+            self.extra_commands(cli)
         return cli
 
     def set_cmd(self, specifier: Optional[str], geoip: bool, paired: bool) -> None:
@@ -794,6 +818,15 @@ class Cli:
             else:
                 rprint(f"Invalid specifier '{specifier}'.", fg="red")
                 rprint("Use: version-build, repo/channel, or repo/channel/version-build", fg="yellow")
+                return
+
+            if repo_name in self.fetch_named and len(parts) == 3 and ctype == "stable":
+                # Its builds come from `fetch <repo_name>`, not a synced repository:
+                # only an installed one can be pinned.
+                inst = self.find_installed(f"{repo_name}/{spec}")
+                if inst is None:
+                    fail(f"{self.product.title} {repo_name} {spec} is not installed. Run `{name} fetch {repo_name} {spec}`.")
+                self.set_pinned(repo_name, "stable", {"version": inst.version.version, "build": inst.version.build}, inst)
                 return
 
             if not self.ensure_synced():
@@ -1116,7 +1149,7 @@ class VersionInfo:
         """
         self._header("Python Packages")
         self._pkg(self.cli.product.title, "camoucore")
-        self._pkg("fpgen", "fpgen")
+        self._pkg("BrowserForge", "browserforge")
         self._pkg("Playwright", "playwright")
 
     def browser(self):

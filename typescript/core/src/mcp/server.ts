@@ -792,8 +792,8 @@ export function createServer(
 		const seen = [...session.passwords].filter(
 			(value) => !secrets.contains(value),
 		);
-		if (secrets.empty && !seen.length) return found;
-		const secretText = secrets.empty ? undefined : secrets.textPattern();
+		const secretText = secrets.textPattern();
+		if (!secretText && !seen.length) return found;
 		const seenField = seen.length ? anyOf(seen) : undefined;
 		const seenLong = seen.filter((value) => value.length >= MIN_LENGTH);
 		const seenText = seenLong.length ? anyOf(seenLong) : undefined;

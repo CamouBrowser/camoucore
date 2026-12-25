@@ -170,26 +170,77 @@ export function pyRound(x: number): number {
 	return floor % 2 === 0 ? floor : floor + 1;
 }
 
+/** A JSON number literal as json.loads types it. */
+function pyJsonNumber(src: string): number | bigint | PyFloat {
+	const value = Number(src);
+	if (!/[.eE]/.test(src)) {
+		return Number.isSafeInteger(value) ? value : BigInt(src);
+	}
+	return Number.isInteger(value) ? new PyFloat(value) : value;
+}
+
+/** Whether JSON.parse hands its reviver a number's source text (Node 21 and later). */
+const REVIVER_HAS_SOURCE = (() => {
+	let has = false;
+	JSON.parse("1", ((_key: string, value: unknown, context?: any) => {
+		has = context?.source === "1";
+		return value;
+	}) as any);
+	return has;
+})();
+
+/** A string, whole, or a number: what is inside a string is never a number. */
+const STRING_OR_NUMBER =
+	/"[^"\\]*(?:\\.[^"\\]*)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+
+/**
+ * {@link parsePyJson} where the reviver gets no source text (Node 20): the
+ * numbers a JS number would lose the type or digits of travel as tagged strings.
+ * Exported for the tests, which hold it to the other path.
+ */
+export function parsePyJsonTagged(text: string): any {
+	// The text as it is has to be valid: tagging could turn `01` into `0"1"`.
+	const plain = JSON.parse(text);
+	// The tag must not start any string of the document, escaped or not.
+	let tag = "py-number:";
+	while (hasString(plain, tag)) tag = `_${tag}`;
+	let tagged = false;
+	const marked = text.replace(STRING_OR_NUMBER, (token) => {
+		if (token[0] === '"' || typeof pyJsonNumber(token) === "number")
+			return token;
+		tagged = true;
+		return `"${tag}${token}"`;
+	});
+	if (!tagged) return plain;
+	return JSON.parse(marked, (_key, value) =>
+		typeof value === "string" && value.startsWith(tag)
+			? pyJsonNumber(value.slice(tag.length))
+			: value,
+	);
+}
+
+/** Whether any string value under `value` starts with `prefix`. */
+function hasString(value: unknown, prefix: string): boolean {
+	if (typeof value === "string") return value.startsWith(prefix);
+	if (value === null || typeof value !== "object") return false;
+	return Object.values(value).some((item) => hasString(item, prefix));
+}
+
 /**
  * JSON.parse that keeps what Python's json.loads would: `1.0` stays a float
  * (a {@link PyFloat} when integral) and an integer beyond 2**53 stays exact
  * (a bigint).
  */
 export function parsePyJson(text: string): any {
-	return JSON.parse(text, function (
-		this: any,
+	if (!REVIVER_HAS_SOURCE) return parsePyJsonTagged(text);
+	return JSON.parse(text, ((
 		_key: string,
-		value: any,
+		value: unknown,
 		context?: { source?: string },
-	) {
-		if (typeof value !== "number" || !context?.source) return value;
-		const src = context.source;
-		const isFloat = /[.eE]/.test(src);
-		if (!isFloat) {
-			return Number.isSafeInteger(value) ? value : BigInt(src);
-		}
-		return Number.isSafeInteger(value) ? new PyFloat(value) : value;
-	} as any);
+	) =>
+		typeof value === "number" && context?.source
+			? pyJsonNumber(context.source)
+			: value) as any);
 }
 
 /** type(value).__name__ for a JSON-ish value. */

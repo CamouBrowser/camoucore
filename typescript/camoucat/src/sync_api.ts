@@ -9,13 +9,13 @@
  * launch lock (async_api), and virtual-display teardown.
  */
 
-import { ensureModel } from "fpgen-js";
 import {
 	type Browser,
 	type BrowserContext,
 	type BrowserType,
 	firefox,
 } from "playwright-core";
+import { ensureModel } from "../../core/src/browserforge-model.js";
 import * as cpuAffinity from "../../core/src/cpu_affinity.js";
 import {
 	type ProxyConfig,
@@ -26,8 +26,18 @@ import { SELECTOR } from "../../core/src/locales.js";
 import type { VirtualDisplay } from "../../core/src/virtdisplay.js";
 import { attach } from "./_humanize_playwright.js";
 import { attachDriverDefaults } from "./driver_defaults.js";
+import { ValueError } from "./exceptions.js";
 import { generateContextFingerprint } from "./fingerprints.js";
+import { GpuDisplay } from "./gpudisplay.js";
 import { normalize } from "./humanize.js";
+import { mark as markCamera } from "./page_camera.js";
+import {
+	attachLease,
+	claim,
+	launchFailed,
+	observe,
+	type ProSession,
+} from "./pro.js";
 import {
 	applyNoViewport,
 	attachDesktopOnlyWarning,
@@ -42,6 +52,7 @@ import {
 	type Headless,
 	hostIdentity,
 	type LaunchOptions,
+	launchConfig,
 	launchOptions,
 	launchOs,
 	pinnedCoreCount,
@@ -80,9 +91,12 @@ export interface NewBrowserOptions
  * spawned, is torn down with it.
  */
 export async function Camoucat(
-	options: NewBrowserOptions & { persistent_context: true },
-): Promise<BrowserContext>;
-export async function Camoucat(options?: NewBrowserOptions): Promise<Browser>;
+	options: NewBrowserOptions &
+		({ persistent_context: true } | { profile: string }),
+): Promise<BrowserContext & { pro?: ProSession }>;
+export async function Camoucat(
+	options?: NewBrowserOptions,
+): Promise<Browser & { pro?: ProSession }>;
 export async function Camoucat(
 	options: NewBrowserOptions = {},
 ): Promise<Browser | BrowserContext> {
@@ -98,12 +112,13 @@ export async function Camoucat(
  */
 export async function NewBrowser(
 	playwright: BrowserType,
-	options: NewBrowserOptions & { persistent_context: true },
-): Promise<BrowserContext>;
+	options: NewBrowserOptions &
+		({ persistent_context: true } | { profile: string }),
+): Promise<BrowserContext & { pro?: ProSession }>;
 export async function NewBrowser(
 	playwright: BrowserType,
 	options?: NewBrowserOptions,
-): Promise<Browser>;
+): Promise<Browser & { pro?: ProSession }>;
 export async function NewBrowser(
 	playwright: BrowserType,
 	{
@@ -125,16 +140,20 @@ export async function NewBrowser(
 
 	let fromOptions = from_options;
 	// Options the caller built leave its contexts to the caller
-	// (hostIdentity).
+	// (hostIdentity), and a passthrough browser's contexts claim nothing.
+	// Only a launch built here is known to be passthrough: options the caller
+	// built are theirs, and their contexts are left to them.
+	const passthrough =
+		Boolean(kwargs.passthrough) &&
+		!(from_options && Object.keys(from_options).length);
 	let canvasNoise: boolean | undefined = false;
+	let lease: Awaited<ReturnType<typeof claim>> = null;
 	try {
 		if (!fromOptions || !Object.keys(fromOptions).length) {
-			canvasNoise = kwargs.canvas_noise ?? undefined;
-			// Opt-in (2026-09-17). Pinning keeps the identity's core count by
-			// constraining the browser to that many cores; it costs real CPU,
-			// needs a launch lock, and does nothing on macOS. Off, the host's own
-			// snapped count is reported, so reported and measurable still agree.
-			kwargs.pin_cpu_cores ??= false;
+			canvasNoise = passthrough ? false : (kwargs.canvas_noise ?? undefined);
+			// headless: "virtual-gpu" draws on this machine's GPU, so a Pro lease
+			// asks for no farm GPU unless the caller said otherwise.
+			if (virtualDisplay instanceof GpuDisplay) kwargs.farm_gpu ??= false;
 			fromOptions = await launchOptions({
 				...kwargs,
 				headless: headlessBool,
@@ -142,6 +161,7 @@ export async function NewBrowser(
 			});
 		}
 		warnIfVirtualDisplayDeprecated(virtualDisplay, fromOptions.executablePath);
+		lease = await claim(fromOptions, virtualDisplay);
 	} catch (error) {
 		// A failed launch must not leave the display behind.
 		virtualDisplay?.kill();
@@ -155,7 +175,10 @@ export async function NewBrowser(
 	// Pin the driver (and so the browser it is about to spawn) to as many cores
 	// as the identity reports, so measurable parallelism matches
 	// navigator.hardwareConcurrency; the driver gets its cores back afterwards.
-	const pinTo = pinnedCoreCount(fromOptions);
+	// On unless the caller turned it off: it costs the browser the host's other
+	// cores and a launch lock, and does nothing on macOS, which cannot pin.
+	const pinTo =
+		kwargs.pin_cpu_cores === false ? null : pinnedCoreCount(fromOptions);
 	const launch = async () =>
 		attach(
 			await launchWith(
@@ -165,6 +188,8 @@ export async function NewBrowser(
 				noViewportDefault,
 				virtualDisplay,
 				canvasNoise,
+				lease,
+				passthrough,
 			),
 			kwargs.humanize,
 			launchOs(fromOptions as Record<string, any>),
@@ -187,6 +212,7 @@ export async function NewBrowser(
 		});
 	} catch (error) {
 		virtualDisplay?.kill();
+		await launchFailed(lease, error);
 		throw error;
 	}
 }
@@ -198,10 +224,13 @@ async function launchWith(
 	noViewportDefault: boolean,
 	virtualDisplay: VirtualDisplay | null,
 	canvasNoise: boolean | undefined,
+	lease: Awaited<ReturnType<typeof claim>>,
+	passthrough = false,
 ): Promise<Browser | BrowserContext> {
 	// Persistent context. Python passes user_data_dir inside the options; the
 	// JS API takes it positionally. A user_data_dir alone also selects it.
 	const userDataDir = fromOptions.user_data_dir ?? fromOptions.userDataDir;
+	// A Pro profile runs in its own user-data directory.
 	if (persistentContext || userDataDir !== undefined) {
 		let options: Record<string, any> = { ...fromOptions };
 		delete options.user_data_dir;
@@ -224,13 +253,17 @@ async function launchWith(
 			options,
 		);
 		attachDriverDefaults(context);
+		markCamera(context, fromOptions, launchConfig(fromOptions));
+		if (lease) attachLease(lease, context, "close");
+		await observe(lease, context);
 		return attachVirtualDisplay(context, virtualDisplay);
 	}
 
 	// Browser
-	const identity = await hostIdentity(fromOptions, canvasNoise);
+	const identity = hostIdentity(fromOptions, canvasNoise);
 	const browser = await playwright.launch(fromOptions);
 	attachSocks5Auth(browser);
+	if (lease) attachLease(lease, browser, "disconnected");
 	if (!fromOptions.proxy) attachSharedTrafficWarning(browser);
 	if (noViewportDefault) {
 		attachNoViewportDefault(browser);
@@ -238,7 +271,9 @@ async function launchWith(
 	attachStockMediaDefaults(browser);
 	attachDesktopOnlyWarning(browser);
 	attachDriverDefaults(browser);
+	markCamera(browser, fromOptions, launchConfig(fromOptions));
 	(browser as any)._camoucatHostIdentity = identity;
+	(browser as any)._camoucatPassthrough = passthrough;
 	return attachVirtualDisplay(browser, virtualDisplay);
 }
 
@@ -279,6 +314,24 @@ export async function NewContext(
 		...contextOptions
 	}: NewContextOptions = {},
 ): Promise<BrowserContext> {
+	// A passthrough browser presents this machine, so its contexts claim
+	// nothing: no identity, and no exit lookup for a proxy.
+	if ((browser as any)._camoucatPassthrough === true) {
+		const identity = Object.entries({ preset, os, ff_version, webrtc_ip })
+			.filter(([, value]) => value != null)
+			.map(([name]) => name);
+		if (identity.length) {
+			throw new ValueError(
+				"This browser was launched with passthrough: true, so its contexts present this machine: " +
+					`pass no ${identity.join(", ")}.`,
+			);
+		}
+		const opts: Record<string, any> = { ...contextOptions };
+		if (proxy) opts.proxy = proxy;
+		if (geolocation) opts.geolocation = geolocation;
+		attachSocks5Auth(browser);
+		return browser.newContext(opts);
+	}
 	// Python's fpgen loads its model on import; here it is fetched on first use.
 	// launchOptions() awaits it, but a browser from connect() or a custom
 	// executable never went through launchOptions().
@@ -313,13 +366,13 @@ export async function NewContext(
 			).asString;
 	}
 
-	const [contextOs, webglConfig] = contextIdentity(browser, os, preset);
+	const [contextOs, nativeGpu] = contextIdentity(browser, os, preset);
 	const fp = generateContextFingerprint({
 		preset: preset as any,
 		os: contextOs,
 		ff_version: ffVersion,
 		webrtc_ip: webrtcIp,
-		webgl_config: webglConfig,
+		native_gpu: nativeGpu,
 	});
 
 	// Merge the generated context options with user overrides (user wins). They

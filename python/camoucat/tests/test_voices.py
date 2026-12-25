@@ -54,15 +54,13 @@ def test_macos_system_voice_is_default():
 
 
 @pytest.mark.parametrize("seed", range(40))
-def test_linux_voices_follow_the_font_release(seed):
-    # One machine runs one Ubuntu release: its voices and its fonts are that
-    # release's, never a mix. 24.04 lists 13362 speech-dispatcher voices and
-    # 26.04 lists 14805 (measured on each release's default install).
+def test_linux_voices_are_one_releases(seed):
+    # One machine runs one Ubuntu release, and its voices are that release's:
+    # 24.04 lists 13362 speech-dispatcher voices and 26.04 lists 14805
+    # (measured on each release's default install).
     import camoucore.camoucat.fingerprints as fp
 
     release = fp._pick_release("lin", fp._rng(seed))["id"]
-    base = next(b for b in fp._load_font_bases()["lin"] if b["id"] == release)
-    assert set(base["fonts"]) <= set(fp._generate_random_font_subset("linux", seed=seed))
     count = len(_generate_random_voice_subset("linux", seed=seed))
     assert count == {"ubuntu2404": 13362, "ubuntu2604": 14805}[release]
 

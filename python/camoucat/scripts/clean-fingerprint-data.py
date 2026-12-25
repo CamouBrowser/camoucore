@@ -12,8 +12,8 @@ What it covers:
 
   fingerprint-presets.json, fingerprint-presets-v150.json
       Each preset is converted the way a launch converts it and checked, and
-      its GPU must be one fpgen has seen Firefox report on that OS: WebGL
-      parameters come from fpgen, and a GPU it has never seen has none. A row
+      its GPU must be one BrowserForge has seen Firefox report on that OS: WebGL
+      parameters come from BrowserForge, and a GPU it has never seen has none. A row
       that fails is dropped rather than repaired: repairing would write an
       invented value ("what core count does a 2-core Apple M1 really have?")
       into a file whose entire purpose is being real.
@@ -43,12 +43,18 @@ PRESET_FILES = (
     SRC / 'fingerprint-presets-v150.json',
 )
 OS_KEY = {'macos': 'mac', 'windows': 'win', 'linux': 'lin'}
-# The Firefox version only decides the UA rewrite, which no rule reads.
+# The Firefox the presets are checked for: it decides the UA rewrite, and which GPU strings
+# (ANGLE Metal on macOS from 160) the GPU rules accept.
 FF_VERSION = '152'
 
 
 def preset_violations(preset, os_name):
     """What this preset breaks, as a launch would see it."""
+    with coherence.firefox_release(FF_VERSION):
+        return _violations(preset, os_name)
+
+
+def _violations(preset, os_name):
     try:
         config = from_preset(preset, FF_VERSION)
     except Exception as exc:  # a row too malformed to convert is itself a defect
@@ -57,7 +63,7 @@ def preset_violations(preset, os_name):
     gpu = (preset.get('webgl', {}).get('unmaskedVendor'), preset.get('webgl', {}).get('unmaskedRenderer'))
     if gpu not in firefox_gpus(os_name):
         violations.append(coherence.Violation(
-            'gpu-without-webgl-data', f'fpgen has never seen Firefox on {os_name} report {gpu[1]!r}'))
+            'gpu-without-webgl-data', f'BrowserForge has never seen Firefox on {os_name} report {gpu[1]!r}'))
     return violations
 
 

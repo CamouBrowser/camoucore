@@ -7,7 +7,7 @@
 import { localData } from "../../core/src/data.js";
 import {
 	dataFileLoader,
-	useFpgenModelDir,
+	useBrowserForgeDataDir,
 } from "../../core/src/launcher/paths.js";
 import { PRODUCT } from "./product.js";
 
@@ -33,12 +33,13 @@ export const DATA_FILES: readonly string[] = [
 	"fingerprint-presets.json",
 	"fingerprint-presets-v150.json",
 	"font-bases.json",
-	"font-groups.json",
+	"font-lists.json",
 	"fonts.json",
 	"fpgen.yml",
 	"headless-desktop.json",
 	"launcher-constants.json",
 	"media-devices.json",
+	"pro-release-public-keys.json",
 	"repos.yml",
 	"voice-manifests.json",
 	"voice-uris.json",
@@ -92,7 +93,7 @@ export const HEADLESS_DESKTOP: Readonly<{
 	lin: { prefs: Record<string, string | number | boolean> };
 }> = loadDataFile("headless-desktop.json");
 
-useFpgenModelDir(PRODUCT);
+useBrowserForgeDataDir(PRODUCT);
 
 export { OS_ARCH_MATRIX } from "../../core/src/launcher/pkgman.js";
 

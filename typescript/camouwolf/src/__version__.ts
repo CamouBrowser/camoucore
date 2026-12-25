@@ -10,7 +10,9 @@ export class CONSTRAINTS {
 	 * The minimum and maximum supported versions of the Camouwolf browser.
 	 */
 	static readonly MIN_VERSION: string = "alpha.1";
-	static readonly MAX_VERSION: string = "1";
+	// Exclusive. Stable builds are numbered 1, 2, 3 and so on, so the bound sits far
+	// above them; INTERFACE below says which browsers this library can drive.
+	static readonly MAX_VERSION: string = "1000";
 
 	/**
 	 * [playwrightVersion, browserBuild]: from that Playwright on, the browser must
@@ -35,4 +37,4 @@ export class CONSTRAINTS {
 
 /** Version of this launcher library. Kept in step with package.json and
  *  pythonlib's pyproject.toml. */
-export const LIBRARY_VERSION = "0.8.3";
+export const LIBRARY_VERSION = "0.9.4";

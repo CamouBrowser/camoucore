@@ -28,7 +28,10 @@ dpr 2, "Apple M1, or similar" -- the machine is an M4, and Firefox generalises
 the renderer string itself).
 """
 
-from typing import AbstractSet, Any, Dict, List, Optional, Tuple
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
+from typing import AbstractSet, Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 from camoucore.launcher.coherence import (  # noqa: F401 -- part of this module's API
     CSS_GEOMETRY_KEYS,
@@ -96,13 +99,61 @@ BROWSER_CHROME_HEIGHT = 86
 
 # GPU strings that are not possible on macOS. Firefox 152 renders WebGL on a Mac
 # through CGL, not ANGLE: its SanitizeRenderer has no ANGLE-on-Metal branch
-# (Bug 2046027 added one after 152).
+# (Bug 2046027 added one after 152). From ANGLE_METAL_FROM on, a Mac reports
+# ANGLE on Metal instead ("ANGLE (Apple, ANGLE Metal Renderer: Apple M1), or
+# similar"): no BrowserForge record of Firefox 153-159 on a Mac names ANGLE, and
+# every record of 160 on does.
 #
 # Every other string a Mac reports is a bucket, not a device. SanitizeRenderer
 # maps an Intel Mac's UHD 630 or Iris Plus 655 to "Intel(R) HD Graphics 400" and
 # a Radeon Pro 5300M to "Radeon R9 200 Series" (Firefox's TestCiMac and
 # TestMacAmd cases), so neither belongs here.
 _NOT_A_MAC_GPU = ('ANGLE', 'llvmpipe')
+ANGLE_METAL_FROM = 160
+
+# The major version of the Firefox an identity is drawn for, while a launch draws
+# it (firefox_release). GPU strings depend on it (ANGLE_METAL_FROM), so the GPUs
+# offered and the rules that check them both read it. None: no build is known,
+# and the rules are Firefox 152's.
+_FIREFOX_MAJOR: ContextVar[Optional[int]] = ContextVar('camoucat_firefox_major', default=None)
+
+
+def firefox_major() -> Optional[int]:
+    """The major version of the Firefox being drawn for, if a launch has said."""
+    return _FIREFOX_MAJOR.get()
+
+
+def set_firefox_major(version: Union[int, str, None]) -> None:
+    """Name the Firefox being drawn for, inside a scoped_firefox_release call."""
+    major = str(version or '').split('.', 1)[0]
+    _FIREFOX_MAJOR.set(int(major) if major.isdigit() else None)
+
+
+@contextmanager
+def firefox_release(version: Union[int, str, None]) -> Iterator[None]:
+    """Draw and check GPUs for this Firefox version inside the block."""
+    token = _FIREFOX_MAJOR.set(None)
+    try:
+        set_firefox_major(version)
+        yield
+    finally:
+        _FIREFOX_MAJOR.reset(token)
+
+
+def scoped_firefox_release(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Keep a set_firefox_major() call inside `func` from outliving it."""
+    @wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        with firefox_release(None):
+            return func(*args, **kwargs)
+    return wrapper
+
+
+def gpu_versions(major: Optional[int]) -> Tuple[Optional[int], Optional[int]]:
+    """The Firefox majors whose GPU strings a build of `major` reports alike."""
+    if major is None:
+        return None, None
+    return (None, ANGLE_METAL_FROM - 1) if major < ANGLE_METAL_FROM else (ANGLE_METAL_FROM, None)
 
 # navigator.hardwareConcurrency on an Intel Mac. Firefox reports the physical
 # count where kern.tcsm_available is set (CPUs that need the MDS workaround) and
@@ -157,6 +208,9 @@ def gpu_fits_os(renderer: Optional[str], target_os: str) -> bool:
     if not renderer:
         return True
     if target_os == 'mac':
+        major = _FIREFOX_MAJOR.get()
+        if major is not None and major >= ANGLE_METAL_FROM:
+            return 'ANGLE Metal Renderer' in renderer
         return not any(bad in renderer for bad in _NOT_A_MAC_GPU)
     if target_os == 'win':
         return renderer.startswith('ANGLE')

@@ -37,6 +37,12 @@ ipv6_elsewhere: >-
 block_webgl: >-
     Disabling WebGL is not recommended. Many WAFs will check if WebGL is enabled.
 
+headless_gpu_not_named: >-
+    This host has {count} GPUs and none is the one it booted on, so {title} cannot tell which to draw with and this
+    headless browser draws canvas and WebGL in SOFTWARE: slower, and a page sees a machine with no GPU.
+    Name a GPU with `gpu=` or {env_var} (its PCI address is the stable choice), or pass gpu='software'
+    to keep software rendering without this warning. The GPUs:
+
 gpu_software_rendering: >-
     The browser on the headless="virtual-gpu" display never rendered on the GPU, so it
     renders canvas and WebGL in software, which a page can tell from the GPU the

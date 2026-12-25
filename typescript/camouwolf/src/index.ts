@@ -28,9 +28,16 @@ export {
 	listInstalled,
 	printTree,
 } from "./multiversion.js";
+export { Camera, camera } from "./page_camera.js";
 export { INSTALL_DIR, OS_NAME } from "./paths.js";
 export { CamouwolfFetcher, installedVerStr, RepoConfig } from "./pkgman.js";
 export { PRODUCT } from "./product.js";
+/**
+ * NewBrowser takes `passthrough: true`: Camouwolf launches as this machine, with
+ * no fingerprint injected. The MCP server opens a passthrough session only on a
+ * launcher that says so (core/src/mcp/server.ts, Launcher.PASSTHROUGH).
+ */
+export const PASSTHROUGH = true;
 export { type LaunchServerOptions, launchServer } from "./server.js";
 export {
 	Camouwolf,

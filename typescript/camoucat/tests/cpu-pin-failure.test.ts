@@ -48,3 +48,30 @@ it.runIf(process.platform === "linux")(
 		expect(leaks[0].message).toContain("pinned to the 2 CPU cores");
 	},
 );
+
+it.runIf(process.platform === "linux")(
+	"does not pin when the caller turns it off",
+	async () => {
+		const playwright = {
+			launch: async () => {
+				throw new Boom();
+			},
+		} as unknown as BrowserType;
+		const { error, warnings } = await recordWarnings(() =>
+			NewBrowser(playwright, {
+				pin_cpu_cores: false,
+				from_options: {
+					env: {
+						CAMOU_CONFIG_1: JSON.stringify({
+							"navigator.hardwareConcurrency": 2,
+						}),
+					},
+				},
+			}),
+		);
+		expect(error).toBeInstanceOf(Boom);
+		expect(warnings.filter((w) => w.category === "LeakWarning")).toHaveLength(
+			0,
+		);
+	},
+);

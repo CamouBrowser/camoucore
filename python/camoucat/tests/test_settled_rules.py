@@ -35,3 +35,15 @@ def test_a_spoofed_window_gets_no_viewport():
 
     assert callable(utils.spoofs_window_dimensions)
     assert callable(utils.attach_no_viewport_default)
+
+
+def test_the_core_count_is_the_draw_s_on_any_host(monkeypatch):
+    # identity-cores-are-drawn: not the host's, which every identity on it shared.
+    from camoucore import cpu_affinity
+    from camoucore.camoucat import fingerprints
+
+    monkeypatch.setattr(cpu_affinity, 'supported', lambda: False)
+    monkeypatch.setattr(fingerprints, 'host_cpu_count', lambda: 36)
+    config = {'navigator.hardwareConcurrency': 10}
+    fingerprints.fix_hardware_concurrency(config)
+    assert config['navigator.hardwareConcurrency'] == 10

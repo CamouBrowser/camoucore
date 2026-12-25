@@ -1,25 +1,23 @@
 /**
  * The Node.js floor (package.json `engines.node`), checked when a launcher's
- * package loads. fpgen-js reads its model archive with node:zlib's zstd;
- * Node.js added zstd in 22.15. Below that the first
- * fingerprint draw died with "zlib.zstdDecompressSync is not a function" from
- * inside fpgen-js; npm only warns on `engines`, so the package says it here.
+ * package loads. CI runs the TypeScript suites on it and on a newer release:
+ * what it lacks has a fallback (pycompat.ts parsePyJson, and camoucat's
+ * pro-node-compat.ts).
  * Node-only: the Python launchers have no twin of it.
  */
-import * as zlib from "node:zlib";
+export const NODE_FLOOR = "20";
 
-export const NODE_FLOOR = "22.15";
-
-/** Throws, naming the floor and this runtime, when node:zlib has no zstd. */
+/** Throws, naming the floor and this runtime, when the runtime is too old. */
 export function assertNodeFloor(
 	name: string,
-	z: { zstdDecompressSync?: unknown } = zlib,
+	_z: { zstdDecompressSync?: unknown } = {},
 	version: string = process.versions.node,
 ): void {
-	if (typeof z.zstdDecompressSync !== "function") {
+	const [major, minor] = version.split(".").map(Number);
+	const [floorMajor, floorMinor] = NODE_FLOOR.split(".").map(Number);
+	if (major < floorMajor || (major === floorMajor && minor < floorMinor)) {
 		throw new Error(
-			`${name} needs Node.js >= ${NODE_FLOOR} (node:zlib zstd, which the ` +
-				`fpgen model archive needs); this is Node.js ${version}.`,
+			`${name} needs Node.js >= ${NODE_FLOOR}; this is Node.js ${version}.`,
 		);
 	}
 }

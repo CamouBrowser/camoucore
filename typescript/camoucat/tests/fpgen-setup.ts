@@ -1,9 +1,8 @@
 /**
- * Shared setup for the fpgen tests: the pinned model, read from where camoucat
- * keeps it, so the suites share one copy. A model that can be neither read nor
- * downloaded is a missing prerequisite.
+ * Shared setup for model-backed tests: the model bundled with browserforge-js (or
+ * BROWSERFORGE_DATA). A model that cannot be loaded is a missing prerequisite.
  */
-import { ensureModel } from "fpgen-js";
+import { ensureModel } from "../../core/src/browserforge-model.js";
 import "../src/paths.js";
 import { prerequisite } from "./prereq.js";
 
@@ -12,8 +11,8 @@ async function prepare(): Promise<{ ok: boolean; reason?: string }> {
 		await ensureModel();
 		return { ok: true };
 	} catch (e) {
-		const reason = `not cached and could not be downloaded: ${(e as Error).message}`;
-		prerequisite("fpgen-model", false, reason);
+		const reason = `could not be loaded: ${(e as Error).message}`;
+		prerequisite("browserforge model", false, reason);
 		return { ok: false, reason };
 	}
 }

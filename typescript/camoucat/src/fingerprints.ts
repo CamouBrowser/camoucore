@@ -14,9 +14,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { generate, InvalidConstraints } from "fpgen-js";
 import * as random from "python-random";
-import { supported as cpuAffinitySupported } from "../../core/src/cpu_affinity.js";
+import {
+	generate,
+	InvalidConstraints,
+	RestrictiveConstraints,
+} from "../../core/src/browserforge-model.js";
 import { validateIP, validIPv4 } from "../../core/src/ip.js";
 import {
 	FPGEN_OS,
@@ -27,6 +30,7 @@ import {
 	SOFTWARE_RENDERERS,
 } from "../../core/src/launcher/fingerprints.js";
 import { normalizeLocale } from "../../core/src/locales.js";
+import * as coherence from "./coherence.js";
 import { hardwareCpu, intelMacCores } from "./coherence.js";
 import { LAUNCHER_CONSTANTS, LOCAL_DATA, loadDataFile } from "./paths.js";
 import {
@@ -293,13 +297,9 @@ function rng(seed: number | bigint | null | undefined): random.Random {
 	return new random.Random(seed ?? null);
 }
 
-interface FontUnit {
-	id: string;
-	kind: "bundle" | "alacarte" | string;
-	prob?: number;
+interface FontList {
+	p: number;
 	fonts: string[];
-	requiresLocale?: string;
-	sizes?: Array<{ n: number; w: number }>;
 }
 
 interface FontBase {
@@ -308,25 +308,13 @@ interface FontBase {
 	fonts: string[];
 }
 
-let fontGroupsCache: Record<string, FontUnit[]> | null = null;
+let fontListsCache: Record<string, FontList[]> | null = null;
 
-/** The addition units per OS (font-groups.json), each with its own probability. */
-function loadFontGroups(): Record<string, FontUnit[]> {
-	if (!fontGroupsCache) {
-		try {
-			fontGroupsCache =
-				loadDataFile<Record<string, FontUnit[]>>("font-groups.json");
-		} catch (e) {
-			if (!isPyError(e, "OSError", "ValueError")) throw e;
-			FallbackWarning.warn(
-				"Reading font-groups.json",
-				"an OS-version base with no font additions",
-				e,
-			);
-			fontGroupsCache = {};
-		}
-	}
-	return fontGroupsCache;
+/** The real Firefox font lists per OS (font-lists.json), each with its probability. */
+function loadFontLists(): Record<string, FontList[]> {
+	fontListsCache ??=
+		loadDataFile<Record<string, FontList[]>>("font-lists.json");
+	return fontListsCache;
 }
 
 let fontBasesCache: Record<string, FontBase[]> | null = null;
@@ -375,42 +363,6 @@ function localeMatches(
 	return (locale ?? "").toLowerCase().startsWith(required.toLowerCase());
 }
 
-/** The additions this machine has, each unit judged on its own probability. */
-function drawUnits(
-	osKey: string,
-	r: random.Random,
-	exclude: Set<string>,
-	locale?: string | null,
-): string[] {
-	const out: string[] = [];
-	for (const unit of loadFontGroups()[osKey] ?? []) {
-		const required = unit.requiresLocale;
-		if (required && !localeMatches(locale, required)) continue;
-		if (r.random() >= (unit.prob ?? 0.0)) continue;
-		let members = unit.fonts.filter((f) => !exclude.has(f));
-		if (!members.length) continue;
-		if (unit.kind === "alacarte") {
-			const sizes = unit.sizes?.length
-				? unit.sizes
-				: [{ n: members.length, w: 1.0 }];
-			const roll = r.random() * pySumFloats(sizes.map((s) => s.w));
-			let cumulative = 0.0;
-			let count = sizes[sizes.length - 1].n;
-			for (const size of sizes) {
-				cumulative += size.w;
-				if (roll < cumulative) {
-					count = size.n;
-					break;
-				}
-			}
-			count = Math.max(1, Math.min(count, members.length));
-			members = r.sample(members, count);
-		}
-		out.push(...members);
-	}
-	return out;
-}
-
 /** Whether the host itself ships the OS-version font variant (native identities only). */
 function hostHasVariantFonts(targetOs: string): boolean {
 	if (targetOs !== "windows") return false;
@@ -430,12 +382,10 @@ function osKeyOf(targetOs: string): TargetOS {
 }
 
 /**
- * The font list of one plausible machine of the given OS
- * (`_generate_random_font_subset`): one OS-version base by weight, never
- * subsetted, then each addition unit at its own measured probability, then
- * the marker fonts.
+ * The font list of one real machine of the given OS
+ * (`_generate_random_font_subset`): one of the lists real Firefox devices of
+ * that OS report (font-lists.json), drawn by how common it is.
  *
- * @param locale gates the units the manifest marks `requiresLocale`.
  * @param native the identity is the host's own OS (macOS / Windows), where the
  *   real system fonts are used: only the OS base is claimed.
  */
@@ -443,27 +393,15 @@ export function generateRandomFontSubset(
 	targetOs: string,
 	seed?: number | bigint | null,
 	native = false,
-	locale?: string | null,
 ): string[] {
 	const r = rng(seed);
-	const osFontsData = loadOsFonts();
 	const osKey = osKeyOf(targetOs);
-	const fullList = osFontsData[osKey] ?? osFontsData.mac ?? [];
-
-	let essential: Set<string>;
-	let markers: readonly string[];
-	if (targetOs === "windows") {
-		essential = new Set(ESSENTIAL_FONTS_WINDOWS);
-		markers = WINDOWS_MARKER_FONTS;
-	} else if (targetOs === "linux") {
-		essential = new Set(ESSENTIAL_FONTS_LINUX);
-		markers = LINUX_MARKER_FONTS;
-	} else {
-		essential = new Set(ESSENTIAL_FONTS_MACOS);
-		markers = MACOS_MARKER_FONTS;
-	}
 
 	if (native) {
+		const fullList = loadOsFonts()[osKey] ?? [];
+		const essential = new Set(
+			targetOs === "windows" ? ESSENTIAL_FONTS_WINDOWS : ESSENTIAL_FONTS_MACOS,
+		);
 		let result = fullList.filter((f) => essential.has(f));
 		const full = new Set(fullList);
 		result.push(
@@ -477,30 +415,14 @@ export function generateRandomFontSubset(
 		return result;
 	}
 
-	const release = pickRelease(osKey, r);
-	let base: string[] = release ? [...release.fonts] : [];
-	if (!base.length) base = fullList.filter((f) => essential.has(f));
-	const result = [...base];
-	const chosen = new Set(result);
-
-	// The guaranteed floor underneath whichever base was drawn.
-	for (const font of fullList) {
-		if (essential.has(font) && !chosen.has(font)) {
-			result.push(font);
-			chosen.add(font);
-		}
+	const lists = loadFontLists()[osKey];
+	const roll = r.random();
+	let cumulative = 0.0;
+	for (const entry of lists) {
+		cumulative += entry.p;
+		if (roll < cumulative) return [...entry.fonts];
 	}
-
-	// Every addition unit on its own real-world probability, atomically.
-	for (const font of drawUnits(osKey, r, chosen, locale)) {
-		if (!chosen.has(font)) {
-			result.push(font);
-			chosen.add(font);
-		}
-	}
-
-	ensureMarkerFonts(result, markers);
-	return result;
+	return [...lists[lists.length - 1].fonts];
 }
 
 // ---------------------------------------------------------------------------
@@ -899,27 +821,23 @@ export const PLAUSIBLE_CORE_COUNTS: readonly number[] =
 export interface HostCpu {
 	/** Logical CPUs of the host (default: hostCpuCount()). */
 	cpuCount?: number | null;
-	/** Whether the host can pin processes to cores (default: cpu_affinity.supported()). */
-	canPinHost?: boolean;
 }
 
 /**
- * navigator.hardwareConcurrency = the host's parallelism, snapped DOWN into
- * PLAUSIBLE_CORE_COUNTS -- or the fingerprint's own value (snapped, capped by
- * the host) when the browser can be pinned to that many cores.
+ * navigator.hardwareConcurrency = the identity's drawn count, snapped DOWN into
+ * PLAUSIBLE_CORE_COUNTS and capped by this host's cores; the host's snapped
+ * count only when nothing was drawn. See fix_hardware_concurrency in
+ * fingerprints.py for why the count is the draw's and not the host's.
  *
  * On an Intel Mac the count yields to the GPU: the GPU is read before this
  * runs, and a count no Mac with it reports would drop it (#1090). Apple
  * Silicon is snapped to its GPU by the apple-silicon-cores repair.
  *
- * @param canPin false when nothing will pin the browser (launchServer, or
- *   launchOptions used directly); undefined/null: whatever the host supports.
  * @param host overrides for the host probes (tests).
  * @param targetOs the launch's OS key; the GPU bound applies to "mac" only.
  */
 export function fixHardwareConcurrency(
 	config: Config,
-	canPin?: boolean | null,
 	host: HostCpu = {},
 	targetOs?: string | null,
 ): void {
@@ -934,26 +852,16 @@ export function fixHardwareConcurrency(
 
 	const n = "cpuCount" in host ? host.cpuCount : hostCpuCount();
 	if (!n) return;
-	const pinnable =
-		(host.canPinHost ?? cpuAffinitySupported()) && canPin !== false;
-
-	const cap = Math.trunc(n);
-	const hostAllowed = table(cap);
-	const hostValue = hostAllowed[hostAllowed.length - 1];
-
 	let drawn = config["navigator.hardwareConcurrency"];
 	if (typeof drawn === "boolean") drawn = Number(drawn); // a Python bool is an int
-	if (
-		pinnable &&
-		typeof drawn === "number" &&
-		Number.isInteger(drawn) &&
-		drawn >= 1
-	) {
-		const allowed = table(Math.min(drawn, cap));
-		config["navigator.hardwareConcurrency"] = allowed[allowed.length - 1];
-		return;
-	}
-	config["navigator.hardwareConcurrency"] = hostValue;
+	// The floor is the table's even on a 1-3 core host: reporting the host's
+	// own 1, 2 or 3 would contradict the drawn GPU.
+	const cap =
+		typeof drawn === "number" && Number.isInteger(drawn) && drawn >= 1
+			? Math.min(drawn, Math.trunc(n))
+			: Math.trunc(n);
+	const allowed = table(cap);
+	config["navigator.hardwareConcurrency"] = allowed[allowed.length - 1];
 }
 
 /** Force navigator.platform AND navigator.oscpu to match the UA's arch (Linux). */
@@ -1073,10 +981,12 @@ const MEDIA_P_BUILTIN_CAM: Readonly<Record<string, number>> = {
 /**
  * Draw one machine's media devices for `osKey` ('win'|'mac'|'lin'): the
  * mediaDevices:* config keys, counts plus aligned label and group lists.
+ * `camera` draws among the machines with a built-in camera only.
  */
 export function drawMediaDevices(
 	osKey: string,
 	seed: number | bigint | null | undefined,
+	camera = false,
 ): Config {
 	const r = rng(seed);
 	const catalogue = loadMediaDevices();
@@ -1096,13 +1006,19 @@ export function drawMediaDevices(
 	};
 
 	// 1. the machine's own sound card (+ built-in camera on macOS models)
-	const card = weightedChoice(r, cat.cards);
+	const withCam = (cat.cards as any[]).filter((c) => pyTruthy(c.cam));
+	const card = weightedChoice(
+		r,
+		camera && withCam.length ? withCam : cat.cards,
+	);
 	const noMic = r.random() < (MEDIA_P_NO_MIC[osKey] ?? 0.0);
 	const cardGrp = group();
 	add(noMic ? { ...card, mics: [] } : card, cardGrp);
 	// 2. a built-in laptop camera (Windows/Linux); rare on a mic-less tower
-	const pCam = MEDIA_P_BUILTIN_CAM[osKey] ?? 0.0;
-	if (r.random() < (noMic ? pCam * 0.3 : pCam)) {
+	let pCam = MEDIA_P_BUILTIN_CAM[osKey] ?? 0.0;
+	if (noMic) pCam *= 0.3;
+	if (camera && !cams.length) pCam = 1.0;
+	if (r.random() < pCam) {
 		const builtin = (cat.cameras as any[]).filter((c) => !pyTruthy(c.mic));
 		if (builtin.length) cams.push([weightedChoice(r, builtin).cam, group()]);
 	}
@@ -1144,11 +1060,13 @@ export function drawMediaDevices(
 /**
  * Give the identity a plausible set of media devices, drawn from the common
  * desktop population for its OS and seeded by the identity. Nothing is drawn
- * when the caller already set any mediaDevices: key.
+ * when the caller already set any mediaDevices: key. `camera` draws a machine
+ * that has one.
  */
 export function setMediaDevicesDefaults(
 	config: Config,
 	salt: number | bigint = 0,
+	camera = false,
 ): void {
 	if (Object.keys(config).some((k) => k.startsWith("mediaDevices:"))) return;
 	const plat = pyStr(get(config, "navigator.platform", ""));
@@ -1157,7 +1075,10 @@ export function setMediaDevicesDefaults(
 		: plat.startsWith("Mac")
 			? "mac"
 			: "lin";
-	Object.assign(config, drawMediaDevices(osKey, identitySeed(config, salt)));
+	Object.assign(
+		config,
+		drawMediaDevices(osKey, identitySeed(config, salt), camera),
+	);
 }
 
 /**
@@ -1673,8 +1594,30 @@ export function targetOsFromPlatform(plat: string): SupportedOS {
  *   and before the init script is rendered.
  * @param webgl_config The [vendor, renderer] a drawn identity claims, instead
  *   of drawing one.
+ * @param native_gpu Claim no GPU: the context keeps the browser's own, as on a
+ *   browser whose identity is this machine's OS (utils.planRendering).
  */
-export function generateContextFingerprint({
+export function generateContextFingerprint(
+	options: {
+		preset?: Preset | null;
+		os?: string | null;
+		ff_version?: string | null;
+		webrtc_ip?: string | null;
+		timezone?: string | null;
+		locale?: string | null;
+		config_overrides?: Config | null;
+		webgl_config?: [string, string] | null;
+		native_gpu?: boolean;
+	} = {},
+): ContextFingerprint {
+	// The GPU strings depend on the Firefox release (ANGLE Metal on macOS from 160): a context draws
+	// them for its own, as a launch does.
+	return coherence.withFirefoxRelease(options.ff_version ?? null, () =>
+		contextFingerprint(options),
+	);
+}
+
+function contextFingerprint({
 	preset,
 	os,
 	ff_version,
@@ -1683,6 +1626,7 @@ export function generateContextFingerprint({
 	locale,
 	config_overrides,
 	webgl_config,
+	native_gpu,
 }: {
 	preset?: Preset | null;
 	os?: string | null;
@@ -1692,6 +1636,7 @@ export function generateContextFingerprint({
 	locale?: string | null;
 	config_overrides?: Config | null;
 	webgl_config?: [string, string] | null;
+	native_gpu?: boolean;
 } = {}): ContextFingerprint {
 	let config: Config;
 	let nav: Record<string, any>;
@@ -1762,7 +1707,10 @@ export function generateContextFingerprint({
 			if (oscpu) config["navigator.oscpu"] = oscpu;
 		}
 
-		if (
+		if (native_gpu) {
+			delete config["webGl:vendor"];
+			delete config["webGl:renderer"];
+		} else if (
 			!pyTruthy(config["webGl:vendor"]) ||
 			!pyTruthy(config["webGl:renderer"])
 		) {
@@ -1968,17 +1916,8 @@ export function generateFingerprint({
 			if (!v) throw new Error(`Unknown OS for fingerprint generation: '${n}'`);
 			return v;
 		});
-		// fpgen takes one value or a predicate, not a list of alternatives.
-		// DIVERGENCE from Python: fpgen hands a predicate the CASEFOLDED value
-		// ("linux"), so Python's `lambda v: v in set(resolved)` compares it with
-		// "Linux" and never matches -- os=['linux', 'windows'] always raises
-		// InvalidConstraints there. The comparison here is casefolded, so a
-		// list of OSes works.
-		const allowed = new Set(resolved.map((r) => r.toLowerCase()));
-		conditions.os =
-			resolved.length === 1
-				? resolved[0]
-				: (v: unknown) => allowed.has(String(v).toLowerCase());
+		// BrowserForge takes a list of alternatives.
+		conditions.os = resolved.length === 1 ? resolved[0] : resolved;
 	}
 	const screenConditions = screen ? screen.asConditions() : {};
 	let fingerprint: Record<string, any>;
@@ -1991,7 +1930,12 @@ export function generateFingerprint({
 	} catch (err) {
 		if (
 			!Object.keys(screenConditions).length ||
-			!(err instanceof InvalidConstraints)
+			// InvalidConstraints when the bound fits no screen it records,
+			// RestrictiveConstraints when none fits beside the other conditions.
+			!(
+				err instanceof InvalidConstraints ||
+				err instanceof RestrictiveConstraints
+			)
 		)
 			throw err;
 		// The screen bound is best-effort: a display the pool has nothing to fit

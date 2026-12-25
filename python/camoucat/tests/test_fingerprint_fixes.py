@@ -347,12 +347,24 @@ class TestFixHardwareConcurrency:
         fp.fix_hardware_concurrency(c)
         assert c["navigator.hardwareConcurrency"] == 4
 
-    def test_snaps_host_parallelism_when_it_cannot_pin(self, monkeypatch):
-        # The host count, snapped DOWN into the
-        # counts real machines ship with; the tails report 32 / 4. Used when the
-        # draw exceeds the host or the host cannot pin (macOS).
-        # 18/22/24/28/32 are in the table (recorded on real devices); 2 is NOT,
-        # although it is recorded, because 2 is the resistFingerprinting value.
+    def test_keeps_the_draw_where_the_host_cannot_pin(self, monkeypatch):
+        # The identity's count is the draw's on every host: a 36-core Mac Studio
+        # reported its own 32 on every identity, a count no recorded Mac has.
+        from camoucore import cpu_affinity
+        from camoucore.camoucat import fingerprints as fp
+
+        monkeypatch.setattr(cpu_affinity, "supported", lambda: False)
+        monkeypatch.setattr(fp, "host_cpu_count", lambda: 36)
+        for drawn in (8, 10, 12, 14):
+            c = {"webGl:renderer": "Apple M1, or similar", "navigator.hardwareConcurrency": drawn}
+            fp.fix_hardware_concurrency(c, target_os="mac")
+            assert c["navigator.hardwareConcurrency"] == drawn
+
+    def test_snaps_host_parallelism_without_a_draw(self, monkeypatch):
+        # The host count, snapped DOWN into the counts real machines ship with,
+        # is the value only when nothing was drawn. 18/22/24/28/32 are in the
+        # table (recorded on real devices); 2 is NOT, although it is recorded,
+        # because 2 is the resistFingerprinting value.
         from camoucore import cpu_affinity
         from camoucore.camoucat import fingerprints as fp
 
@@ -371,15 +383,16 @@ class TestFixHardwareConcurrency:
             (9, 8),
         ):
             monkeypatch.setattr(fp, "host_cpu_count", lambda host=host: host)
-            c = {"navigator.hardwareConcurrency": 2}
+            c = {}
             fp.fix_hardware_concurrency(c)
             assert c["navigator.hardwareConcurrency"] == expected, host
-        # a draw above the host count cannot be honoured even where pinning works
-        monkeypatch.setattr(cpu_affinity, "supported", lambda: True)
-        monkeypatch.setattr(fp, "host_cpu_count", lambda: 8)
-        c = {"navigator.hardwareConcurrency": 32}
-        fp.fix_hardware_concurrency(c)
-        assert c["navigator.hardwareConcurrency"] == 8
+        # a draw above the host count is capped by it: the browser cannot run more
+        for pinnable in (True, False):
+            monkeypatch.setattr(cpu_affinity, "supported", lambda p=pinnable: p)
+            monkeypatch.setattr(fp, "host_cpu_count", lambda: 8)
+            c = {"navigator.hardwareConcurrency": 32}
+            fp.fix_hardware_concurrency(c)
+            assert c["navigator.hardwareConcurrency"] == 8
 
     def test_no_host_count_leaves_the_draw(self, monkeypatch):
         from camoucore.camoucat import fingerprints as fp

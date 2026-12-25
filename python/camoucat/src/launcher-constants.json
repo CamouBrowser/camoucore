@@ -5,7 +5,7 @@
     "lin": ["Noto Sans", "Noto Serif", "DejaVu Sans Mono", "Arimo", "Cousine", "Tinos", "Twemoji Mozilla"]
   },
   "windows11MarkerFonts": [
-    "Sans Serif Collection", "Segoe Fluent Icons", "Segoe UI Variable",
+    "Segoe Fluent Icons", "Segoe UI Variable",
     "Segoe UI Variable Display", "Segoe UI Variable Small", "Segoe UI Variable Text"
   ],
   "plausibleCoreCounts": [4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 28, 32],

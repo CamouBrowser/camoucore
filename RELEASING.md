@@ -139,7 +139,8 @@ without them, the root and `npm/`).
 ### PyPI
 
 - Depends on `camoucore` `==` exactly one release, with an extra
-  `geoip = ["camoucore[geoip]"]` (`pip install -U "camoucat[geoip]"`).
+  `geoip = ["camoucore[geoip]"]` (`pip install -U "camoucat[geoip]"`), and for
+  `camoucat` `pro = ["camoucore[pro]"]`, each at the same exact release.
 - `<launcher>/__init__.py` is
   [`browser-ci/src/camou_browser_ci/wrapper-init.py`](browser-ci/src/camou_browser_ci/wrapper-init.py),
   byte for byte: the same file in every browser repository, which their
@@ -195,8 +196,8 @@ The `camoufox` wrapper is built as above, with `camoufox` in place of
 console script and bin), except:
 
 - It depends on `camoucat` from one release on, and on nothing else:
-  `camoucat>=X.Y.Z` on PyPI, with the extra
-  `geoip = ["camoucat[geoip]>=X.Y.Z"]`, and `"camoucat": ">=X.Y.Z"` on npm.
+  `camoucat>=X.Y.Z` on PyPI, with the extras
+  `geoip = ["camoucat[geoip]>=X.Y.Z"]` and `pro = ["camoucat[pro]>=X.Y.Z"]`, and `"camoucat": ">=X.Y.Z"` on npm.
   `camoucat` pins camoucore. So it is published once, not with every release,
   and has a version of its own.
 - On npm it re-exports `camoucat` and runs `camoucat`'s `cli.js`, the package

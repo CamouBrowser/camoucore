@@ -3,10 +3,13 @@
  * core/src/launcher/server.ts. TypeScript twin of python/camoucat/src/server.py.
  */
 
+import type { BrowserServer } from "playwright-core";
 import { Server } from "../../core/src/launcher/server.js";
 import { GpuDisplay, proveGpu } from "./gpudisplay.js";
 import { drivenChannels } from "./humanize.js";
+import { claim } from "./pro.js";
 import { PRODUCT } from "./product.js";
+import { ValueError } from "./pycompat.js";
 import {
 	type GpuDisplayOptions,
 	type Headless,
@@ -43,7 +46,20 @@ export const SERVER = new Server<LaunchServerOptions>(PRODUCT, {
 	proveGpu,
 	checkDisplay: (display, config) =>
 		warnIfVirtualDisplayDeprecated(display, config.executablePath),
+	// A Pro build's lease, or a managed proxy session, lives as long as the server.
+	claim,
 });
 
 /** Launch a Playwright server. Takes the same options as `Camoucat()`. */
-export const { launchServer } = SERVER;
+export async function launchServer(
+	options: LaunchServerOptions = {},
+): Promise<BrowserServer> {
+	// A Camoucat Pro profile launches as a persistent context, which no server can serve.
+	if (options.profile != null) {
+		throw new ValueError(
+			"launch_server() does not support 'profile': a Camoucat Pro profile launches as a " +
+				"persistent context, which Playwright cannot serve over a websocket endpoint.",
+		);
+	}
+	return SERVER.launchServer(options);
+}

@@ -4,6 +4,13 @@ packages:
 # 24h quarantine on anything freshly published, as supply-chain cover. Our own
 # packages come from this workspace, so the quarantine never holds them back.
 minimumReleaseAge: 1440
+# browserforge-js is ours too (published from daijro/browserforge by trusted publishing), and each
+# weekly model release is pinned the day it ships.
+# @jwriter20/myuri likewise (published from JWriter20/Myuri by trusted publishing), pinned to the
+# same release python/pyproject.toml pins.
+minimumReleaseAgeExclude:
+  - browserforge-js
+  - "@jwriter20/myuri"
 
 onlyBuiltDependencies:
   - esbuild

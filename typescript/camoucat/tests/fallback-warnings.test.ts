@@ -76,7 +76,7 @@ function preset(fp: typeof import("../src/fingerprints.js")) {
 }
 
 it("a failed preset font draw falls back to the preset's fonts", async () => {
-	const { fp, warnings } = await withData(missing("fonts.json"));
+	const { fp, warnings } = await withData(missing("font-lists.json"));
 	const { result: config, text } = await report(warnings, () =>
 		fp.fromPreset(preset(fp), "152"),
 	);
@@ -95,7 +95,7 @@ it("a failed preset voice draw warns", async () => {
 
 describe.skipIf(!MODEL.ok)("context draws", () => {
 	it.each([
-		["fonts.json", missing("fonts.json"), "fonts", "ENOENT"],
+		["font-lists.json", missing("font-lists.json"), "fonts", "ENOENT"],
 		[
 			"voice-manifests.json",
 			corrupt("voice-manifests.json"),
@@ -112,21 +112,17 @@ describe.skipIf(!MODEL.ok)("context draws", () => {
 	});
 });
 
-it.each([
-	"font-groups.json",
-	"font-bases.json",
-])("an unreadable %s warns and is read as empty", async (file) => {
-	const { fp, warnings } = await withData(missing(file));
-	const { result: fonts, text } = await report(warnings, () =>
-		fp.generateRandomFontSubset("windows", 1),
+it("an unreadable font-bases.json warns and is read as empty", async () => {
+	const { fp, warnings } = await withData(missing("font-bases.json"));
+	const { text } = await report(warnings, () =>
+		fp.drawVoiceConfig("linux", null, 1),
 	);
-	expect(text).toContain(`Reading ${file}`);
-	expect(fonts.length).toBeGreaterThan(0);
+	expect(text).toContain("Reading font-bases.json");
 });
 
 it("an error the data cannot raise is not swallowed", async () => {
 	const { fp } = await withData((dir) =>
-		fs.writeFileSync(path.join(dir, "fonts.json"), "null"),
+		fs.writeFileSync(path.join(dir, "font-lists.json"), "null"),
 	);
 	expect(() => fp.fromPreset(preset(fp), "152")).toThrow(TypeError);
 });

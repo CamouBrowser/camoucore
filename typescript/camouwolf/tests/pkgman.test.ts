@@ -19,7 +19,7 @@ import { pkgmanDeps, RepoConfig, Version } from "../src/pkgman.js";
 
 describe("this launcher's Version", () => {
 	it("accepts builds inside the supported range", () => {
-		// CONSTRAINTS is alpha.1 <= v < 1, with no Playwright floor: Camouwolf is
+		// CONSTRAINTS is alpha.1 <= v < 1000, with no Playwright floor: Camouwolf is
 		// driven over CDP.
 		const saved = pkgmanDeps.resolvedPlaywrightVersion;
 		try {
@@ -29,7 +29,9 @@ describe("this launcher's Version", () => {
 			pkgmanDeps.resolvedPlaywrightVersion = () => [1, 62, 0];
 			expect(new Version("beta.28").isSupported()).toBe(true);
 			expect(new Version("beta.30").isSupported()).toBe(true);
-			expect(new Version("1").isSupported()).toBe(false);
+			// Stable builds are numbered from 1: v158.0.8127.36-1 was the first.
+			expect(new Version("1").isSupported()).toBe(true);
+			expect(new Version("2").isSupported()).toBe(true);
 		} finally {
 			pkgmanDeps.resolvedPlaywrightVersion = saved;
 		}
@@ -117,29 +119,16 @@ describe("platform matrix", () => {
 	});
 });
 
-describe("the fpgen model directory", () => {
-	/** fpgen's model directory once paths.ts is imported with this env. */
-	async function modelDirWith(env: string): Promise<[string, string]> {
-		vi.stubEnv("CAMOUWOLF_FPGEN_DATA", env);
+describe("the BrowserForge data directory", () => {
+	it("accepts the launcher's BrowserForge override", async () => {
+		const env = path.join(os.tmpdir(), "camouwolf-browserforge-data");
+		vi.stubEnv("BROWSERFORGE_DATA", "");
+		vi.stubEnv("CAMOUWOLF_BROWSERFORGE_DATA", env);
 		vi.resetModules();
-		const { INSTALL_DIR } = await import("../src/paths.js");
-		const { modelDir } = await import("fpgen-js");
-		return [modelDir(), INSTALL_DIR];
-	}
-
-	afterEach(() => {
+		await import("../src/paths.js");
+		expect(process.env.BROWSERFORGE_DATA).toBe(env);
 		vi.unstubAllEnvs();
 		vi.resetModules();
-	});
-
-	it("is fpgen/ in the Camouwolf cache", async () => {
-		const [dir, installDir] = await modelDirWith("");
-		expect(dir).toBe(path.join(installDir, "fpgen"));
-	});
-
-	it("is $CAMOUWOLF_FPGEN_DATA when set", async () => {
-		const env = path.join(os.tmpdir(), "camouwolf-fpgen-data");
-		expect((await modelDirWith(env))[0]).toBe(env);
 	});
 });
 
