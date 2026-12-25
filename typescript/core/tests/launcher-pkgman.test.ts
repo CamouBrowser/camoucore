@@ -592,6 +592,38 @@ describe.each(ENGINES)("%s", (name, engine) => {
 			expect(l.pkgman.installedVerStr()).toBe("156.0.1-beta.33");
 		});
 
+		it("the paired build leaves active_version to the launcher that reads it", () => {
+			// An old install of the launcher that has no pin shares this folder
+			// and launches whatever active_version names (camoucore#101).
+			const theirs = "browsers/official/156.0.1-beta.33";
+			const paired = "browsers/official/157.0-beta.34";
+			setup({
+				pin: {
+					...PIN,
+					version: "157.0",
+					build: "beta.34",
+					tag: "v157.0-beta.34",
+				},
+				installed: ["156.0.1-beta.33", "157.0-beta.34"],
+				config: { active_version: theirs },
+			});
+			const mv = l.multiversion;
+			const active = () =>
+				mv
+					.listInstalled()
+					.filter((v) => v.isActive)
+					.map((v) => v.relativePath);
+			expect(mv.getActivePath()).toBe(path.join(l.root, paired));
+			mv.setActive(paired); // what an install does
+			expect(mv.loadConfig()).toEqual({ active_version: theirs });
+			// The CLI still shows the build a launch uses.
+			expect(active()).toEqual([paired]);
+			// Without a pin deciding, active_version does.
+			mv.saveConfig({ channel: "official/stable" });
+			mv.setActive(theirs);
+			expect(active()).toEqual([theirs]);
+		});
+
 		it("a newer build is not used when the paired one is missing", () => {
 			setup({ pin: PIN, installed: ["157.0-beta.34"], config: {} });
 			expect(l.multiversion.getActivePath()).toBeNull();
