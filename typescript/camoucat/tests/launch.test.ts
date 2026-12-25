@@ -688,6 +688,19 @@ describe("test_launch_environment: prefs", () => {
 			}
 			expect(prefs["middlemouse.paste"]).toBe(false);
 		});
+		it("has macOS's font smoothing property on a macOS identity only", async () => {
+			// daijro/camoucat#1301
+			for (const host of ["lin", "mac"] as const) {
+				for (const [u, enabled] of [
+					[WIN_UA, false],
+					[LINUX_UA, false],
+					[MAC_UA, true],
+				] as const) {
+					const { prefs } = await onHost(host, u);
+					expect(prefs["layout.css.osx-font-smoothing.enabled"]).toBe(enabled);
+				}
+			}
+		});
 		it("doubles a wheel's lines as stock does on each OS", async () => {
 			for (const [u, enabled] of [
 				[WIN_UA, true],
