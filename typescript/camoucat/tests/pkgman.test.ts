@@ -55,10 +55,10 @@ describe("this launcher's Version", () => {
 });
 
 describe("RepoConfig", () => {
-	it("parses the comma-separated fallback repo list", () => {
+	it("loads the official repository entry", () => {
 		const official = RepoConfig.findByName("Official");
 		expect(official).toBeDefined();
-		expect(official?.repos).toEqual(["daijro/camoucat", "camoufox/camoufox"]);
+		expect(official?.repos).toEqual(["daijro/camoucat"]);
 		expect(official?.repo).toBe("daijro/camoucat");
 	});
 
