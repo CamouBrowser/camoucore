@@ -2298,6 +2298,10 @@ def launch_options(
     # a page reads the result in deltaY (docs/input-dispatch.md).
     firefox_user_prefs.setdefault('mousewheel.system_scroll_override.enabled', target_os != 'mac')
 
+    # Only macOS Firefox has -moz-osx-font-smoothing (and its -webkit- alias);
+    # the host build decides, and a page that lists a style's properties sees it.
+    firefox_user_prefs.setdefault('layout.css.osx-font-smoothing.enabled', target_os == 'mac')
+
     # A Windows identity on another host: answers that come from the host
     # build's platform code are set to what stock Windows Firefox gives. A
     # Windows host already gives them, so nothing is set there.
