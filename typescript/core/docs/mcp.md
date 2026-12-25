@@ -59,7 +59,7 @@ the server at a build of your own. Node.js 20 or newer.
 | `select_option { session_id, ref, options }` | Chooses options in a `<select>` by label or value. |
 | `press_key { session_id, key }` | A key or chord on the focused element: `Enter`, `Escape`, `Control+a`. |
 | `go_back { session_id }` | One page back in the tab's history. |
-| `tabs`, `switch_tab { session_id, index, close? }` | Lists the session's tabs, and moves to one (closing the current one with `close`). |
+| `tabs`, `switch_tab { session_id, index, close? }` | Lists the session's tabs, those a [profile](#your-own-profile) opened with included, and moves to one (closing the current one with `close`). |
 | `scroll { session_id, ref, delta_y? }` | Into view, then a wheel of `delta_y` pixels. |
 | `screenshot { session_id }` | A PNG of the viewport, refused while the page holds a secret or a password field holds a password. |
 | `upload_file { session_id, ref, files }` | Attaches files [from the uploads directory](#uploads), by name, to a file input or to the button that opens a file picker. Only with `--uploads`. |
