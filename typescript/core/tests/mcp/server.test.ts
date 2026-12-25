@@ -14,6 +14,7 @@ import {
 	type Launcher,
 	type ServerOptions,
 } from "../../src/mcp/server.js";
+import type { Credentials, Vault, VaultLogin } from "../../src/mcp/vaults.js";
 // Plain JavaScript, so the spawned server in cli.test.ts can import it too.
 import * as fake from "./fake-launcher.mjs";
 
@@ -638,6 +639,41 @@ describe("camoucore-mcp tools", () => {
 		);
 	});
 
+	it("runs the copy without the profile's extensions or site zoom", async () => {
+		// Regression: a Firefox profile names each add-on by its absolute path,
+		// so the copy ran the person's extensions from the original profile, and
+		// a password manager's locked inline panel took the focus from the
+		// browser's login dropdown: fill_saved_login filled nothing.
+		const profile = makeProfile();
+		fs.mkdirSync(path.join(profile, "extensions"));
+		fs.writeFileSync(
+			path.join(profile, "extensions", "manager@example.xpi"),
+			"xpi",
+		);
+		// The sites' zoom, which made a session's clicks miss.
+		fs.writeFileSync(path.join(profile, "content-prefs.sqlite"), "");
+		for (const file of [
+			"extensions.json",
+			"addonStartup.json.lz4",
+			"extension-preferences.json",
+			"extension-settings.json",
+		]) {
+			fs.writeFileSync(path.join(profile, file), "{}");
+		}
+		const mcp = await connect({}, { profile });
+		await open(mcp, { profile: true });
+		const copy: string = pageCalls("launch")[0].options.user_data_dir;
+		expect(fs.readdirSync(copy).sort()).toEqual([
+			"cookies.sqlite",
+			"prefs.js",
+			"user.js",
+		]);
+		// The person's own profile keeps them.
+		expect(
+			fs.existsSync(path.join(profile, "extensions", "manager@example.xpi")),
+		).toBe(true);
+	});
+
 	/** A profile with these logins saved, by origin; their secrets are encrypted. */
 	function profileWithLogins(origins: string[]): string {
 		const dir = makeProfile();
@@ -918,5 +954,209 @@ describe("camoucore-mcp tools", () => {
 					!before.has(name) && name.startsWith("camoucore-mcp-profile-"),
 			);
 		expect(left).toEqual([]);
+	});
+});
+
+describe("fill_vault_login", () => {
+	const ADA = {
+		username: "ada@example.com",
+		password: "ada-vault-password",
+		otp: "424242",
+	};
+	const BOB = { username: "bob@example.com", password: "bob-vault-password" };
+
+	/** A password manager holding these logins, which counts what it reveals. */
+	function vaultOf(
+		entries: { login: Omit<VaultLogin, "id">; credentials: Credentials }[],
+	): Vault & { revealed: string[] } {
+		const revealed: string[] = [];
+		return {
+			title: "TestVault",
+			revealed,
+			logins: async () =>
+				entries.map((entry, index) => ({ id: String(index), ...entry.login })),
+			credentials: async (id) => {
+				revealed.push(id);
+				return entries[Number(id)].credentials;
+			},
+		};
+	}
+
+	const vault = vaultOf([
+		{
+			login: { username: ADA.username, urls: ["example.com"] },
+			credentials: ADA,
+		},
+		{
+			login: { username: BOB.username, urls: ["https://example.com/login"] },
+			credentials: BOB,
+		},
+		{
+			login: { username: "eve@evil.example", urls: ["https://evil.example"] },
+			credentials: {
+				username: "eve@evil.example",
+				password: "eve-vault-password",
+			},
+		},
+	]);
+
+	beforeEach(() => {
+		calls.length = 0;
+		fake.page.title = "A page";
+		fake.page.login = fake.loginForm();
+		vault.revealed.length = 0;
+	});
+	afterEach(async () => {
+		await client?.close();
+	});
+
+	async function signInPage(): Promise<[Connected, string]> {
+		const mcp = await connect({}, { vault });
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", {
+			session_id,
+			url: "https://accounts.example.com/login",
+		});
+		return [mcp, session_id];
+	}
+
+	it("is offered only with a password manager", async () => {
+		expect(await (await connect()).toolNames()).not.toContain(
+			"fill_vault_login",
+		);
+		expect(await (await connect({}, { vault })).toolNames()).toContain(
+			"fill_vault_login",
+		);
+	});
+
+	it("types the picked login into the form, and never shows its password", async () => {
+		const [mcp, session_id] = await signInPage();
+		const filled = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "BOB@example.com",
+			submit: true,
+		});
+		expect(filled.isError, filled.text).toBe(false);
+		expect(filled.json).toEqual({
+			filled: "user",
+			username: "bob@example.com",
+			password: "typed",
+		});
+		expect(fake.page.login.user).toBe("bob@example.com");
+		expect(fake.page.login.pass).toBe("bob-vault-password");
+		// Only the login asked for left the manager.
+		expect(vault.revealed).toEqual(["1"]);
+		// Enter goes to the last field typed.
+		expect(calls.filter((c) => c.action === "press")).toEqual([
+			{ action: "press", selector: "password field", argument: "Enter" },
+		]);
+		// No result shows it, the calls' own echo included.
+		fake.page.title = "Welcome back, bob-vault-password";
+		const after = await mcp.tool("snapshot", { session_id });
+		expect(after.json.title).toBe("Welcome back, <hidden password>");
+	});
+
+	it("picks no account by itself when the site has several", async () => {
+		const [mcp, session_id] = await signInPage();
+		const refused = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+		});
+		expect(refused.isError).toBe(true);
+		expect(refused.json.message).toBe(
+			"TestVault has 2 logins for https://accounts.example.com; pick one by username: ada@example.com, bob@example.com.",
+		);
+		const missing = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "eve@evil.example",
+		});
+		expect(missing.json.message).toContain("None of the TestVault logins");
+		expect(vault.revealed).toEqual([]);
+		expect(fake.page.login.user).toBe("");
+	});
+
+	it("fills only on the login's own site", async () => {
+		const mcp = await connect({}, { vault });
+		const session_id = await open(mcp);
+		// A look-alike host is not a subdomain of example.com.
+		await mcp.tool("navigate", {
+			session_id,
+			url: "https://example.com-login.test/login",
+		});
+		const refused = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "ada@example.com",
+		});
+		expect(refused.isError).toBe(true);
+		expect(refused.json.message).toBe(
+			"TestVault has no login for https://example.com-login.test. hand_off lets the person sign in.",
+		);
+		// Nor on plain http, for a login saved for https.
+		await mcp.tool("navigate", { session_id, url: "http://example.com/login" });
+		expect(
+			(await mcp.tool("fill_vault_login", { session_id, ref: "user" })).isError,
+		).toBe(true);
+		expect(vault.revealed).toEqual([]);
+	});
+
+	it("fills a sign-in that asks for the password on the next page, then its one-time code", async () => {
+		const [mcp, session_id] = await signInPage();
+		fake.page.login.passwordHidden = true;
+		const first = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "ada@example.com",
+		});
+		expect(first.json).toEqual({
+			filled: "user",
+			username: "ada@example.com",
+			password:
+				'not on this page: fill_vault_login with field "password" on the next step',
+		});
+		expect(fake.page.login.pass).toBe("");
+
+		fake.page.login.passwordHidden = false;
+		const second = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "pass",
+			username: "ada@example.com",
+		});
+		expect(second.json).toEqual({
+			filled: "pass",
+			username: "ada@example.com",
+			password: "typed",
+		});
+		expect(fake.page.login.pass).toBe("ada-vault-password");
+
+		fake.page.login.user = "";
+		const code = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "ada@example.com",
+			field: "otp",
+		});
+		expect(code.json).toEqual({
+			filled: "user",
+			username: "ada@example.com",
+			otp: "typed",
+		});
+		expect(fake.page.login.user).toBe("424242");
+		fake.page.title = "Code 424242 accepted";
+		expect((await mcp.tool("snapshot", { session_id })).json.title).toBe(
+			"Code <hidden password> accepted",
+		);
+
+		const noCode = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "bob@example.com",
+			field: "otp",
+		});
+		expect(noCode.json.message).toBe(
+			"That TestVault login has no one-time code.",
+		);
 	});
 });
