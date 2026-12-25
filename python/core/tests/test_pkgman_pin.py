@@ -50,6 +50,28 @@ def test_launch_uses_the_paired_build_even_when_another_is_marked_active(launche
     assert launcher.pkgman.installed_verstr() == "156.0.1-beta.33"
 
 
+def test_the_paired_build_leaves_active_version_to_the_launcher_that_reads_it(launcher):
+    # An old install of the launcher that has no pin shares this folder and
+    # launches whatever active_version names (camoucore#101).
+    theirs = "browsers/official/156.0.1-beta.33"
+    pin = {**PIN, "version": "157.0", "build": "beta.34", "tag": "v157.0-beta.34"}
+    root = _setup(
+        launcher, pin=pin,
+        installed=["156.0.1-beta.33", "157.0-beta.34"],
+        config={"active_version": theirs},
+    )
+    mv = launcher.multiversion
+    assert mv.get_active_path() == root / "browsers/official/157.0-beta.34"
+    mv.set_active("browsers/official/157.0-beta.34")  # what an install does
+    assert mv.load_config() == {"active_version": theirs}
+    # The CLI still shows the build a launch uses.
+    assert [v.relative_path for v in mv.list_installed() if v.is_active] == ["browsers/official/157.0-beta.34"]
+    # Without a pin deciding, active_version does.
+    mv.save_config({"channel": "official/stable"})
+    mv.set_active(theirs)
+    assert [v.relative_path for v in mv.list_installed() if v.is_active] == [theirs]
+
+
 def test_a_newer_build_is_not_used_when_the_paired_one_is_missing(launcher):
     _setup(launcher, pin=PIN, installed=["157.0-beta.34"], config={})
     assert launcher.multiversion.get_active_path() is None

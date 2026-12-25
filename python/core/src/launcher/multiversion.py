@@ -22,6 +22,7 @@ import rich_click as click
 from camoucore.compact_json import dumps
 from ..download import flatten_single_root, rprint, unzip, verify_sha256
 from ..product import INSTALL_FLAG
+from .browser_pin import matches
 
 if TYPE_CHECKING:
     from .pkgman import AvailableVersion, BrowserFetcher, Pkgman, Version
@@ -252,7 +253,8 @@ class Multiversion:
         """
         installed: List[InstalledVersion] = []
         config = self.load_config()
-        active = config.get('active_version')
+        pin = self.pkgman.pins.effective_pin(config)
+        active = None if pin else config.get('active_version')
 
         browsers_dir = self.browsers_dir
         if not browsers_dir.exists():
@@ -293,29 +295,25 @@ class Multiversion:
                     continue
 
         installed.sort(key=lambda x: (x.repo_name, x.version), reverse=True)
+        if pin:
+            for inst in installed:
+                if matches(pin, inst.repo_name, inst.version.version or '', inst.version.build):
+                    inst.is_active = True
+                    break
         return installed
 
     def get_active_path(self) -> Optional[Path]:
         """
         Get path to active version, or None if no version is active
         """
-        from .browser_pin import matches
-
         config = self.load_config()
-        active = config.get('active_version')
 
         # A released library launches the build it was released with, whatever
-        # happens to be marked active, unless the user explicitly chose otherwise.
-        pin = self.pkgman.pins.effective_pin(config)
-        if pin:
-            for inst in self.list_installed():
-                if matches(pin, inst.repo_name, inst.version.version or '', inst.version.build):
-                    if active != inst.relative_path:
-                        config['active_version'] = inst.relative_path
-                        self.save_config(config)
-                    return inst.path
-            return None
+        # active_version names, unless the user explicitly chose otherwise.
+        if self.pkgman.pins.effective_pin(config):
+            return next((inst.path for inst in self.list_installed() if inst.is_active), None)
 
+        active = config.get('active_version')
         if active:
             path = self.install_dir / active
             if path.exists() and (path / 'version.json').exists():
@@ -333,9 +331,14 @@ class Multiversion:
 
     def set_active(self, relative_path: str) -> None:
         """
-        Set the active version by its relative path
+        Launch this install, by its relative path, when nothing pins another.
+
+        Under a pin nothing reads active_version here, so it is left alone: an
+        older launcher sharing this folder may launch the build it names.
         """
         config = self.load_config()
+        if self.pkgman.pins.effective_pin(config):
+            return
         config['active_version'] = relative_path
         self.save_config(config)
 

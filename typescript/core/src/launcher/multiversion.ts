@@ -327,7 +327,9 @@ export class Multiversion {
 	 */
 	listInstalled = (): InstalledVersion[] => {
 		const installed: InstalledVersion[] = [];
-		const active = this.loadConfig().active_version;
+		const config = this.loadConfig();
+		const pin = this.pkgman.pins.effectivePin(config);
+		const active = pin ? null : config.active_version;
 		const browsersDir = this.browsersDir;
 
 		if (!fs.existsSync(browsersDir)) return installed;
@@ -375,6 +377,12 @@ export class Multiversion {
 			if (byRepo !== 0) return byRepo;
 			return b.version.compare(a.version);
 		});
+		const paired =
+			pin &&
+			installed.find((v) =>
+				pinMatches(pin, v.repoName, v.version.version ?? "", v.version.build),
+			);
+		if (paired) paired.isActive = true;
 		return installed;
 	};
 
@@ -383,31 +391,14 @@ export class Multiversion {
 	 */
 	getActivePath = (): string | null => {
 		const config = this.loadConfig();
-		const active = config.active_version;
 
 		// A released library launches the build it was released with, whatever
-		// happens to be marked active, unless the user explicitly chose otherwise.
-		const pin = this.pkgman.pins.effectivePin(config);
-		if (pin) {
-			for (const inst of this.listInstalled()) {
-				if (
-					pinMatches(
-						pin,
-						inst.repoName,
-						inst.version.version ?? "",
-						inst.version.build,
-					)
-				) {
-					if (active !== inst.relativePath) {
-						config.active_version = inst.relativePath;
-						this.saveConfig(config);
-					}
-					return inst.path;
-				}
-			}
-			return null;
+		// active_version names, unless the user explicitly chose otherwise.
+		if (this.pkgman.pins.effectivePin(config)) {
+			return this.listInstalled().find((v) => v.isActive)?.path ?? null;
 		}
 
+		const active = config.active_version;
 		if (active) {
 			const activePath = path.join(this.installDir, active);
 			if (
@@ -432,10 +423,14 @@ export class Multiversion {
 	};
 
 	/**
-	 * Set the active version by its relative path.
+	 * Launch this install, by its relative path, when nothing pins another.
+	 *
+	 * Under a pin nothing reads active_version here, so it is left alone: an
+	 * older launcher sharing this folder may launch the build it names.
 	 */
 	setActive = (relativePath: string): void => {
 		const config = this.loadConfig();
+		if (this.pkgman.pins.effectivePin(config)) return;
 		config.active_version = relativePath;
 		this.saveConfig(config);
 	};
