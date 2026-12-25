@@ -15,11 +15,14 @@ import {
 import {
 	AvailableVersion,
 	formatAssetDate,
+	installedPackageVersion,
 	parseSemver,
 	resolvedPlaywrightVersion,
 	resolvedPlaywrightVersionStr,
 	Version,
+	wrapperVersion,
 } from "../src/launcher/pkgman.js";
+import { FIREFOX, Product } from "../src/product.js";
 import {
 	API,
 	bind,
@@ -60,6 +63,20 @@ describe("Version", () => {
 		const version = resolvedPlaywrightVersion();
 		expect(version).not.toBeNull();
 		expect(resolvedPlaywrightVersionStr()).toBe(version?.join("."));
+	});
+});
+
+describe("wrapperVersion", () => {
+	// Any installed package stands in for the browser repository's wrapper.
+	it("is the first of the launcher's names installed as a package", () => {
+		const installed = installedPackageVersion("playwright-core");
+		expect(installed).not.toBeNull();
+		const alias = new Product("camoutestfox", "Camoutestfox", FIREFOX, [
+			"playwright-core",
+		]);
+		expect(wrapperVersion(alias)).toBe(installed);
+		const none = new Product("camoutestfox", "Camoutestfox", FIREFOX);
+		expect(wrapperVersion(none)).toBeNull();
 	});
 });
 
