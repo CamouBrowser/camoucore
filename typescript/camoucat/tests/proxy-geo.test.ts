@@ -179,4 +179,17 @@ describe("NewContext identity", () => {
 				/^(useragent|devicescalefactor|timezoneid)$/,
 			);
 	});
+
+	it("renders at the drawn display scale, only with a viewport", async () => {
+		// The context path dropped the ratio, so Playwright rendered every
+		// context at 1, beside MacBook screens recorded only at 2.
+		const { browser, calls } = fakeBrowser();
+		await NewContext(browser, { os: "macos" });
+		expect([1, 2]).toContain(calls.options.deviceScaleFactor);
+		// Playwright refuses a scale on a context without a viewport.
+		await NewContext(browser, { os: "macos", viewport: null } as any);
+		expect(calls.options).not.toHaveProperty("deviceScaleFactor");
+		await NewContext(browser, { os: "macos", deviceScaleFactor: 1 } as any);
+		expect(calls.options.deviceScaleFactor).toBe(1);
+	});
 });

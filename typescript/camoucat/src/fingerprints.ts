@@ -1667,6 +1667,7 @@ function contextFingerprint({
 		const osName = targetOsFromPlatform(
 			pyStr(get(config, "navigator.platform", "")),
 		);
+		coherence.claimDisplayScale(config, fp, osName);
 
 		if (!("fonts" in config)) {
 			try {
@@ -1753,7 +1754,7 @@ function contextFingerprint({
 			width: config["screen.width"],
 			height: config["screen.height"],
 			colorDepth: config["screen.colorDepth"],
-			devicePixelRatio: null,
+			devicePixelRatio: config["window.devicePixelRatio"],
 		};
 		webgl = {
 			unmaskedVendor: config["webGl:vendor"],

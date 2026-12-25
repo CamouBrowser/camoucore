@@ -387,6 +387,29 @@ export function repairDevicePixelRatio(
 	}
 }
 
+/**
+ * Claim the scale of the display the fingerprint was recorded on
+ * (identity-dpr-is-drawn), with a browser zoom folded into it undone. fpgen.yml
+ * leaves the ratio unmapped, and a config that has one keeps it.
+ */
+export function claimDisplayScale(
+	config: Config,
+	fingerprint: Record<string, any>,
+	targetOs: string,
+	target?: number,
+): void {
+	const drawn = fingerprint.window?.devicePixelRatio;
+	if (
+		"window.devicePixelRatio" in config ||
+		typeof drawn !== "number" ||
+		!(drawn > 0)
+	)
+		return;
+	config["window.devicePixelRatio"] = drawn;
+	if (isZoomedRatio(drawn, targetOs))
+		repairDevicePixelRatio(config, targetOs, target);
+}
+
 function checkWindowChrome(config: Config, _targetOs: string): string | null {
 	const inner = config["window.innerHeight"];
 	const outer = config["window.outerHeight"];

@@ -367,6 +367,20 @@ def repair_device_pixel_ratio(config: Dict[str, Any], target_os: str,
             config[key] = int(round(value * scale))
 
 
+def claim_display_scale(config: Dict[str, Any], fingerprint: Dict[str, Any], target_os: str,
+                        target: Optional[float] = None) -> None:
+    """Claim the scale of the display the fingerprint was recorded on
+    (identity-dpr-is-drawn), with a browser zoom folded into it undone. fpgen.yml
+    leaves the ratio unmapped, and a config that has one keeps it."""
+    drawn = (fingerprint.get('window') or {}).get('devicePixelRatio')
+    if ('window.devicePixelRatio' in config or not isinstance(drawn, (int, float))
+            or isinstance(drawn, bool) or drawn <= 0):
+        return
+    config['window.devicePixelRatio'] = drawn
+    if is_zoomed_ratio(drawn, target_os):
+        repair_device_pixel_ratio(config, target_os, target)
+
+
 def _check_window_chrome(config: Dict[str, Any], target_os: str) -> Optional[str]:
     inner = config.get('window.innerHeight')
     outer = config.get('window.outerHeight')

@@ -11,7 +11,7 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from camoucore.compact_json import dumps
 from ._warnings import WARNINGS_DATA, FallbackWarning, _warn_from_caller
-from .coherence import firefox_release, hardware_cpu, intel_mac_cores
+from .coherence import claim_display_scale, firefox_release, hardware_cpu, intel_mac_cores
 from camoucore.ip import valid_ipv4, validate_ip
 from camoucore.launcher.fingerprints import (  # noqa: F401 -- part of this module's API
     MODERN_SCREEN_FLOOR,
@@ -1404,6 +1404,7 @@ def _context_fingerprint(
         _salt = identity_salt()
 
         os_name = platform_to_os(config.get('navigator.platform', ''))
+        claim_display_scale(config, fp, OS_KEYS[os_name])
 
         # fpgen.yml maps neither fonts nor voices
         if 'fonts' not in config:
@@ -1459,7 +1460,7 @@ def _context_fingerprint(
             'width': config.get('screen.width'),
             'height': config.get('screen.height'),
             'colorDepth': config.get('screen.colorDepth'),
-            'devicePixelRatio': None,
+            'devicePixelRatio': config.get('window.devicePixelRatio'),
         }
         webgl = {
             'unmaskedVendor': config.get('webGl:vendor'),

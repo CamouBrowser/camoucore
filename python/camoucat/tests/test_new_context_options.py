@@ -19,3 +19,36 @@ def test_the_drawn_viewport_fits_the_drawn_screen():
         opts, config = ident['context_options'], ident['config']
         assert opts['viewport']['width'] <= config['screen.width']
         assert opts['viewport']['height'] <= config['screen.height']
+
+
+def _context(monkeypatch, os, screen, dpr):
+    drawn = fp.generate_fingerprint(os=os)
+    drawn['screen'].update(screen, availLeft=0, availTop=0)
+    drawn['window'].update(devicePixelRatio=dpr, outerWidth=screen['width'], outerHeight=screen['availHeight'])
+    monkeypatch.setattr(fp, 'generate_fingerprint', lambda **_: drawn)
+    return fp.generate_context_fingerprint(os=os)
+
+
+def test_a_context_renders_at_the_drawn_display_scale(monkeypatch):
+    # The context path dropped the ratio, so Playwright rendered every context at 1:
+    # a MacBook's 1512x982, which only a Retina panel has, at devicePixelRatio 1.
+    screen = {'width': 1512, 'height': 982, 'availWidth': 1512, 'availHeight': 906}
+    ident = _context(monkeypatch, 'macos', screen, 2)
+    assert ident['context_options']['device_scale_factor'] == 2
+    assert ident['config']['screen.width'] == 1512
+
+
+def test_a_context_undoes_a_browser_zoom_folded_into_the_scale(monkeypatch):
+    # 1760x990 at 1.0909 is a 1920x1080 monitor at 110%, as on the launch path.
+    screen = {'width': 1760, 'height': 990, 'availWidth': 1760, 'availHeight': 946}
+    ident = _context(monkeypatch, 'windows', screen, 1.0909090909090908)
+    assert ident['context_options']['device_scale_factor'] == 1
+    assert (ident['config']['screen.width'], ident['config']['screen.height']) == (1920, 1080)
+    assert ident['context_options']['viewport']['width'] == 1920
+
+
+def test_the_drawn_scale_goes_with_the_viewport():
+    # Playwright refuses a scale on a context without a viewport.
+    ident = {'context_options': {'viewport': VIEWPORT, 'device_scale_factor': 2}}
+    assert 'device_scale_factor' not in utils.new_context_options(ident, {'no_viewport': True}, None, None)
+    assert utils.new_context_options(ident, {'device_scale_factor': 1}, None, None)['device_scale_factor'] == 1
