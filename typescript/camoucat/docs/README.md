@@ -599,7 +599,7 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 | `camera` | `boolean` | none | Draw an identity of a machine that has a webcam. Otherwise some have one and some have none, as real machines do. Grants no page the camera. |
 | `disable_coop` | `boolean` | `false` | Turn off Cross-Origin-Opener-Policy so elements in cross-origin iframes (such as the Turnstile checkbox) can be clicked. Warns. |
 | `main_world_eval` | `boolean` | `false` | Allow `page.evaluate("mw:...")` and `mw:` init scripts to run in the page's own world. See [Reading a page's own variables](#reading-a-pages-own-variables). |
-| `allow_addon_new_tab` | `boolean` | `false` | Let addons open tabs. |
+| `allow_addon_new_tab` | `boolean` | `false` | Let addons open tabs. Without it an addon's calls to do so fail: MetaMask cannot show its setup page, and Containerise, which swaps a tab for one in a container, closes the page. |
 | `enable_cache` | `boolean` | `false` | Keep Firefox's page and request caches. Uses more memory. |
 | `pin_cpu_cores` | `boolean` | `undefined` | Linux and Windows: pin the browser to as many cores as `navigator.hardwareConcurrency` claims, so a page timing parallel workers measures the same number. Unset pins where the OS can, `false` turns it off. The count is the identity's drawn one either way; macOS cannot pin, so a page there can measure the host's parallelism. Costs CPU and serializes concurrent launches. A pin the OS refuses (a restricted container) is a `LeakWarning`. |
 | `fingerprint` | fingerprint object in the launcher's shape | drawn | Use this fingerprint instead of drawing one. Warns. |
