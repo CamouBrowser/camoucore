@@ -2522,8 +2522,9 @@ export async function drawIdentity(
 		cpuClaim ? cpuClaim[1] : null,
 	);
 	if (identityCpu) setDefault(config, "cpu:identity", identityCpu);
+	// The architecture, not cpu:identity: that is unset where any x86 maker fits.
 	if (
-		["intel", "amd"].includes(config["cpu:identity"] as string) &&
+		config["userAgentData.architecture"] === "x86" &&
 		utilsDeps.hostArch() === "arm64"
 	) {
 		LeakWarning.warn(loadWarnings().x86_identity_on_arm, i_know_what_im_doing);

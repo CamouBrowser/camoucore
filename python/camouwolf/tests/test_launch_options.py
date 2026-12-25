@@ -140,6 +140,23 @@ def test_caller_config_wins_and_is_kept(options):
     assert config['navigator.hardwareConcurrency'] == 6 and config['timezone'] == 'Asia/Tokyo'
 
 
+@pytest.mark.parametrize('host, warns', [('aarch64', True), ('arm64', True), ('x86_64', False)])
+@pytest.mark.parametrize('gpu', ['Intel', 'NVIDIA'])
+def test_an_x86_identity_on_an_arm_host_warns_whatever_its_gpu(options, monkeypatch, gpu, host, warns):
+    """An NVIDIA GPU sits beside either x86 maker, so it sets no cpu:identity,
+    and the launch said nothing (camoucore#25)."""
+    from camoucore.camouwolf.webgl import chrome_gpus
+
+    monkeypatch.setattr(utils.platform, 'machine', lambda: host)
+    pair = next(pair for pair in sorted(chrome_gpus('windows')) if f'({gpu})' in pair[0])
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        config = config_of(options(os='windows', webgl_config=pair, config={'navigator.hardwareConcurrency': 8}))
+    assert config['userAgentData.architecture'] == 'x86'
+    assert config.get('cpu:identity') == ('intel' if gpu == 'Intel' else None)
+    assert any('this host is ARM' in str(w.message) for w in caught) == warns
+
+
 def test_the_battery_is_a_desktop_on_mains_power_unless_claimed(options):
     config = config_of(options(os='windows'))
     assert (config['battery:charging'], config['battery:level']) == (True, 1.0)
