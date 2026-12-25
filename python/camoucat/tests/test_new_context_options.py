@@ -66,3 +66,11 @@ def test_the_window_fits_the_drawn_available_screen(monkeypatch):
 def test_an_overridden_scale_is_the_one_rendered():
     ident = fp.generate_context_fingerprint(os='windows', config_overrides={'window.devicePixelRatio': 1.5})
     assert ident['context_options']['device_scale_factor'] == 1.5
+
+
+def test_a_context_without_a_drawn_scale_keeps_the_browsers(monkeypatch):
+    drawn = fp.generate_fingerprint(os='windows')
+    drawn['window'].pop('devicePixelRatio')
+    monkeypatch.setattr(fp, 'generate_fingerprint', lambda **_: drawn)
+    ident = fp.generate_context_fingerprint(os='windows')
+    assert 'device_scale_factor' not in ident['context_options']

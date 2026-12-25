@@ -51,8 +51,8 @@ NOT_PER_CONTEXT = {
     'window.screenY': 'the browser window\'s',
 }
 
-# A launch matches a Mac's cores to the GPU it draws.
-NOT_PER_LAUNCH = {'macos': {'navigator.hardwareConcurrency': 'the drawn GPU\'s machine'}}
+# A launch caps the cores at the host's, so what it claims depends on the host.
+NOT_PER_LAUNCH = {'navigator.hardwareConcurrency': 'capped at the host\'s cores (fix_hardware_concurrency)'}
 
 READ = """(names) => {
   const from = { navigator, screen, window };
@@ -104,7 +104,7 @@ def main() -> int:
         with browser_class(headless=True, os=os, fingerprint=copy.deepcopy(drawn), canvas_noise=True,
                            i_know_what_im_doing=True) as browser:
             problems += compare(f'{os} launch', drawn, browser.new_page(),
-                                {**NOT_AS_DRAWN, **NOT_PER_LAUNCH.get(os, {})})
+                                {**NOT_AS_DRAWN, **NOT_PER_LAUNCH})
             fingerprints.generate_fingerprint = lambda **_: copy.deepcopy(drawn)
             try:
                 context = api.NewContext(browser, os=os)

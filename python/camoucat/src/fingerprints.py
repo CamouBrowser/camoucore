@@ -1460,7 +1460,7 @@ def _context_fingerprint(
             'width': config.get('screen.width'),
             'height': config.get('screen.height'),
             'colorDepth': config.get('screen.colorDepth'),
-            'devicePixelRatio': config['window.devicePixelRatio'],
+            'devicePixelRatio': config.get('window.devicePixelRatio'),
         }
         webgl = {
             'unmaskedVendor': config.get('webGl:vendor'),
@@ -1520,7 +1520,7 @@ def _context_fingerprint(
         frame_width, frame_height = WINDOW_FRAME[OS_KEYS[platform_to_os(config.get('navigator.platform', ''))]]
         context_options['viewport'] = {
             'width': (config.get('screen.availWidth') or sw) - frame_width,
-            'height': max((config.get('screen.availHeight') or sh) - frame_height, 600),
+            'height': (config.get('screen.availHeight') or sh) - frame_height,
         }
     dpr = config.get('window.devicePixelRatio') or screen.get('devicePixelRatio')
     if dpr:
