@@ -150,3 +150,56 @@ def test_contexts_without_socks5_credentials_get_no_script(proxy):
     context = asyncio.run(browser._impl_obj.new_context(proxy=proxy))
     assert browser._impl_obj.calls == [{"proxy": proxy}]
     assert context.scripts == []
+
+
+class _SyncContext:
+    def __init__(self):
+        self.scripts = []
+
+    def add_init_script(self, script=None, path=None):
+        self.scripts.append(script)
+
+
+def _persistent(context):
+    """A driver whose persistent launch returns `context`."""
+
+    class Firefox:
+        def launch_persistent_context(self, **options):
+            return context
+
+    class AsyncFirefox:
+        async def launch_persistent_context(self, **options):
+            return context
+
+    class Playwright:
+        firefox = Firefox() if isinstance(context, _SyncContext) else AsyncFirefox()
+
+    return Playwright()
+
+
+# What launch_options() returns for a SOCKS5 proxy with credentials.
+PERSISTENT = {"proxy": {"server": "socks5://127.0.0.1:1080"}, "env": ip.proxy_auth_env(AUTH), "headless": True}
+
+
+def test_a_persistent_context_gets_the_launch_credentials():
+    """Playwright sets the launch proxy on the persistent context too, and that
+    context's proxy is used without the launch-level credentials (camoucore#23)."""
+    from camoucore.camoucat import async_api, sync_api
+
+    context = _SyncContext()
+    sync_api.NewBrowser(_persistent(context), from_options=dict(PERSISTENT), persistent_context=True, telemetry=False)
+    assert [_juggler_reads(s) for s in context.scripts] == [AUTH]
+
+    context = _Context()
+    asyncio.run(async_api.AsyncNewBrowser(
+        _persistent(context), from_options=dict(PERSISTENT), persistent_context=True, telemetry=False))
+    assert [_juggler_reads(s) for s in context.scripts] == [AUTH]
+
+
+def test_a_persistent_context_without_socks5_credentials_gets_no_script():
+    from camoucore.camoucat import sync_api
+
+    context = _SyncContext()
+    sync_api.NewBrowser(_persistent(context), from_options={"headless": True}, persistent_context=True,
+                        telemetry=False)
+    assert context.scripts == []
