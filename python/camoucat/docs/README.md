@@ -50,7 +50,7 @@ browser camoucore's CI tested it with.
 
 | Requirement | Value |
 |---|---|
-| Python | 3.11 to 3.14 |
+| Python | 3.11 to 3.15 |
 | Playwright | below 1.63 (installed as a dependency) |
 | `pro` extra | needed for [Camoucat Pro](#camoucat-pro) profiles and `camoucat fetch pro`: `pip install -U "camoucat[geoip,pro]"` |
 | `geoip` extra | needed for `geoip=`; downloads the [GeoIP All-in-One](https://github.com/daijro/geoip-all-in-one) database, refreshed once it is a week old (a failed refresh keeps the local copy, with a warning), into `~/.cache/camoucore/geoip` on Linux (camoucore's cache, shared by every launcher built on it) |
@@ -540,7 +540,7 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 | `camera` | `bool` | none | Draw an identity of a machine that has a webcam. Otherwise some have one and some have none, as real machines do. Grants no page the camera. |
 | `disable_coop` | `bool` | `False` | Turn off Cross-Origin-Opener-Policy so elements in cross-origin iframes (such as the Turnstile checkbox) can be clicked. Warns. |
 | `main_world_eval` | `bool` | `False` | Allow `page.evaluate("mw:...")` and `mw:` init scripts to run in the page's own world. |
-| `allow_addon_new_tab` | `bool` | `False` | Let addons open tabs. |
+| `allow_addon_new_tab` | `bool` | `False` | Let addons open tabs. Without it an addon's calls to do so fail: MetaMask cannot show its setup page, and Containerise, which swaps a tab for one in a container, closes the page. |
 | `enable_cache` | `bool` | `False` | Keep Firefox's page and request caches. Uses more memory. |
 | `pin_cpu_cores` | `bool` | `None` | Linux and Windows: pin the browser to as many cores as `navigator.hardwareConcurrency` claims, so a page timing parallel workers measures the same number. `None` pins where the OS can, `False` turns it off. The count is the identity's drawn one either way; macOS cannot pin, so a page there can measure the host's parallelism. Costs CPU and serializes concurrent launches. A pin the OS refuses (a restricted container) is a `LeakWarning`. |
 | `fingerprint` | fpgen fingerprint `dict` | drawn | Use this fpgen fingerprint instead of drawing one. Warns. |
