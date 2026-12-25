@@ -97,6 +97,11 @@ MAX_PLAUSIBLE_TOUCH_POINTS = 10
 # the bottom 2 rows dead, which the boundary-sweep guard caught.
 BROWSER_CHROME_HEIGHT = 86
 
+# What the browser adds around the page for the claimed OS, (width, height) in CSS
+# pixels: outer less inner of a context's window, measured in 159.0. Windows and
+# GNOME draw a frame around a window that is not maximized.
+WINDOW_FRAME = {'win': (16, 92), 'mac': (0, 86), 'lin': (52, 137)}
+
 # GPU strings that are not possible on macOS. Firefox 152 renders WebGL on a Mac
 # through CGL, not ANGLE: its SanitizeRenderer has no ANGLE-on-Metal branch
 # (Bug 2046027 added one after 152). From ANGLE_METAL_FROM on, a Mac reports
@@ -365,6 +370,20 @@ def repair_device_pixel_ratio(config: Dict[str, Any], target_os: str,
         value = config.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             config[key] = int(round(value * scale))
+
+
+def claim_display_scale(config: Dict[str, Any], fingerprint: Dict[str, Any], target_os: str,
+                        target: Optional[float] = None) -> None:
+    """Claim the scale of the display the fingerprint was recorded on
+    (identity-dpr-is-drawn), with a browser zoom folded into it undone. fpgen.yml
+    leaves the ratio unmapped, and a config that has one keeps it."""
+    drawn = (fingerprint.get('window') or {}).get('devicePixelRatio')
+    if ('window.devicePixelRatio' in config or not isinstance(drawn, (int, float))
+            or isinstance(drawn, bool) or drawn <= 0):
+        return
+    config['window.devicePixelRatio'] = drawn
+    if is_zoomed_ratio(drawn, target_os):
+        repair_device_pixel_ratio(config, target_os, target)
 
 
 def _check_window_chrome(config: Dict[str, Any], target_os: str) -> Optional[str]:

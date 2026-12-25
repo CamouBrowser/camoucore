@@ -1667,6 +1667,7 @@ function contextFingerprint({
 		const osName = targetOsFromPlatform(
 			pyStr(get(config, "navigator.platform", "")),
 		);
+		coherence.claimDisplayScale(config, fp, OS_TO_KEY[osName]);
 
 		if (!("fonts" in config)) {
 			try {
@@ -1714,12 +1715,7 @@ function contextFingerprint({
 			!pyTruthy(config["webGl:vendor"]) ||
 			!pyTruthy(config["webGl:renderer"])
 		) {
-			const osMap: Record<string, TargetOS> = {
-				macos: "mac",
-				linux: "lin",
-				windows: "win",
-			};
-			let targetOs: TargetOS | undefined = osMap[os ?? ""];
+			let targetOs: TargetOS | undefined = OS_TO_KEY[os ?? ""];
 			if (!targetOs) {
 				const plat = pyStr(get(config, "navigator.platform", ""));
 				targetOs =
@@ -1753,7 +1749,7 @@ function contextFingerprint({
 			width: config["screen.width"],
 			height: config["screen.height"],
 			colorDepth: config["screen.colorDepth"],
-			devicePixelRatio: null,
+			devicePixelRatio: config["window.devicePixelRatio"],
 		};
 		webgl = {
 			unmaskedVendor: config["webGl:vendor"],
@@ -1808,9 +1804,19 @@ function contextFingerprint({
 	if (pyTruthy(ua)) contextOptions.userAgent = ua;
 	const sw = screen.width;
 	const sh = screen.height;
-	if (pyTruthy(sw) && pyTruthy(sh))
-		contextOptions.viewport = { width: sw, height: Math.max(sh - 28, 600) };
-	const dpr = screen.devicePixelRatio;
+	if (pyTruthy(sw) && pyTruthy(sh)) {
+		// The window is the viewport plus its frame, and has to fit the available screen.
+		const claimedOs = targetOsFromPlatform(
+			pyStr(get(config, "navigator.platform", "")),
+		);
+		const [frameWidth, frameHeight] =
+			coherence.WINDOW_FRAME[OS_TO_KEY[claimedOs]];
+		contextOptions.viewport = {
+			width: (config["screen.availWidth"] || sw) - frameWidth,
+			height: (config["screen.availHeight"] || sh) - frameHeight,
+		};
+	}
+	const dpr = config["window.devicePixelRatio"] || screen.devicePixelRatio;
 	if (pyTruthy(dpr)) contextOptions.deviceScaleFactor = dpr;
 	let tz = config.timezone;
 	if (!pyTruthy(tz)) tz = resolvedPreset.timezone;
