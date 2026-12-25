@@ -337,3 +337,174 @@ describe.runIf(
 		await tool("session_close", { session_id });
 	});
 });
+
+/**
+ * Signing in without the agent seeing a password: from the profile's saved
+ * logins, through the browser's own dropdown, and from a password manager's
+ * CLI. fixtures/saved-logins is a profile a stock Firefox saved two logins
+ * in (alice@example.com and bob@example.com, dummy passwords); each run
+ * points them at this server's origin, which logins.json keeps in plain text.
+ * Its content-prefs.sqlite zooms 127.0.0.1 to 80%, as a person's profile
+ * keeps a zoomed site: with it, every click on the page missed.
+ */
+describe.runIf(
+	prerequisite(
+		"CAMOUCORE_MCP_LAUNCHER",
+		Boolean(LAUNCHER),
+		"the launcher to drive (camoufox or camouwolf), with its browser installed",
+	),
+)(`camoucore-mcp sign-in on ${LAUNCHER}`, () => {
+	const VAULT_PASSWORD = "vault-password-never-shown";
+	const SAVED_PASSWORDS = ["fixture-pass-alice", "fixture-pass-bob"];
+	let site: http.Server;
+	let origin: string;
+	let client: Client;
+	let scratch: string;
+
+	// A sign-in drawn without a <form>, as Cloudflare's is; the page checks
+	// the password itself, so the test never needs to read it back.
+	const SIGN_IN = (expected: string[]) => `<!doctype html><title>Sign in</title>
+<div><label>Email <input type="email" id="user" autocomplete="username"></label>
+<label>Password <input type="password" id="pw" autocomplete="current-password"></label>
+<button id="go">Sign in</button></div>
+<p>Waiting</p>
+<script>
+const expected = ${JSON.stringify(expected)};
+document.getElementById("go").onclick = () => {
+  const ok = expected.includes(document.getElementById("pw").value);
+  document.querySelector("p").textContent = document.getElementById("user").value + (ok ? " signed in" : " refused");
+};
+</script>`;
+
+	beforeAll(async () => {
+		site = http.createServer((request, response) => {
+			response.setHeader("Content-Type", "text/html");
+			response.end(
+				request.url === "/vault"
+					? SIGN_IN([VAULT_PASSWORD])
+					: SIGN_IN(SAVED_PASSWORDS),
+			);
+		});
+		await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+		origin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+		scratch = fs.mkdtempSync(path.join(os.tmpdir(), "camoucore-mcp-sign-in-"));
+
+		const profile = path.join(scratch, "profile");
+		fs.cpSync(path.join(HERE, "fixtures", "saved-logins"), profile, {
+			recursive: true,
+		});
+		const loginsFile = path.join(profile, "logins.json");
+		const logins = JSON.parse(fs.readFileSync(loginsFile, "utf8"));
+		for (const login of logins.logins) login.hostname = origin;
+		fs.writeFileSync(loginsFile, JSON.stringify(logins));
+		// An extension the person installed, which the session must not run.
+		fs.mkdirSync(path.join(profile, "extensions"));
+		fs.writeFileSync(path.join(profile, "extensions.json"), "{}");
+
+		const vault = path.join(scratch, "vault.mjs");
+		fs.writeFileSync(
+			vault,
+			`#!/usr/bin/env node
+const [command, id] = process.argv.slice(2);
+if (command === "list") console.log(JSON.stringify([{ id: "1", username: "vera@example.com", urls: [${JSON.stringify(origin)}] }]));
+else if (command === "get" && id === "1") console.log(JSON.stringify({ username: "vera@example.com", password: ${JSON.stringify(VAULT_PASSWORD)} }));
+else process.exit(1);
+`,
+			{ mode: 0o755 },
+		);
+
+		client = new Client({ name: "test", version: "1.0.0" });
+		await client.connect(
+			new StdioClientTransport({
+				command: process.execPath,
+				args: [
+					path.join(HERE, "..", "..", "..", "dist", LAUNCHER, "src", "cli.js"),
+					"mcp",
+					"--profile",
+					profile,
+					"--password-manager",
+					`exec:${vault}`,
+				],
+				env: process.env as Record<string, string>,
+				stderr: "inherit",
+			}),
+		);
+	});
+
+	afterAll(async () => {
+		await client?.close();
+		site?.close();
+		if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+	});
+
+	const call = async (name: string, args: Record<string, unknown> = {}) => {
+		const raw: any = await client.callTool(
+			{ name, arguments: args },
+			undefined,
+			{ timeout: 120_000 },
+		);
+		const text: string = raw.content[0].text;
+		for (const secret of [VAULT_PASSWORD, ...SAVED_PASSWORDS]) {
+			expect(text).not.toContain(secret);
+		}
+		const json = JSON.parse(text);
+		expect(Boolean(raw.isError), text).toBe(false);
+		return json;
+	};
+	const refOf = (snapshot: string, label: string) => {
+		const line = snapshot.split("\n").find((l) => l.includes(label));
+		const ref = line?.match(/\[ref=((?:f\d+)?e\d+)\]/)?.[1];
+		expect(ref, `${label} in\n${snapshot}`).toBeDefined();
+		return ref as string;
+	};
+	const signIn = async (session_id: string) => {
+		const { snapshot } = await call("snapshot", { session_id });
+		await call("click", {
+			session_id,
+			ref: refOf(snapshot, 'button "Sign in"'),
+		});
+		return (await call("snapshot", { session_id, find: "paragraph" }))
+			.snapshot as string;
+	};
+
+	it("fills a saved login from the browser's dropdown in a profile session", async () => {
+		const { tools } = await client.listTools();
+		if (!tools.some((tool) => tool.name === "fill_saved_login")) {
+			// Only an engine whose profile keeps its logins where the server can
+			// count them offers it.
+			expect(LAUNCHER).toBe("camouwolf");
+			return;
+		}
+		const { session_id } = await call("session_open", { profile: true });
+		await call("navigate", { session_id, url: `${origin}/` });
+		const { snapshot } = await call("snapshot", { session_id });
+		const filled = await call("fill_saved_login", {
+			session_id,
+			ref: refOf(snapshot, 'textbox "Email"'),
+			username: "bob@example.com",
+		});
+		expect(filled).toMatchObject({
+			username: "bob@example.com",
+			saved_logins: 2,
+		});
+		expect(await signIn(session_id)).toContain("bob@example.com signed in");
+		await call("session_close", { session_id });
+	});
+
+	it("signs in from the password manager", async () => {
+		const { session_id } = await call("session_open", {});
+		await call("navigate", { session_id, url: `${origin}/vault` });
+		const { snapshot } = await call("snapshot", { session_id });
+		const filled = await call("fill_vault_login", {
+			session_id,
+			ref: refOf(snapshot, 'textbox "Email"'),
+		});
+		expect(filled).toEqual({
+			filled: refOf(snapshot, 'textbox "Email"'),
+			username: "vera@example.com",
+			password: "typed",
+		});
+		expect(await signIn(session_id)).toContain("vera@example.com signed in");
+		await call("session_close", { session_id });
+	});
+});

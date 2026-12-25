@@ -77,6 +77,19 @@ function fakePage() {
 			note({ action: "fill", selector: "password field", argument: value });
 			page.login.pass = value;
 		},
+		// A sign-in that asks for the password on its next page hides the field.
+		isVisible: async () => !page.login.passwordHidden,
+		click: async () => note({ action: "click", selector: "password field" }),
+		pressSequentially: async (value) => {
+			note({
+				action: "pressSequentially",
+				selector: "password field",
+				argument: value,
+			});
+			page.login.pass += value;
+		},
+		press: async (key) =>
+			note({ action: "press", selector: "password field", argument: key }),
 	};
 	const mainFrame = {
 		url: () => url,
@@ -123,7 +136,10 @@ function fakePage() {
 			},
 			click: act("click"),
 			hover: act("hover"),
-			pressSequentially: act("pressSequentially"),
+			pressSequentially: async (value) => {
+				await act("pressSequentially")(value);
+				if (page.login && field[selector]) page.login[field[selector]] += value;
+			},
 			press: act("press"),
 			scrollIntoViewIfNeeded: act("scrollIntoViewIfNeeded"),
 			ariaSnapshot: async (options) => {
