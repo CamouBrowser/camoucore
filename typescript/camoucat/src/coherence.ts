@@ -71,6 +71,14 @@ export const MAX_PLAUSIBLE_TOUCH_POINTS = 10;
 export const BROWSER_CHROME_HEIGHT = 86;
 
 /**
+ * What the browser adds around the page for the claimed OS, [width, height] in
+ * CSS pixels: outer less inner of a context's window, measured in 159.0. Windows
+ * and GNOME draw a frame around a window that is not maximized.
+ */
+export const WINDOW_FRAME: Readonly<Record<string, readonly [number, number]>> =
+	{ win: [16, 92], mac: [0, 86], lin: [52, 137] };
+
+/**
  * GPU strings that are not possible on macOS: Firefox 152 has no ANGLE on a
  * Mac. "Intel(R) HD Graphics 400" and "Radeon R9 200 Series" are the buckets
  * an Intel Mac's UHD 630 and Radeon Pro 5300M report.

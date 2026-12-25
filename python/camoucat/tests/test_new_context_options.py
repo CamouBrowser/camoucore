@@ -2,6 +2,7 @@
 
 from camoucore.camoucat import fingerprints as fp
 from camoucore.camoucat import utils
+from camoucore.camoucat.coherence import WINDOW_FRAME
 
 VIEWPORT = {'width': 1000, 'height': 700}
 
@@ -44,7 +45,6 @@ def test_a_context_undoes_a_browser_zoom_folded_into_the_scale(monkeypatch):
     ident = _context(monkeypatch, 'windows', screen, 1.0909090909090908)
     assert ident['context_options']['device_scale_factor'] == 1
     assert (ident['config']['screen.width'], ident['config']['screen.height']) == (1920, 1080)
-    assert ident['context_options']['viewport']['width'] == 1920
 
 
 def test_the_drawn_scale_goes_with_the_viewport():
@@ -52,3 +52,17 @@ def test_the_drawn_scale_goes_with_the_viewport():
     ident = {'context_options': {'viewport': VIEWPORT, 'device_scale_factor': 2}}
     assert 'device_scale_factor' not in utils.new_context_options(ident, {'no_viewport': True}, None, None)
     assert utils.new_context_options(ident, {'device_scale_factor': 1}, None, None)['device_scale_factor'] == 1
+
+
+def test_the_window_fits_the_drawn_available_screen(monkeypatch):
+    # The viewport was the screen less 28, but the browser adds the claimed OS's
+    # frame around it: a page read outerHeight 1040 on a 982 pixel screen.
+    screen = {'width': 1920, 'height': 1080, 'availWidth': 1920, 'availHeight': 1032}
+    viewport = _context(monkeypatch, 'windows', screen, 1)['context_options']['viewport']
+    frame = WINDOW_FRAME['win']
+    assert (viewport['width'] + frame[0], viewport['height'] + frame[1]) == (1920, 1032)
+
+
+def test_an_overridden_scale_is_the_one_rendered():
+    ident = fp.generate_context_fingerprint(os='windows', config_overrides={'window.devicePixelRatio': 1.5})
+    assert ident['context_options']['device_scale_factor'] == 1.5

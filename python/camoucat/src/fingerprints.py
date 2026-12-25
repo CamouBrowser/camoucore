@@ -11,7 +11,7 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from camoucore.compact_json import dumps
 from ._warnings import WARNINGS_DATA, FallbackWarning, _warn_from_caller
-from .coherence import claim_display_scale, firefox_release, hardware_cpu, intel_mac_cores
+from .coherence import WINDOW_FRAME, claim_display_scale, firefox_release, hardware_cpu, intel_mac_cores
 from camoucore.ip import valid_ipv4, validate_ip
 from camoucore.launcher.fingerprints import (  # noqa: F401 -- part of this module's API
     MODERN_SCREEN_FLOOR,
@@ -1460,7 +1460,7 @@ def _context_fingerprint(
             'width': config.get('screen.width'),
             'height': config.get('screen.height'),
             'colorDepth': config.get('screen.colorDepth'),
-            'devicePixelRatio': config.get('window.devicePixelRatio'),
+            'devicePixelRatio': config['window.devicePixelRatio'],
         }
         webgl = {
             'unmaskedVendor': config.get('webGl:vendor'),
@@ -1516,11 +1516,13 @@ def _context_fingerprint(
     sw = screen.get('width')
     sh = screen.get('height')
     if sw and sh:
+        # The window is the viewport plus its frame, and has to fit the available screen.
+        frame_width, frame_height = WINDOW_FRAME[OS_KEYS[platform_to_os(config.get('navigator.platform', ''))]]
         context_options['viewport'] = {
-            'width': sw,
-            'height': max(sh - 28, 600),
+            'width': (config.get('screen.availWidth') or sw) - frame_width,
+            'height': max((config.get('screen.availHeight') or sh) - frame_height, 600),
         }
-    dpr = screen.get('devicePixelRatio')
+    dpr = config.get('window.devicePixelRatio') or screen.get('devicePixelRatio')
     if dpr:
         context_options['device_scale_factor'] = dpr
     tz = config.get('timezone')

@@ -1575,6 +1575,13 @@ export interface ContextFingerprint {
 }
 
 /** The OS a navigator.platform value presents, as a Camoucat OS name. */
+/** The short names coherence and the WebGL data key an OS by. */
+const OS_KEYS: Readonly<Record<string, TargetOS>> = {
+	macos: "mac",
+	linux: "lin",
+	windows: "win",
+};
+
 export function targetOsFromPlatform(plat: string): SupportedOS {
 	if (plat === "Win32") return "windows";
 	if (plat.includes("Linux") || plat.includes("linux")) return "linux";
@@ -1667,7 +1674,7 @@ function contextFingerprint({
 		const osName = targetOsFromPlatform(
 			pyStr(get(config, "navigator.platform", "")),
 		);
-		coherence.claimDisplayScale(config, fp, osName);
+		coherence.claimDisplayScale(config, fp, OS_KEYS[osName]);
 
 		if (!("fonts" in config)) {
 			try {
@@ -1715,12 +1722,7 @@ function contextFingerprint({
 			!pyTruthy(config["webGl:vendor"]) ||
 			!pyTruthy(config["webGl:renderer"])
 		) {
-			const osMap: Record<string, TargetOS> = {
-				macos: "mac",
-				linux: "lin",
-				windows: "win",
-			};
-			let targetOs: TargetOS | undefined = osMap[os ?? ""];
+			let targetOs: TargetOS | undefined = OS_KEYS[os ?? ""];
 			if (!targetOs) {
 				const plat = pyStr(get(config, "navigator.platform", ""));
 				targetOs =
@@ -1809,9 +1811,19 @@ function contextFingerprint({
 	if (pyTruthy(ua)) contextOptions.userAgent = ua;
 	const sw = screen.width;
 	const sh = screen.height;
-	if (pyTruthy(sw) && pyTruthy(sh))
-		contextOptions.viewport = { width: sw, height: Math.max(sh - 28, 600) };
-	const dpr = screen.devicePixelRatio;
+	if (pyTruthy(sw) && pyTruthy(sh)) {
+		// The window is the viewport plus its frame, and has to fit the available screen.
+		const claimedOs = targetOsFromPlatform(
+			pyStr(get(config, "navigator.platform", "")),
+		);
+		const [frameWidth, frameHeight] =
+			coherence.WINDOW_FRAME[OS_KEYS[claimedOs]];
+		contextOptions.viewport = {
+			width: (config["screen.availWidth"] || sw) - frameWidth,
+			height: Math.max((config["screen.availHeight"] || sh) - frameHeight, 600),
+		};
+	}
+	const dpr = config["window.devicePixelRatio"] || screen.devicePixelRatio;
 	if (pyTruthy(dpr)) contextOptions.deviceScaleFactor = dpr;
 	let tz = config.timezone;
 	if (!pyTruthy(tz)) tz = resolvedPreset.timezone;

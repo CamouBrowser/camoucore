@@ -97,6 +97,11 @@ MAX_PLAUSIBLE_TOUCH_POINTS = 10
 # the bottom 2 rows dead, which the boundary-sweep guard caught.
 BROWSER_CHROME_HEIGHT = 86
 
+# What the browser adds around the page for the claimed OS, (width, height) in CSS
+# pixels: outer less inner of a context's window, measured in 159.0. Windows and
+# GNOME draw a frame around a window that is not maximized.
+WINDOW_FRAME = {'win': (16, 92), 'mac': (0, 86), 'lin': (52, 137)}
+
 # GPU strings that are not possible on macOS. Firefox 152 renders WebGL on a Mac
 # through CGL, not ANGLE: its SanitizeRenderer has no ANGLE-on-Metal branch
 # (Bug 2046027 added one after 152). From ANGLE_METAL_FROM on, a Mac reports
