@@ -28,7 +28,7 @@ nothing has to change at once:
 | `import camoufox`, `Camoufox`, `AsyncCamoufox` | `import camoucat`, `Camoucat`, `AsyncCamoucat` | The same modules and classes. |
 | the `camoufox` command | the `camoucat` command | The same CLI. |
 | `CAMOUFOX_*` environment variables | `CAMOUCAT_*` | Both are read; when both are set, `CAMOUCAT_*` wins. Messages name the new one. |
-| `~/.cache/camoufox` and `~/.config/camoufox` on Linux | `~/.cache/camoucat` and `~/.config/camoucat` | A folder under the old name keeps being used, so the browser is not downloaded again and your defaults file is still read. A new install, or a folder under the new name once it exists, uses the new one. |
+| `~/.cache/camoufox` and `~/.config/camoufox` on Linux | `~/.cache/camoucat` and `~/.config/camoucat` | A folder under the old name keeps being used, so the browser is not downloaded again and your defaults file is still read. A new install, or a folder under the new name once it exists, uses the new one; for the browser's folder, the new name's counts once it holds an install, since the browser creates a cache folder under it on its first run. |
 | Browser builds released as `camoufox-<version>-<build>-<os>.<arch>.zip`, holding `camoufox-bin`, `camoufox.exe` or `Camoufox.app` | `camoucat-<version>-<build>-<os>.<arch>.zip`, holding `camoucat-bin`, `camoucat.exe` or `Camoucat.app` | A build released under either name is found, installed and launched. |
 
 The browser's repository and its release tags stay where they are,
