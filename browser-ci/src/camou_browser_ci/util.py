@@ -259,7 +259,7 @@ def http_json(url: str, *, timeout: int = 30, headers: Optional[Dict[str, str]] 
     import urllib.request
 
     req = urllib.request.Request(url, headers={"User-Agent": f"{BROWSER.name}-ci", **(headers or {})})
-    for wait in (1, 3, 9, None):
+    for wait in (5, 10, 20, 40, None):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
                 return json.loads(resp.read().decode("utf-8"))

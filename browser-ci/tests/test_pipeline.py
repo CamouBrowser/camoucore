@@ -626,7 +626,7 @@ def test_a_failed_fetch_stops_the_run_and_does_not_change_the_suite(playwright_s
     with pytest.raises(OSError):
         resolve(browser_version="158.0.1")
     # Refused for good is not asked again.
-    assert sum("/v1.62.0/" in url for url in asked) == (1 if failure == 403 else 4)
+    assert sum("/v1.62.0/" in url for url in asked) == (1 if failure == 403 else 5)
 
 
 def test_a_fetch_that_recovers_is_used(playwright_site, monkeypatch):
