@@ -1148,12 +1148,34 @@ export function rendererBucket(renderer: string): string {
 	return core.startsWith("NVIDIA ") ? core.slice("NVIDIA ".length) : core;
 }
 
+/**
+ * What Firefox reports under privacy.resistFingerprinting. A Camoucat identity
+ * presents none of RFP's other changes (UTC, rounded windows), so "Mozilla"
+ * beside them names a browser that does not exist.
+ */
+export const RFP_RENDERER = "Mozilla";
+
 /** Whether `renderer` is a software rasterizer rather than real hardware. */
 export function isSoftwareRenderer(
 	renderer: string | null | undefined,
 ): boolean {
 	return (
 		!!renderer && SOFTWARE_RENDERERS.some((name) => renderer.includes(name))
+	);
+}
+
+/**
+ * Whether a BrowserForge `gpu` value is a hardware GPU, not a software
+ * rasterizer or Firefox's resistFingerprinting mask.
+ */
+function isUsableGpu(gpu: unknown): boolean {
+	if (!isPlainObject(gpu)) return false;
+	const renderer = gpu.renderer;
+	return (
+		typeof renderer === "string" &&
+		renderer.length > 0 &&
+		!isSoftwareRenderer(renderer) &&
+		renderer !== RFP_RENDERER
 	);
 }
 
@@ -1884,6 +1906,21 @@ export function fromFpgen(
 	return camoucatData;
 }
 
+function isGpuConditionKey(key: string): boolean {
+	return (
+		key === "gpu" ||
+		key === "videoCard" ||
+		key.startsWith("gpu.") ||
+		key.startsWith("videoCard.")
+	);
+}
+
+function hasGpuCondition(conditions: Record<string, any>): boolean {
+	if (Object.keys(conditions).some(isGpuConditionKey)) return true;
+	const nested = conditions.conditions;
+	return isPlainObject(nested) && Object.keys(nested).some(isGpuConditionKey);
+}
+
 export interface GenerateFingerprintOptions {
 	/** Outer window size [width, height], applied after generation. */
 	window?: readonly [number, number] | null;
@@ -1918,6 +1955,12 @@ export function generateFingerprint({
 		});
 		// BrowserForge takes a list of alternatives.
 		conditions.os = resolved.length === 1 ? resolved[0] : resolved;
+	}
+	// Reject software rasterizers and the resistFingerprinting "Mozilla" mask
+	// by default, matching webgl.sampleWebglForScreen(), unless the caller
+	// explicitly constrains the GPU node.
+	if (!hasGpuCondition(conditions)) {
+		conditions.gpu = isUsableGpu;
 	}
 	const screenConditions = screen ? screen.asConditions() : {};
 	let fingerprint: Record<string, any>;
