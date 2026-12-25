@@ -1232,6 +1232,16 @@ export function createServer(
 		},
 		onSession(
 			async (session, args: { session_id: string; x: number; y: number }) => {
+				const { width, height } = await session.page.evaluate(() => ({
+					width: innerWidth,
+					height: innerHeight,
+				}));
+				// The browser drops a press outside the viewport without a word.
+				if (args.x >= width || args.y >= height) {
+					throw new Error(
+						`(${args.x}, ${args.y}) is outside the ${width}x${height} viewport, so nothing was clicked. Scroll it into view.`,
+					);
+				}
 				await settled(session.page, () => click(session, args));
 				return answer({
 					clicked: { x: args.x, y: args.y },

@@ -329,6 +329,10 @@ describe("camoucore-mcp tools", () => {
 		expect(
 			(await mcp.tool("click_at", { session_id, x: -1, y: 10 })).isError,
 		).toBe(true);
+		// A frame below the fold is listed with a box outside the viewport.
+		const below = await mcp.tool("click_at", { session_id, x: 58, y: 900 });
+		expect(below.json.message).toContain("outside the 1280x720 viewport");
+		expect(pageCalls("mouseClick")).toHaveLength(1);
 	});
 
 	it("reads only the part of the page asked for", async () => {

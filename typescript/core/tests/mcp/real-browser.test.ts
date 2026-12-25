@@ -39,7 +39,7 @@ const PAGES: Record<string, string> = {
 <a href="{other}/">Elsewhere</a>`,
 	"/frame": `<!doctype html><label>Card password <input type="password"></label>`,
 	"/links": `<!doctype html><title>Links</title><h1>Links</h1><p>Done here? <a href="/">Back to the form</a></p>`,
-	// A widget as Turnstile's: a frame in a closed shadow root, whose button is
+	// An embedded widget: a frame in a closed shadow root, whose button is
 	// in another. Firefox's snapshot reaches neither (Chromium's reaches both).
 	// A press tells the page.
 	"/widget": `<!doctype html><title>Widget</title><h1>Widget</h1><div id="host"></div>
@@ -53,7 +53,7 @@ addEventListener("message", (event) => { if (event.data === "pressed") document.
 	"/widget-frame": `<!doctype html><body style="margin: 0"><div id="box"></div>
 <script>
 const root = document.getElementById("box").attachShadow({ mode: "closed" });
-root.innerHTML = '<button style="width: 300px; height: 65px">Verify</button>';
+root.innerHTML = '<button style="width: 300px; height: 65px">Press</button>';
 root.querySelector("button").addEventListener("click", () => parent.postMessage("pressed", "*"));
 </script>`,
 	// The secret uppercased as a page under a Turkish identity does, i as İ.

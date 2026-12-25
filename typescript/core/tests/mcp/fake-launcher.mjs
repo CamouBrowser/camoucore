@@ -303,6 +303,8 @@ function fakePage() {
 			await page.duringScreenshot?.(navigate);
 			return page.image;
 		},
+		// The only thing the server evaluates on a page: the viewport's size.
+		evaluate: async () => ({ width: 1280, height: 720 }),
 		mouse: {
 			wheel: async (x, y) => note({ action: "wheel", x, y }),
 			// Humanize moves the pointer to the point before it presses.
