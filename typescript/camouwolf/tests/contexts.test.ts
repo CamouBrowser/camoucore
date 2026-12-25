@@ -19,6 +19,7 @@ import {
 	ValueError,
 } from "../src/exceptions.js";
 import { Screen } from "../src/fingerprints.js";
+import { chromeGpus } from "../src/webgl.js";
 import { MODEL } from "./fpgen-setup.js";
 import {
 	BUNDLE_EXE,
@@ -827,6 +828,38 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 				.spyOn(warnings.LeakWarning, "warn")
 				.mockImplementation(() => {});
 			await utils.launchOptions({ ...base(), os: "windows", cpu });
+			expect(
+				warn.mock.calls.some(
+					([m]) => m === warnings.loadWarnings().x86_identity_on_arm,
+				),
+			).toBe(warns);
+			warn.mockRestore();
+		}
+	});
+
+	it("warns on an ARM host for an x86 identity whose GPU names no CPU maker", async () => {
+		// An NVIDIA GPU sits beside either x86 maker, so it sets no cpu:identity,
+		// and the launch said nothing (camoucore#25).
+		const pair = chromeGpus("windows").find(([vendor]) =>
+			vendor.includes("(NVIDIA)"),
+		);
+		for (const [arch, warns] of [
+			["arm64", true],
+			["x64", false],
+		] as const) {
+			utils.utilsDeps.hostArch = () => arch;
+			const warn = vi
+				.spyOn(warnings.LeakWarning, "warn")
+				.mockImplementation(() => {});
+			const config = configOf(
+				await utils.launchOptions({
+					...base(),
+					os: "windows",
+					webgl_config: pair,
+					config: { "navigator.hardwareConcurrency": 8 },
+				}),
+			);
+			expect(config["cpu:identity"]).toBeUndefined();
 			expect(
 				warn.mock.calls.some(
 					([m]) => m === warnings.loadWarnings().x86_identity_on_arm,
