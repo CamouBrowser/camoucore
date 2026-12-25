@@ -2726,28 +2726,18 @@ async function buildLaunchOptions(
 		typeof fingerprint === "object" &&
 		!userSetScreenWindow
 	) {
-		const drawnDpr = (fingerprint as Record<string, any>).window
-			?.devicePixelRatio;
-		if (
-			!("window.devicePixelRatio" in config) &&
-			typeof drawnDpr === "number" &&
-			drawnDpr > 0
-		) {
-			config["window.devicePixelRatio"] = drawnDpr;
-			if (coherence.isZoomedRatio(drawnDpr, targetOs)) {
-				// A caller's layout.css.devPixelsPerPx is the scale the page renders
-				// at, so a zoomed ratio moves to that: otherwise the page reports one
-				// devicePixelRatio and matches another in matchMedia('(resolution)').
-				const callerScale = Number(
-					firefox_user_prefs["layout.css.devPixelsPerPx"] ?? -1,
-				);
-				coherence.repairDevicePixelRatio(
-					config,
-					targetOs,
-					callerScale > 0 ? callerScale : undefined,
-				);
-			}
-		}
+		// A caller's layout.css.devPixelsPerPx is the scale the page renders
+		// at, so a zoomed ratio moves to that: otherwise the page reports one
+		// devicePixelRatio and matches another in matchMedia('(resolution)').
+		const callerScale = Number(
+			firefox_user_prefs["layout.css.devPixelsPerPx"] ?? -1,
+		);
+		coherence.claimDisplayScale(
+			config,
+			fingerprint as Record<string, any>,
+			targetOs,
+			callerScale > 0 ? callerScale : undefined,
+		);
 	}
 
 	if (leased && !held.lease) {

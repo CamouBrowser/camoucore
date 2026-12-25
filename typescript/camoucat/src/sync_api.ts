@@ -386,6 +386,9 @@ export async function NewContext(
 		...fp.context_options,
 		...contextOptions,
 	};
+	// Playwright refuses a scale without a viewport: such a page has the browser's.
+	if (opts.viewport === null && !("deviceScaleFactor" in contextOptions))
+		delete opts.deviceScaleFactor;
 	if (proxy) opts.proxy = proxy;
 	if (position) {
 		opts.geolocation = position;

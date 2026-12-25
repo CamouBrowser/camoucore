@@ -289,6 +289,9 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -I scripts/smoke/smoke.py "$L"
           cp scripts/smoke/smoke.mjs scripts/smoke/page.html "$RUNNER_TEMP/npm/"
           node "$RUNNER_TEMP/npm/smoke.mjs" "$L"
+      - name: Every drawn value reaches the page, on a launch and on NewContext
+        if: matrix.launcher == 'camoucat'
+        run: '"$RUNNER_TEMP/venv/bin/python" -I scripts/smoke/identity.py "$L"'
       # release.yml stamps each launcher with the browser release it was
       # tested on. A browser-ref's build is no release: nothing is recorded,
       # and the static job has already refused a release that sets one.
