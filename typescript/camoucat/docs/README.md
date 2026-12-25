@@ -221,6 +221,9 @@ await browser.close();
 | `"virtual"` (deprecated) | A headed browser on a private Xvfb display | Linux only, needs `Xvfb` and `setpriv` (util-linux). Handled by `Camoucat()`, `NewBrowser()` and `launchServer()`. The display is 1x1 (1920x1080 for a Camoucat Pro `profile`) unless `CAMOUCAT_VIRTUAL_DISPLAY_SIZE` (e.g. `1920x1080x24`) says otherwise. Xvfb has no GPU: canvas and WebGL render in software. |
 | `"virtual-gpu"` (deprecated) | A headed browser on a private, headless Xorg server bound to one GPU | Linux only, needs Xorg and the card's driver. Canvas and WebGL render on the card. Handled like `"virtual"`. |
 
+On macOS a window comes to the front once, when the browser starts, and its pages and clicks
+then leave the app you are in alone. `ignoreDefaultArgs: ["-foreground"]` keeps it in the background from the start.
+
 The two virtual displays still work, and warn on a browser build whose own headless
 mode renders natively: there `true` draws on the host's GPU, if it has one, and needs no Xvfb or Xorg. Older
 builds do not warn, since a page can still tell their headless mode from a window.

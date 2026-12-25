@@ -1822,6 +1822,11 @@ def launch_options(
     # options itself (Playwright's launch(), a Pro lease) gets the same GPU.
     if headless is True and _host_os_key() == 'lin':
         _draw_headless_on_gpu(env, browser_binary)
+    # Juggler focuses the window before each action, and on macOS Gecko takes the
+    # focus from the user's app for it, at every page and click (daijro/camoucat#739).
+    # The page stays focused without it (tribal rule driven-pages-stay-focused).
+    if not headless and _host_os_key() == 'mac':
+        firefox_user_prefs.setdefault('mozilla.widget.raise-on-setfocus', False)
 
     # A Pro build does not start without a lease. The caller's own lease file,
     # if they hold one, wins, as every other variable in the environment does.
