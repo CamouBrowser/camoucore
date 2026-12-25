@@ -13,6 +13,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type {
@@ -25,7 +26,20 @@ import type {
 } from "playwright-core";
 import { z } from "zod";
 
-import { MIN_LENGTH, redactValue, Secrets, UrlPattern } from "./secrets.js";
+import { cursorOf } from "../launcher/_humanize_playwright.js";
+import {
+	type Capture,
+	type LiveFrame,
+	LiveView,
+	type Sight,
+} from "./live-view.js";
+import {
+	anyOf,
+	MIN_LENGTH,
+	redactValue,
+	Secrets,
+	UrlPattern,
+} from "./secrets.js";
 import { findInTree, type RefTarget, refTargets } from "./tree.js";
 import { loginMatches, type Vault } from "./vaults.js";
 
@@ -218,14 +232,77 @@ function savedLoginCount(
 	return logins.filter((login) => login[savedLogins.origin] === origin).length;
 }
 
-/** The values of the password fields in `frame`, empty ones left out. */
-async function passwordsIn(frame: Frame): Promise<string[]> {
-	const values: string[] = [];
-	for (const field of await frame.locator("input[type=password]").all()) {
-		const value = await field.inputValue().catch(() => "");
-		if (value) values.push(value);
+/**
+ * Each of `page`'s frames that is laid out, with its box in the viewport's CSS
+ * pixels. The box comes from the frame's element, which Playwright reaches
+ * even where the tree does not, as in a closed shadow root in Firefox: what is
+ * inside such a frame has no ref, but click_at can aim at it.
+ */
+async function framesOf(
+	page: Page,
+): Promise<{ url: string; box: Record<string, number> }[]> {
+	const frames = [];
+	for (const frame of page.frames()) {
+		if (frame === page.mainFrame()) continue;
+		// A frame that detached while it was read has nothing to aim at.
+		const owner = await frame.frameElement().catch(() => null);
+		if (!owner) continue;
+		const box = await owner.boundingBox().catch(() => null);
+		await owner.dispose();
+		if (!box?.width || !box.height) continue;
+		frames.push({
+			url: frame.url(),
+			box: {
+				x: Math.round(box.x),
+				y: Math.round(box.y),
+				width: Math.round(box.width),
+				height: Math.round(box.height),
+			},
+		});
 	}
-	return values;
+	return frames;
+}
+
+/**
+ * The values of the fields `selector` finds in `frame`, empty ones left out.
+ * Found once and read through handles: a locator per field would find it
+ * again, which on a long page is ten times slower. Playwright's own queries,
+ * not an aria snapshot, which would replace the refs the agent acts by; like
+ * the snapshot, they reach into open shadow roots and run outside the page's
+ * world.
+ */
+async function fieldValues(frame: Frame, selector: string): Promise<string[]> {
+	const fields = await frame.locator(selector).elementHandles();
+	try {
+		const values = await Promise.all(
+			fields.map((field) => field.inputValue().catch(() => "")),
+		);
+		return values.filter(Boolean);
+	} finally {
+		await Promise.all(fields.map((field) => field.dispose()));
+	}
+}
+
+/** The values of the password fields in `frame`. */
+const passwordsIn = (frame: Frame) =>
+	fieldValues(frame, "input[type=password]");
+
+/**
+ * Whether text `frame` draws matches `pattern`: its text, shadow roots
+ * included, and the placeholders and image alt text it shows in their place.
+ * One query, so no slower than the text alone. The pattern is made of values,
+ * so a failure is named without it.
+ */
+async function drawnMatches(frame: Frame, pattern: RegExp): Promise<boolean> {
+	const count = await frame
+		.locator(":root", { hasText: pattern })
+		.or(frame.getByPlaceholder(pattern))
+		.or(frame.getByAltText(pattern))
+		.count()
+		.catch(() => {
+			throw new Error("The page changed while it was read.");
+		});
+	return count > 0;
 }
 
 /**
@@ -285,6 +362,13 @@ interface Session {
 	refs: Map<string, RefTarget>;
 	/** The URL those refs were read on; another page's refs are not looked up. */
 	refsUrl: string;
+	/**
+	 * Secrets being typed or filled in now. A field holding part of one matches
+	 * no check, so the page is not shown as pixels until the entry is over.
+	 */
+	entering: number;
+	/** How many entries have begun, so that a capture one overlapped is dropped. */
+	entered: number;
 }
 
 const HIDDEN_PASSWORD = "<hidden password>";
@@ -292,6 +376,51 @@ const HIDDEN_PASSWORD = "<hidden password>";
 /** How long the browser's login dropdown takes to open, and to follow a key. */
 const DROPDOWN_OPENS_MS = 1000;
 const DROPDOWN_KEY_MS = 300;
+
+/**
+ * How long after an action the browser may take to begin a navigation it
+ * asked for, as Playwright's MCP waits: a link's begins a moment after the
+ * press. Its request can go out seconds later, after a slow proxy lookup.
+ */
+const SETTLE_MS = 500;
+/** How long a navigation that began may take to commit, and then to load. */
+const NAVIGATION_MS = 10_000;
+
+/**
+ * Runs `act`, then waits for a navigation of `page` it started to commit and
+ * load. Playwright's own click waits so, but a humanized click is moves and
+ * presses, which wait for nothing: without this, the URL a tool answers with,
+ * and the page the next call reads, can be the page the action left.
+ *
+ * The browser tells Playwright of a main-frame navigation as it begins, before
+ * its request goes out, and Playwright lets nothing look at the page until it
+ * commits or ends without a page (a 204, a download, a failure). `waitFor` is
+ * such a look, and changes nothing.
+ */
+async function settled<R>(page: Page, act: () => Promise<R>): Promise<R> {
+	let navigated = false;
+	const onNavigated = (frame: Frame) => {
+		if (frame === page.mainFrame()) navigated = true;
+	};
+	page.on("framenavigated", onNavigated);
+	try {
+		const result = await act();
+		await sleep(SETTLE_MS);
+		await page
+			.locator(":root")
+			.waitFor({ state: "attached", timeout: NAVIGATION_MS })
+			.catch(() => {});
+		// A page that is slow to load is still where the action led.
+		if (navigated) {
+			await page
+				.waitForLoadState("load", { timeout: NAVIGATION_MS })
+				.catch(() => {});
+		}
+		return result;
+	} finally {
+		page.off("framenavigated", onNavigated);
+	}
+}
 
 /**
  * The page's accessibility tree, with what any password field holds hidden: a
@@ -410,6 +539,8 @@ export interface ServerOptions {
 	 * without one there is no fill_vault_login.
 	 */
 	vault?: Vault;
+	/** Serves each session as a page a person can watch it on (live-view.ts). */
+	liveView?: boolean;
 }
 
 type Content =
@@ -426,10 +557,31 @@ export function createServer(
 		profile,
 		uploads,
 		vault,
+		liveView = false,
 	}: ServerOptions = {},
 ): { server: McpServer; closeAll(): Promise<void> } {
 	const { PRODUCT } = launcher;
 	const sessions = new Map<string, Session>();
+	let viewing: Promise<LiveView> | undefined;
+	/** The live view once started, which the tools show their presses in. */
+	let view: LiveView | undefined;
+	/**
+	 * The live view, started with the first session so that a server nobody
+	 * uses opens no port. A start that failed is tried again by the next one.
+	 */
+	function startLiveView(): Promise<LiveView> {
+		viewing ??= LiveView.start(PRODUCT.title).then(
+			(started) => {
+				view = started;
+				return started;
+			},
+			(error) => {
+				viewing = undefined;
+				throw error;
+			},
+		);
+		return viewing;
+	}
 	const allowed = allowedDomains.map((pattern) => new UrlPattern(pattern));
 	const isAllowed = (url: string) =>
 		!allowed.length ||
@@ -468,7 +620,9 @@ export function createServer(
 			}
 		});
 		page.on("framenavigated", (frame) => {
-			if (frame !== page.mainFrame() || isAllowed(frame.url())) return;
+			if (frame !== page.mainFrame()) return;
+			navigations.set(page, (navigations.get(page) ?? 0) + 1);
+			if (isAllowed(frame.url())) return;
 			// Already on its way back: keepInside saw the URL first and reported it.
 			if (!leaving.has(page)) session.blocked = frame.url();
 			void sendBack(page);
@@ -477,6 +631,8 @@ export function createServer(
 
 	// One navigation back per page: a second goto would interrupt the first.
 	const leaving = new WeakMap<Page, Promise<void>>();
+	/** How often each tab's main frame has navigated: a capture spanning one shows two pages. */
+	const navigations = new WeakMap<Page, number>();
 	function sendBack(page: Page): Promise<void> {
 		let back = leaving.get(page);
 		if (!back) {
@@ -552,24 +708,25 @@ export function createServer(
 		result: ToolResult,
 	): Promise<ToolResult> {
 		await notePasswords(session);
-		const values = [...session.passwords]
-			.filter((value) => value.length >= MIN_LENGTH && !secrets.contains(value))
-			.sort((a, b) => b.length - a.length);
-		if (!values.length) return result;
 		return {
 			...result,
 			content: result.content.map((part) =>
 				part.type === "text"
-					? {
-							...part,
-							text: values.reduce(
-								(text, value) => redactValue(text, value, HIDDEN_PASSWORD),
-								part.text,
-							),
-						}
+					? { ...part, text: withoutPasswords(session, part.text) }
 					: part,
 			),
 		};
+	}
+
+	/** `text` with each password the session has held, in every form, hidden. */
+	function withoutPasswords(session: Session, text: string): string {
+		return [...session.passwords]
+			.filter((value) => value.length >= MIN_LENGTH && !secrets.contains(value))
+			.sort((a, b) => b.length - a.length)
+			.reduce(
+				(hidden, value) => redactValue(hidden, value, HIDDEN_PASSWORD),
+				text,
+			);
 	}
 
 	async function keepInside(session: Session): Promise<void> {
@@ -581,6 +738,208 @@ export function createServer(
 		throw new Error(
 			`The page went to ${blocked}, outside the allowed domains, and was sent back to about:blank.`,
 		);
+	}
+
+	/** Whether a page could be shown as pixels when it was read. */
+	interface Check {
+		page: Page;
+		/** Its URL when it was read. */
+		url: string;
+		/** How often its main frame had navigated. */
+		navigations: number;
+		/** How many secret entries the session had begun. */
+		entered: number;
+		/** Why it could not be shown, when it could not. */
+		hidden?: string | undefined;
+	}
+
+	/**
+	 * Pixels cannot be redacted, so a page is not shown while it holds a
+	 * secret or a password the session has seen, nor off the allowed domains,
+	 * nor while a secret is being entered. The URL, the navigations and the
+	 * entries are read last, once the reads before them have let a
+	 * navigation's news arrive.
+	 */
+	async function check(session: Session, page: Page): Promise<Check> {
+		const held = session.entering ? undefined : await heldValue(session, page);
+		const url = page.url();
+		const hidden = session.entering
+			? "A secret is being entered, so the page cannot be shown as pixels."
+			: (held ??
+				(isAllowed(url)
+					? undefined
+					: "The page is outside the allowed domains, so it cannot be shown as pixels."));
+		return {
+			page,
+			url,
+			navigations: navigations.get(page) ?? 0,
+			entered: session.entered,
+			hidden,
+		};
+	}
+
+	/** Whether nothing a capture between `before` and `after` shows went unchecked. */
+	const unbroken = (before: Check, after: Check) =>
+		after.navigations === before.navigations &&
+		after.entered === before.entered;
+
+	/**
+	 * Runs `enter`, which puts a secret or a saved password into the page,
+	 * with the page's pixels withheld throughout.
+	 */
+	async function entering<R>(
+		session: Session,
+		enter: () => Promise<R>,
+	): Promise<R> {
+		session.entering++;
+		session.entered++;
+		try {
+			return await enter();
+		} finally {
+			session.entering--;
+		}
+	}
+
+	/** Whether `page`'s password fields hold any, each added to the session's passwords. */
+	async function holdsPassword(session: Session, page: Page): Promise<boolean> {
+		let holds = false;
+		for (const frame of page.frames()) {
+			const held = await passwordsIn(frame);
+			for (const value of held) session.passwords.add(value);
+			if (held.length) holds = true;
+		}
+		return holds;
+	}
+
+	async function heldValue(
+		session: Session,
+		page: Page,
+	): Promise<string | undefined> {
+		const secret = "The page holds a secret, so it cannot be shown as pixels.";
+		const password =
+			"The page holds a password, so it cannot be shown as pixels.";
+		let found = (await holdsPassword(session, page)) ? password : undefined;
+		// A password the session has seen may since be in a field the page
+		// turned to text, or in what it draws as text.
+		const seen = [...session.passwords].filter(
+			(value) => !secrets.contains(value),
+		);
+		const secretText = secrets.textPattern();
+		if (!secretText && !seen.length) return found;
+		const seenField = seen.length ? anyOf(seen) : undefined;
+		const seenLong = seen.filter((value) => value.length >= MIN_LENGTH);
+		const seenText = seenLong.length ? anyOf(seenLong) : undefined;
+		for (const frame of page.frames()) {
+			const fields = await fieldValues(
+				frame,
+				"input:not([type=password]), textarea",
+			);
+			if (
+				secretText &&
+				(fields.some((field) => secretText.test(field)) ||
+					(await drawnMatches(frame, secretText)))
+			) {
+				return secret;
+			}
+			if (
+				!found &&
+				((seenField !== undefined &&
+					fields.some((field) => seenField.test(field))) ||
+					(seenText !== undefined && (await drawnMatches(frame, seenText))))
+			) {
+				found = password;
+			}
+		}
+		return found;
+	}
+
+	/**
+	 * A capture of `page` between two checks, or why it cannot be shown. None
+	 * when the page navigated meanwhile, since neither check read what the
+	 * capture may show.
+	 */
+	async function pixels(
+		session: Session,
+		page: Page,
+		options: Parameters<Page["screenshot"]>[0],
+	): Promise<{ image: Buffer } | { hidden: string } | undefined> {
+		const before = await check(session, page);
+		if (before.hidden) return { hidden: before.hidden };
+		const image = await page.screenshot(options);
+		const after = await check(session, page);
+		if (after.hidden) return { hidden: after.hidden };
+		return unbroken(before, after) ? { image } : undefined;
+	}
+
+	/**
+	 * The live view's frames, smaller than a screenshot and in CSS pixels, each
+	 * between two checks: the one after a frame is the one before the next. A
+	 * frame like the last one shown reveals nothing new, so it is neither
+	 * checked nor sent. Each look names the URL of what it shows, read with
+	 * the check that clears it, as the tools name it: the URL changes with the
+	 * frame, not before it.
+	 */
+	function liveFrames(session: Session): Capture {
+		let last: Check | undefined;
+		let shown: Buffer | undefined;
+		const sight = (url: string, frame?: LiveFrame): Sight => ({
+			url: withoutPasswords(session, secrets.redact(url)),
+			frame,
+		});
+		return async () => {
+			const page = session.page;
+			const before = last?.page === page ? last : await check(session, page);
+			if (before.hidden) {
+				shown = undefined;
+				last = await check(session, page);
+				// Shown again: the next frame brings its URL.
+				return last.hidden ? sight(last.url, { hidden: last.hidden }) : {};
+			}
+			const navigated = navigations.get(page);
+			const image = await page.screenshot({
+				type: "jpeg",
+				quality: 70,
+				scale: "css",
+				timeout: 5000,
+			});
+			if (shown?.equals(image)) {
+				// No new pixels to check, but a password put in a field that does
+				// not show is learned, to hide it once the page shows it as text.
+				// A new URL is named only once the page is read: a password its
+				// script put there is then one the session knows to hide.
+				if (navigations.get(page) !== navigated || page.url() === before.url) {
+					await holdsPassword(session, page);
+					return {};
+				}
+				last = await check(session, page);
+				if (last.hidden) {
+					shown = undefined;
+					return sight(last.url, { hidden: last.hidden });
+				}
+				return sight(last.url);
+			}
+			last = await check(session, page);
+			if (last.hidden) {
+				shown = undefined;
+				return sight(last.url, { hidden: last.hidden });
+			}
+			if (!unbroken(before, last)) return {};
+			shown = image;
+			return sight(last.url, { jpeg: image });
+		};
+	}
+
+	/**
+	 * Clicks `target`, an element or a point of the viewport, and shows the press
+	 * in the live view, where the pointer is.
+	 */
+	async function click(
+		session: Session,
+		target: Locator | { x: number; y: number },
+	): Promise<void> {
+		if ("x" in target) await session.page.mouse.click(target.x, target.y);
+		else await target.click();
+		view?.press(session.id);
 	}
 
 	const locate = (session: Session, ref: string) => resolveRef(session, ref);
@@ -598,7 +957,8 @@ export function createServer(
 		{
 			instructions:
 				`A ${PRODUCT.title} browser. session_open, then navigate, snapshot to read the page and ` +
-				"get refs, and click, type, select, scroll and hover by ref. On a large page, snapshot " +
+				"get refs, and click, type, select, scroll and hover by ref; click_at clicks a point, for " +
+				"what has no ref, such as inside a frame the snapshot lists by its box. On a large page, snapshot " +
 				"with `find` or `ref` to read only the part you need. Type a password or " +
 				"one-time code only with type_secret, by name: you never see the values, and the " +
 				"person must never be asked to paste one into the chat. For a secret that is not " +
@@ -620,6 +980,12 @@ export function createServer(
 				(vault
 					? ` Sign in with fill_vault_login, from the person's ${vault.title}: the login goes ` +
 						"into the page without your seeing its password or one-time code."
+					: "") +
+				(liveView
+					? " session_open gives each session a live_view URL, a page the person can watch it on: " +
+						"give it to them, or open it in a browser panel they can see if they ask, and close " +
+						"that panel when you session_close: a page cannot close itself. It shows nothing " +
+						"while the page holds a password or a secret."
 					: ""),
 		},
 	);
@@ -701,6 +1067,8 @@ export function createServer(
 					if (!profile) throw new Error("No profile is configured.");
 					copy = copyProfile(profile, PRODUCT.engine.name);
 				}
+				// Before the launch, so a port that cannot be opened leaves no browser running.
+				if (liveView) await startLiveView();
 				const launched = await launcher.NewBrowser(browserType, {
 					headless: !visible,
 					humanize,
@@ -735,6 +1103,8 @@ export function createServer(
 					passwords: new Set(),
 					refs: new Map(),
 					refsUrl: "",
+					entering: 0,
+					entered: 0,
 				};
 				// A profile that restores its tabs can open with several. One that a
 				// link or script opens later is added too; switch_tab moves to any.
@@ -745,13 +1115,21 @@ export function createServer(
 					session.pages.filter((open) => !isAllowed(open.url())).map(sendBack),
 				);
 				sessions.set(session.id, session);
+				view?.watch(session.id, {
+					start: () => liveFrames(session),
+					pointer: () => cursorOf(session.page),
+				});
 				const ended = () => {
 					sessions.delete(session.id);
+					view?.end(session.id);
 					if (!closing) void removeCopy();
 				};
 				if (context) context.on("close", ended);
 				else (browser as Browser).on("disconnected", ended);
-				return answer({ session_id: session.id });
+				return answer({
+					session_id: session.id,
+					...(view ? { live_view: view.url(session.id) } : {}),
+				});
 			} catch (error) {
 				await removeCopy();
 				return refuse(error);
@@ -800,7 +1178,9 @@ export function createServer(
 				"than a screenshot. Refs last until the page changes URL, even when it redraws them. Read only what " +
 				"you need: `ref` gives one element's subtree, `depth` stops that many levels down, " +
 				"and `find` keeps only the lines containing its text (ignoring case), under their " +
-				"named ancestors.",
+				"named ancestors. Without `ref`, `frames` lists the page's frames with their boxes " +
+				"in viewport CSS pixels: inside one the tree does not reach, such as a widget in a " +
+				"closed shadow root in Firefox, click_at can still aim.",
 			inputSchema: {
 				session_id: sessionId,
 				ref: z
@@ -845,13 +1225,18 @@ export function createServer(
 						findInTree(snapshot, args.find) ||
 						`Nothing here contains ${JSON.stringify(args.find)}.`;
 				}
-				return answer({
+				const result: Record<string, unknown> = {
 					url,
 					title: await session.page.title(),
 					...(session.pages.length > 1 ? { tabs: session.pages.length } : {}),
 					...(secrets.empty ? {} : { secrets_here: secrets.namesFor(url) }),
 					snapshot,
-				});
+				};
+				if (args.ref === undefined) {
+					const frames = await framesOf(session.page);
+					if (frames.length) result.frames = frames;
+				}
+				return answer(result);
 			},
 		),
 	);
@@ -865,9 +1250,46 @@ export function createServer(
 			annotations: { title: "Click", openWorldHint: true },
 		},
 		onSession(async (session, args: { session_id: string; ref: string }) => {
-			await (await locate(session, args.ref)).click();
+			const target = await locate(session, args.ref);
+			await settled(session.page, () => click(session, target));
 			return answer({ clicked: args.ref, url: session.page.url() });
 		}),
+	);
+
+	server.registerTool(
+		"click_at",
+		{
+			title: "Click at a point",
+			description:
+				"Click a point of the viewport, in CSS pixels from its top left, as a person would: for " +
+				"what has no ref, such as a widget inside a frame `snapshot` lists only by its box. Aim " +
+				"by ref where there is one.",
+			inputSchema: {
+				session_id: sessionId,
+				x: z.number().min(0),
+				y: z.number().min(0),
+			},
+			annotations: { title: "Click at a point", openWorldHint: true },
+		},
+		onSession(
+			async (session, args: { session_id: string; x: number; y: number }) => {
+				const { width, height } = await session.page.evaluate(() => ({
+					width: innerWidth,
+					height: innerHeight,
+				}));
+				// The browser drops a press outside the viewport without a word.
+				if (args.x >= width || args.y >= height) {
+					throw new Error(
+						`(${args.x}, ${args.y}) is outside the ${width}x${height} viewport, so nothing was clicked. Scroll it into view.`,
+					);
+				}
+				await settled(session.page, () => click(session, args));
+				return answer({
+					clicked: { x: args.x, y: args.y },
+					url: session.page.url(),
+				});
+			},
+		),
 	);
 
 	server.registerTool(
@@ -900,9 +1322,18 @@ export function createServer(
 					);
 				}
 				const target = await locate(session, args.ref);
-				await target.click();
-				await target.pressSequentially(args.text);
-				if (args.submit) await target.press("Enter");
+				const enter = async () => {
+					await click(session, target);
+					await target.pressSequentially(args.text);
+					if (args.submit) await target.press("Enter");
+				};
+				// Text the server would hide goes in as a secret does: the field
+				// holds only part of it until the last key, which no check finds.
+				const hidden =
+					withoutPasswords(session, secrets.redact(args.text)) !== args.text;
+				await settled(session.page, () =>
+					hidden ? entering(session, enter) : enter(),
+				);
 				return answer({ typed: args.ref, url: session.page.url() });
 			},
 		),
@@ -943,9 +1374,13 @@ export function createServer(
 					await handle.dispose();
 					if (!frame) throw new Error(`${args.ref} is no longer in the page.`);
 					const value = secrets.valueFor(args.name, frame.url());
-					await target.click();
-					await target.pressSequentially(value);
-					if (args.submit) await target.press("Enter");
+					await settled(session.page, () =>
+						entering(session, async () => {
+							await click(session, target);
+							await target.pressSequentially(value);
+							if (args.submit) await target.press("Enter");
+						}),
+					);
 					return answer({ typed_secret: args.name, ref: args.ref });
 				},
 			),
@@ -1018,50 +1453,56 @@ export function createServer(
 					};
 					const keyboard = session.page.keyboard;
 					const tries = args.username === undefined ? 1 : count;
-					for (let row = 1; row <= tries; row++) {
+					// The page is not shown until the login is in, nor while one the
+					// agent did not ask for is cleared again.
+					return entering(session, async () => {
+						for (let row = 1; row <= tries; row++) {
+							await clear();
+							// The browser opens its login dropdown when the field gains focus,
+							// so a field the page focused itself is left first. Focused as by
+							// Tab, not clicked: a humanized click's pointer events close the
+							// dropdown its focus opened.
+							await target.blur();
+							await target.focus();
+							// The dropdown opens once the browser has looked the logins up. An
+							// ArrowDown before that only opens it, and the Enter after it would
+							// submit the form instead of picking a login.
+							await session.page.waitForTimeout(DROPDOWN_OPENS_MS);
+							for (let down = 0; down < row; down++) {
+								await keyboard.press("ArrowDown");
+								// The dropdown is the browser's, outside the page: nothing in it
+								// says the selection has moved.
+								await session.page.waitForTimeout(DROPDOWN_KEY_MS);
+							}
+							await keyboard.press("Enter");
+							if (!(await filledPassword(session, frame))) {
+								throw new Error(
+									`The browser filled no password from its ${count} saved login(s) for ${origin}. hand_off lets the person sign in.`,
+								);
+							}
+							// Each login tried, the ones cleared again included: the page
+							// may have echoed it while it was there.
+							await notePasswords(session);
+							const username = isPassword
+								? undefined
+								: await target.inputValue();
+							if (
+								args.username === undefined ||
+								username?.toLowerCase() === args.username.toLowerCase()
+							) {
+								return answer({
+									filled: args.ref,
+									...(username === undefined ? {} : { username }),
+									saved_logins: count,
+								});
+							}
+						}
+						// Not left filled in as a login the agent did not ask for.
 						await clear();
-						// The browser opens its login dropdown when the field gains focus,
-						// so a field the page focused itself is left first. Focused as by
-						// Tab, not clicked: a humanized click's pointer events close the
-						// dropdown its focus opened.
-						await target.blur();
-						await target.focus();
-						// The dropdown opens once the browser has looked the logins up. An
-						// ArrowDown before that only opens it, and the Enter after it would
-						// submit the form instead of picking a login.
-						await session.page.waitForTimeout(DROPDOWN_OPENS_MS);
-						for (let down = 0; down < row; down++) {
-							await keyboard.press("ArrowDown");
-							// The dropdown is the browser's, outside the page: nothing in it
-							// says the selection has moved.
-							await session.page.waitForTimeout(DROPDOWN_KEY_MS);
-						}
-						await keyboard.press("Enter");
-						if (!(await filledPassword(session, frame))) {
-							throw new Error(
-								`The browser filled no password from its ${count} saved login(s) for ${origin}. hand_off lets the person sign in.`,
-							);
-						}
-						// Each login tried, the ones cleared again included: the page
-						// may have echoed it while it was there.
-						await notePasswords(session);
-						const username = isPassword ? undefined : await target.inputValue();
-						if (
-							args.username === undefined ||
-							username?.toLowerCase() === args.username.toLowerCase()
-						) {
-							return answer({
-								filled: args.ref,
-								...(username === undefined ? {} : { username }),
-								saved_logins: count,
-							});
-						}
-					}
-					// Not left filled in as a login the agent did not ask for.
-					await clear();
-					throw new Error(
-						`None of the ${count} saved logins for ${origin} is ${args.username}.`,
-					);
+						throw new Error(
+							`None of the ${count} saved logins for ${origin} is ${args.username}.`,
+						);
+					});
 				},
 			),
 		);
@@ -1149,8 +1590,16 @@ export function createServer(
 
 					const isPassword = (await target.getAttribute("type")) === "password";
 					const field = args.field ?? (isPassword ? "password" : "username");
+					// The manager may have waited for the person to unlock it, and a
+					// username typed can move the page on: never into another site.
 					const into = async (input: Locator, value: string) => {
-						await input.click();
+						const now = frame.url();
+						if (!named[0].urls.some((saved) => loginMatches(saved, now))) {
+							throw new Error(
+								`The page left ${site} before the login was filled in.`,
+							);
+						}
+						await click(session, input);
 						if (await input.inputValue()) await input.fill("");
 						await input.pressSequentially(value);
 					};
@@ -1158,40 +1607,45 @@ export function createServer(
 						filled: args.ref,
 						username: login.username,
 					};
-					let last: Locator = target;
-					if (field === "otp") {
-						if (!login.otp) {
-							throw new Error(
-								`That ${vault.title} login has no one-time code.`,
-							);
-						}
-						await into(target, login.otp);
-						filled.otp = "typed";
-					} else if (field === "password") {
-						await into(target, login.password);
-						filled.password = "typed";
-					} else {
-						await into(target, login.username);
-						let password: Locator | undefined;
-						for (const candidate of await frame
-							.locator("input[type=password]")
-							.all()) {
-							if (await candidate.isVisible()) {
-								password = candidate;
-								break;
+					// Its pixels are withheld throughout: half a password matches no check.
+					await settled(session.page, () =>
+						entering(session, async () => {
+							let last: Locator = target;
+							if (field === "otp") {
+								if (!login.otp) {
+									throw new Error(
+										`That ${vault.title} login has no one-time code.`,
+									);
+								}
+								await into(target, login.otp);
+								filled.otp = "typed";
+							} else if (field === "password") {
+								await into(target, login.password);
+								filled.password = "typed";
+							} else {
+								await into(target, login.username);
+								let password: Locator | undefined;
+								for (const candidate of await frame
+									.locator("input[type=password]")
+									.all()) {
+									if (await candidate.isVisible()) {
+										password = candidate;
+										break;
+									}
+								}
+								if (password) {
+									await into(password, login.password);
+									last = password;
+									filled.password = "typed";
+								} else {
+									// A sign-in that asks for the password on its next page.
+									filled.password =
+										'not on this page: fill_vault_login with field "password" on the next step';
+								}
 							}
-						}
-						if (password) {
-							await into(password, login.password);
-							last = password;
-							filled.password = "typed";
-						} else {
-							// A sign-in that asks for the password on its next page.
-							filled.password =
-								'not on this page: fill_vault_login with field "password" on the next step';
-						}
-					}
-					if (args.submit) await last.press("Enter");
+							if (args.submit) await last.press("Enter");
+						}),
+					);
 					return answer(filled);
 				},
 			),
@@ -1228,8 +1682,9 @@ export function createServer(
 				session,
 				args: { session_id: string; ref: string; options: string[] },
 			) => {
-				const selected = await (await locate(session, args.ref)).selectOption(
-					args.options,
+				const target = await locate(session, args.ref);
+				const selected = await settled(session.page, () =>
+					target.selectOption(args.options),
 				);
 				return answer({ selected });
 			},
@@ -1246,7 +1701,7 @@ export function createServer(
 			annotations: { title: "Press a key", openWorldHint: true },
 		},
 		onSession(async (session, args: { session_id: string; key: string }) => {
-			await session.page.keyboard.press(args.key);
+			await settled(session.page, () => session.page.keyboard.press(args.key));
 			return answer({ pressed: args.key, url: session.page.url() });
 		}),
 	);
@@ -1385,28 +1840,21 @@ export function createServer(
 			},
 		},
 		onSession(async (session) => {
-			// Pixels cannot be redacted, so no screenshot while the page holds a
-			// secret: the tree has every field's value, masked ones included.
-			if (
-				!secrets.empty &&
-				secrets.contains(await session.page.ariaSnapshot({ mode: "ai" }))
-			) {
+			const shot = await pixels(session, session.page, { type: "png" });
+			if (!shot) {
 				throw new Error(
-					"The page holds a secret, so it cannot be shown as pixels. snapshot shows it redacted.",
+					"The page navigated while it was captured. Take the screenshot again.",
 				);
 			}
-			for (const frame of session.page.frames()) {
-				if ((await passwordsIn(frame)).length) {
-					throw new Error(
-						"A password field on the page holds a password, so it cannot be shown as pixels. snapshot shows it hidden.",
-					);
-				}
+			if ("hidden" in shot) {
+				throw new Error(
+					`${shot.hidden} snapshot shows the page as text, without it.`,
+				);
 			}
-			const image = await session.page.screenshot({ type: "png" });
 			return answer({ url: session.page.url() }, [
 				{
 					type: "image",
-					data: image.toString("base64"),
+					data: shot.image.toString("base64"),
 					mimeType: "image/png",
 				},
 			]);
@@ -1448,7 +1896,7 @@ export function createServer(
 						// Listening takes the picker over, so no dialog opens.
 						const [chooser] = await Promise.all([
 							session.page.waitForEvent("filechooser", { timeout: 10_000 }),
-							target.click(),
+							click(session, target),
 						]);
 						await chooser.setFiles(paths);
 					}
@@ -1507,6 +1955,11 @@ export function createServer(
 		closeAll: async () => {
 			await Promise.allSettled(
 				[...sessions.values()].map((session) => session.close()),
+			);
+			// A live view that failed to start has nothing to close.
+			await viewing?.then(
+				(view) => view.close(),
+				() => {},
 			);
 		},
 	};

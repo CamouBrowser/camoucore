@@ -1,5 +1,6 @@
 /** The tools over the protocol, in process, against a launcher with no browser. */
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
@@ -15,6 +16,7 @@ import {
 	type ServerOptions,
 } from "../../src/mcp/server.js";
 import type { Credentials, Vault, VaultLogin } from "../../src/mcp/vaults.js";
+import { events, type LiveEvent } from "./events.js";
 // Plain JavaScript, so the spawned server in cli.test.ts can import it too.
 import * as fake from "./fake-launcher.mjs";
 
@@ -31,6 +33,7 @@ interface Connected {
 }
 
 let client: Client | undefined;
+let closeAll: (() => Promise<void>) | undefined;
 
 async function connect(
 	overrides: Partial<Launcher> = {},
@@ -46,7 +49,9 @@ async function connect(
 		},
 		...overrides,
 	};
-	const { server } = createServer(launcher, firefox, options);
+	const created = createServer(launcher, firefox, options);
+	const { server } = created;
+	closeAll = created.closeAll;
 	const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 	await server.connect(serverSide);
 	client = new Client({ name: "test", version: "1.0.0" });
@@ -81,6 +86,9 @@ async function open(
 
 const pageCalls = (action: string) => calls.filter((c) => c.action === action);
 
+/** The live view's first event for a session that has not navigated: the page it shows. */
+const BLANK = { event: "url", data: "about:blank" };
+
 describe("camoucore-mcp tools", () => {
 	beforeEach(() => {
 		calls.length = 0;
@@ -91,14 +99,28 @@ describe("camoucore-mcp tools", () => {
 		fake.page.title = "A page";
 		fake.page.login = undefined;
 		fake.page.restored = ["about:blank"];
+		fake.page.clickNavigates = undefined;
+		fake.page.childFrames = [];
+		fake.page.text = "Go";
+		fake.page.fields = [];
+		fake.page.image = Buffer.from("not really a png");
+		fake.page.duringScreenshot = undefined;
+		fake.page.textDelay = 0;
+		fake.page.unannounced = undefined;
+		fake.page.cursor = undefined;
+		fake.page.keyMs = 0;
+		fake.page.placeholder = "Your name";
+		fake.page.alt = "A cat";
 	});
 	afterEach(async () => {
 		await client?.close();
+		await closeAll?.();
 	});
 
 	it("offers type_secret only with secrets", async () => {
 		const base = [
 			"click",
+			"click_at",
 			"go_back",
 			"hand_off",
 			"hover",
@@ -205,6 +227,114 @@ describe("camoucore-mcp tools", () => {
 			["key", "Escape"],
 			["goBack", undefined],
 		]);
+	});
+
+	it("answers an action with the page its navigation led to", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		// Begun a moment after the click returns, as a link's navigation is, and
+		// committed well after the half second the server waits for one to
+		// begin, as when its request waits on a slow proxy lookup.
+		fake.page.clickNavigates = { to: "https://example.com/next", after: 1500 };
+		expect((await mcp.tool("click", { session_id, ref: "e2" })).json).toEqual({
+			clicked: "e2",
+			url: "https://example.com/next",
+		});
+		fake.page.clickNavigates = { to: "https://example.com/last", after: 1500 };
+		expect(
+			(await mcp.tool("click_at", { session_id, x: 58, y: 270 })).json,
+		).toEqual({ clicked: { x: 58, y: 270 }, url: "https://example.com/last" });
+		expect(pageCalls("waitForLoadState")).toEqual([
+			{ action: "waitForLoadState", state: "load" },
+			{ action: "waitForLoadState", state: "load" },
+		]);
+	});
+
+	it("waits for no navigation that gets no response", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		fake.page.clickNavigates = { to: "https://example.com/next", fails: true };
+		expect((await mcp.tool("click", { session_id, ref: "e2" })).json).toEqual({
+			clicked: "e2",
+			url: "https://example.com/",
+		});
+		expect(pageCalls("waitForLoadState")).toEqual([]);
+	});
+
+	it("lists the page's frames with their boxes, for what no ref reaches", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { password: "hunter22" } }) },
+		);
+		const session_id = await open(mcp);
+		fake.page.childFrames = [
+			{
+				url: "https://challenges.example/widget?k=hunter22",
+				box: { x: 28.8, y: 238.35, width: 299.99, height: 65 },
+			},
+			// Not laid out, or detached: nothing to aim at.
+			{ url: "https://ads.example/", box: null },
+			{
+				url: "https://hidden.example/",
+				box: { x: 0, y: 0, width: 0, height: 0 },
+			},
+		];
+		const whole = await mcp.tool("snapshot", { session_id });
+		expect(whole.json.frames).toEqual([
+			{
+				url: "https://challenges.example/widget?k=<secret:password>",
+				box: { x: 29, y: 238, width: 300, height: 65 },
+			},
+		]);
+		// One element's subtree is not the page: its frames are not listed.
+		const part = await mcp.tool("snapshot", { session_id, ref: "e2" });
+		expect(part.json).not.toHaveProperty("frames");
+		fake.page.childFrames = [];
+		expect(
+			(await mcp.tool("snapshot", { session_id })).json,
+		).not.toHaveProperty("frames");
+	});
+
+	it("finds a secret drawn in any of the page's frames", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { password: "hunter22" } }) },
+		);
+		const session_id = await open(mcp);
+		fake.page.childFrames = [
+			{
+				url: "https://pay.example/",
+				box: { x: 0, y: 0, width: 300, height: 65 },
+				text: "Your code is hunter22",
+			},
+		];
+		expect(
+			(await mcp.tool("screenshot", { session_id })).json.message,
+		).toContain("holds a secret");
+	});
+
+	it("clicks a point of the viewport, for what has no ref", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		expect(
+			(await mcp.tool("click_at", { session_id, x: 58, y: 270 })).json,
+		).toEqual({
+			clicked: { x: 58, y: 270 },
+			url: "https://example.com/",
+		});
+		expect(pageCalls("mouseClick")).toEqual([
+			{ action: "mouseClick", x: 58, y: 270 },
+		]);
+		expect(
+			(await mcp.tool("click_at", { session_id, x: -1, y: 10 })).isError,
+		).toBe(true);
+		// A frame below the fold is listed with a box outside the viewport.
+		const below = await mcp.tool("click_at", { session_id, x: 58, y: 900 });
+		expect(below.json.message).toContain("outside the 1280x720 viewport");
+		expect(pageCalls("mouseClick")).toHaveLength(1);
 	});
 
 	it("reads only the part of the page asked for", async () => {
@@ -955,6 +1085,685 @@ describe("camoucore-mcp tools", () => {
 			);
 		expect(left).toEqual([]);
 	});
+
+	it("serves a live view only when asked to", async () => {
+		const plain = await connect();
+		expect((await plain.tool("session_open")).json).not.toHaveProperty(
+			"live_view",
+		);
+		expect(client?.getInstructions()).not.toContain("live_view");
+		await client?.close();
+		await closeAll?.();
+
+		const watched = await connect({}, { liveView: true });
+		const opened = (await watched.tool("session_open")).json;
+		expect(opened.live_view).toMatch(
+			new RegExp(
+				`^http://127\\.0\\.0\\.1:\\d+/[\\w-]{43}/${opened.session_id}$`,
+			),
+		);
+		expect(client?.getInstructions()).toContain("live_view");
+	});
+
+	it("answers only under its token and this machine's host names", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const viewer = await fetch(live_view);
+		expect(viewer.status).toBe(200);
+		expect(viewer.headers.get("content-security-policy")).toContain(
+			"default-src 'none'",
+		);
+		expect(await viewer.text()).toContain("<title>Camoutest live view</title>");
+
+		const { origin, pathname, port } = new URL(live_view);
+		const [, token, id] = pathname.split("/");
+		for (const url of [
+			`${origin}/${"A".repeat(token.length)}/${id}`,
+			`${origin}/${token}/not-a-session`,
+			`${origin}/${token}/${id}/frames`,
+			`${origin}/${token}/${id}/events/more`,
+			`${origin}/${token}`,
+			`${origin}/`,
+		]) {
+			expect((await fetch(url)).status, url).toBe(404);
+		}
+		expect((await fetch(live_view, { method: "POST" })).status).toBe(404);
+		// A page that rebinds its own host name to 127.0.0.1 still sends that name.
+		expect(await statusAs(live_view, `attacker.example:${port}`)).toBe(404);
+		expect(await statusAs(live_view, `localhost:${port}`)).toBe(200);
+	});
+
+	it("sends the viewer and its stream gzipped to a browser that takes it", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const viewer = await fetch(live_view, {
+			headers: { "Accept-Encoding": "gzip" },
+		});
+		expect(viewer.headers.get("content-encoding")).toBe("gzip");
+		expect(await viewer.text()).toContain("<title>Camoutest live view</title>");
+		const stream = await events(`${live_view}/events`);
+		expect(stream.headers.get("content-encoding")).toBe("gzip");
+		// Flushed with each event, not held until gzip's buffer fills.
+		expect(await stream.next()).toEqual(BLANK);
+		stream.close();
+		// Plain to one that does not take it, q=0 being a refusal.
+		for (const url of [live_view, `${live_view}/events`]) {
+			expect(await encodingFor(url, undefined)).toBeUndefined();
+			expect(await encodingFor(url, "gzip;q=0")).toBeUndefined();
+			expect(await encodingFor(url, "br, *;q=0")).toBeUndefined();
+			expect(await encodingFor(url, "deflate, gzip;q=0.5")).toBe("gzip");
+			expect(await encodingFor(url, "br, *")).toBe("gzip");
+		}
+	});
+
+	it("takes frames only while watched, without an aria snapshot", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		expect(pageCalls("screenshot")).toEqual([]);
+
+		const stream = await events(`${live_view}/events`);
+		expect(await stream.next()).toEqual(BLANK);
+		expect(await stream.next()).toEqual({
+			event: "frame",
+			data: Buffer.from("not really a png").toString("base64"),
+		});
+		expect(pageCalls("screenshot")[0].options).toEqual({
+			type: "jpeg",
+			quality: 70,
+			scale: "css",
+			timeout: 5000,
+		});
+		// An aria snapshot would replace the refs the agent acts by.
+		expect(pageCalls("ariaSnapshot")).toEqual([]);
+
+		stream.close();
+		// Within a few seconds of the last viewer leaving, a whole second passes
+		// with no capture.
+		const deadline = Date.now() + 10_000;
+		let quiet = false;
+		while (!quiet && Date.now() < deadline) {
+			const taken = pageCalls("screenshot").length;
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+			quiet = pageCalls("screenshot").length === taken;
+		}
+		expect(quiet).toBe(true);
+	});
+
+	it("shows nothing of a page that holds a secret or a password, or is off the allowed domains", async () => {
+		const mcp = await connect(
+			{},
+			{
+				liveView: true,
+				secrets: new Secrets({ "example.com": { password: "hunter22" } }),
+				allowedDomains: ["example.com"],
+			},
+		);
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		const stream = await events(`${live_view}/events`);
+		const frame = (event: LiveEvent) => event.event === "frame";
+		const hidden = (reason: string) => (event: LiveEvent) =>
+			event.event === "hidden" && event.data.includes(reason);
+		// Each change is one the page shows, as typing or navigating is.
+		let changes = 0;
+		const change = (state: Partial<typeof fake.page>) => {
+			Object.assign(fake.page, state);
+			fake.page.image = Buffer.from(`page ${++changes}`);
+		};
+		await stream.until(frame);
+
+		change({ fields: ["me hunter22"] });
+		await stream.until(hidden("holds a secret"));
+		change({ fields: [] });
+		await stream.until(frame);
+
+		change({ text: "You typed HUNTER22" });
+		await stream.until(hidden("holds a secret"));
+		change({ text: "Go" });
+		await stream.until(frame);
+
+		change({ login: { ...fake.loginForm(), pass: "typed-by-hand" } });
+		await stream.until(hidden("holds a password"));
+		change({ login: undefined });
+		await stream.until(frame);
+
+		change({ unannounced: "https://elsewhere.example/" });
+		await stream.until(hidden("outside the allowed domains"));
+		change({ unannounced: undefined });
+		await stream.until(frame);
+		stream.close();
+	});
+
+	it("checks no frame the page did not change: it shows nothing new", async () => {
+		const mcp = await connect(
+			{},
+			{
+				liveView: true,
+				secrets: new Secrets({ "example.com": { password: "hunter22" } }),
+			},
+		);
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const stream = await events(`${live_view}/events`);
+		await stream.next();
+		const checks = pageCalls("textSearch").length;
+		const taken = pageCalls("screenshot").length;
+		await until(() => pageCalls("screenshot").length >= taken + 3);
+		expect(pageCalls("textSearch").length).toBe(checks);
+		stream.close();
+	});
+
+	it("shows no frame captured while the page navigated, even back onto the allowed domains", async () => {
+		const mcp = await connect(
+			{},
+			{ liveView: true, allowedDomains: ["example.com"] },
+		);
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		const stream = await events(`${live_view}/events`);
+		await stream.next();
+		// One capture of the page that left, which is sent back to about:blank
+		// before the check after it; the next is of about:blank.
+		fake.page.duringScreenshot = (navigate: (url: string) => void) => {
+			fake.page.image = Buffer.from("elsewhere");
+			navigate("https://elsewhere.example/");
+			fake.page.duringScreenshot = () => {
+				fake.page.image = Buffer.from("blank");
+				fake.page.duringScreenshot = undefined;
+			};
+		};
+		const seen: string[] = [];
+		await stream.until((event) => {
+			seen.push(Buffer.from(event.data, "base64").toString());
+			return event.data === Buffer.from("blank").toString("base64");
+		});
+		expect(seen).not.toContain("elsewhere");
+		stream.close();
+	});
+
+	it("learns a password the page holds while its pixels stay the same", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const stream = await events(`${live_view}/events`);
+		expect(await stream.next()).toEqual(BLANK);
+		expect((await stream.next()).event).toBe("frame");
+		// Typed into a field that does not show, as one scrolled out of view.
+		fake.page.login = { ...fake.loginForm(), pass: "typed-off-screen" };
+		const taken = pageCalls("screenshot").length;
+		await until(() => pageCalls("screenshot").length >= taken + 2);
+		// Then shown as text where the field was.
+		fake.page.login = undefined;
+		fake.page.fields = ["typed-off-screen"];
+		fake.page.image = Buffer.from("shown as text");
+		expect(await stream.next()).toMatchObject({
+			event: "hidden",
+			data: expect.stringContaining("holds a password"),
+		});
+		stream.close();
+	});
+
+	it("tells a viewer that arrives while the page is hidden why", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		const first = await events(`${live_view}/events`);
+		await first.until((event) => event.event === "hidden");
+		const second = await events(`${live_view}/events`);
+		expect(await second.next()).toEqual(BLANK);
+		expect(await second.next()).toMatchObject({
+			event: "hidden",
+			data: expect.stringContaining("holds a password"),
+		});
+		first.close();
+		second.close();
+	});
+
+	it("drops frames for a viewer that is behind, but never why the page is hidden", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		// Frames far larger than the socket's buffers, each new, to a viewer that reads none.
+		let changes = 0;
+		fake.page.duringScreenshot = () => {
+			fake.page.image = Buffer.alloc(4 * 1024 * 1024, ++changes);
+		};
+		const { response, close } = await pausedEvents(`${live_view}/events`);
+		await until(() => pageCalls("screenshot").length >= 6);
+		const taken = pageCalls("screenshot").length;
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		// The second read since finds the password, and the live view says so
+		// before the third: all while the viewer is behind.
+		const reads = () =>
+			pageCalls("frameLocator").filter(
+				(call) => call.css === "input[type=password]",
+			).length;
+		const hiddenFrom = reads();
+		await until(() => reads() >= hiddenFrom + 3);
+
+		let text = "";
+		response.on("data", (chunk) => {
+			text += chunk;
+		});
+		response.resume();
+		await until(() => text.includes("event: hidden"));
+		// Of the frames taken before it, only those sent before the viewer fell
+		// behind arrive: each taken since was dropped, not queued for it.
+		const sent = text.slice(0, text.indexOf("event: hidden"));
+		expect(sent.split("event: frame").length - 1).toBeLessThan(taken - 1);
+		close();
+	});
+
+	it("tells its viewers when the session closes, and serves it no more", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		const stream = await events(`${live_view}/events`);
+		await stream.next();
+		await mcp.tool("session_close", { session_id });
+		await stream.until((event) => event.event === "closed");
+		await expect(stream.next()).rejects.toThrow("ended");
+		expect((await fetch(live_view)).status).toBe(404);
+	});
+
+	it("tells its viewers the session closed when the server shuts down", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const stream = await events(`${live_view}/events`);
+		await stream.next();
+		await closeAll?.();
+		await stream.until((event) => event.event === "closed");
+		await expect(stream.next()).rejects.toThrow("ended");
+	});
+
+	it("sends a frame only when the page changed, and the last one to a viewer that arrives", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const data = (image: string) => Buffer.from(image).toString("base64");
+		fake.page.image = Buffer.from("first");
+		const first = await events(`${live_view}/events`);
+		expect(await first.next()).toEqual(BLANK);
+		expect(await first.next()).toEqual({ event: "frame", data: data("first") });
+		const taken = pageCalls("screenshot").length;
+		await until(() => pageCalls("screenshot").length >= taken + 3);
+		// Unchanged captures are not sent: the next event is the next change.
+		fake.page.image = Buffer.from("second");
+		expect(await first.next()).toEqual({
+			event: "frame",
+			data: data("second"),
+		});
+		const second = await events(`${live_view}/events`);
+		expect(await second.next()).toEqual(BLANK);
+		expect(await second.next()).toEqual({
+			event: "frame",
+			data: data("second"),
+		});
+
+		// One that arrives while the page is hidden gets only why: the last frame
+		// may show a value the session has since learned is a password.
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		fake.page.image = Buffer.from("typed");
+		await first.until((event) => event.event === "hidden");
+		const third = await events(`${live_view}/events`);
+		expect(await third.next()).toEqual(BLANK);
+		expect((await third.next()).event).toBe("hidden");
+		fake.page.login = undefined;
+		expect(await third.next()).toEqual({ event: "frame", data: data("typed") });
+		first.close();
+		second.close();
+		third.close();
+	});
+
+	it("names the page it shows as the agent is shown it", async () => {
+		const mcp = await connect(
+			{},
+			{
+				liveView: true,
+				secrets: new Secrets({ "example.com": { password: "hunter22" } }),
+			},
+		);
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		const stream = await events(`${live_view}/events`);
+		const url = () => stream.until((event) => event.event === "url");
+		expect(await stream.next()).toEqual(BLANK);
+		await mcp.tool("navigate", {
+			session_id,
+			url: "https://example.com/?key=hunter22",
+		});
+		expect(await url()).toEqual({
+			event: "url",
+			data: "https://example.com/?key=<secret:password>",
+		});
+		// Hidden as a password the session has seen, while the page is too.
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		await mcp.tool("navigate", {
+			session_id,
+			url: "https://example.com/?echo=typed-by-hand",
+		});
+		expect(await url()).toEqual({
+			event: "url",
+			data: "https://example.com/?echo=<hidden password>",
+		});
+		stream.close();
+	});
+
+	it("reads the page before naming a new URL its pixels did not change with", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		// Typed into a field nothing shows, and put in the URL by the page's
+		// script: the pixels are as they were, and no call has read the field.
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		fake.page.unannounced = "https://example.com/?p=typed-by-hand";
+		expect(await stream.until((event) => event.event === "url")).toEqual({
+			event: "url",
+			data: "https://example.com/?p=<hidden password>",
+		});
+		expect((await stream.next()).event).toBe("hidden");
+		stream.close();
+	});
+
+	it("names the page it went to only with a frame of it", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		// A capture across a navigation, which is dropped, then one of the page
+		// it went to, held while the pointer moves: what came of the first is
+		// sent before the pointer.
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		fake.page.duringScreenshot = (navigate: (url: string) => void) => {
+			fake.page.image = Buffer.from("leaving");
+			navigate("https://example.com/next");
+			fake.page.duringScreenshot = () => {
+				fake.page.image = Buffer.from("next");
+				fake.page.duringScreenshot = undefined;
+				return held;
+			};
+		};
+		const taken = pageCalls("screenshot").length;
+		await until(() => pageCalls("screenshot").length >= taken + 2);
+		fake.page.cursor = { x: 1, y: 2 };
+		const seen: string[] = [];
+		const read = (event: LiveEvent) => {
+			const data =
+				event.event === "frame"
+					? Buffer.from(event.data, "base64").toString()
+					: event.data;
+			seen.push(`${event.event} ${data}`);
+			return event;
+		};
+		await stream.until((event) => read(event).event === "pointer");
+		release();
+		await stream.until((event) => read(event).event === "frame");
+		expect(seen).toEqual([
+			"pointer 1 2",
+			"url https://example.com/next",
+			"frame next",
+		]);
+		stream.close();
+	});
+
+	it("shows where the agent's pointer is and where it pressed, the page hidden or not", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		const stream = await events(`${live_view}/events`);
+		const pointer = () => stream.until((event) => event.event === "pointer");
+		fake.page.cursor = { x: 12, y: 34 };
+		expect(await pointer()).toEqual({ event: "pointer", data: "12 34" });
+
+		// The pointer is the agent's own input, not the page: shown while it is hidden.
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		fake.page.image = Buffer.from("typed");
+		await stream.until((event) => event.event === "hidden");
+		fake.page.cursor = { x: 56, y: 78 };
+		await mcp.tool("click", { session_id, ref: "e2" });
+		const seen: string[] = [];
+		await stream.until((event) => {
+			seen.push(`${event.event} ${event.data}`.trim());
+			return event.event === "press";
+		});
+		// Pressed where the pointer was, which was sent first.
+		expect(seen.slice(-2)).toEqual(["pointer 56 78", "press"]);
+		// A point, pressed where humanize moved the pointer.
+		await mcp.tool("click_at", { session_id, x: 90, y: 12 });
+		await stream.until((event) => {
+			seen.push(`${event.event} ${event.data}`.trim());
+			return event.event === "press";
+		});
+		expect(seen.slice(-2)).toEqual(["pointer 90 12", "press"]);
+
+		const arrived = await events(`${live_view}/events`);
+		expect(await arrived.until((event) => event.event === "pointer")).toEqual({
+			event: "pointer",
+			data: "90 12",
+		});
+		arrived.close();
+		stream.close();
+	});
+
+	it("takes frames less often when reading the page takes long", async () => {
+		const mcp = await connect(
+			{},
+			{
+				liveView: true,
+				secrets: new Secrets({ "example.com": { password: "hunter22" } }),
+			},
+		);
+		const { live_view } = (await mcp.tool("session_open")).json;
+		// Every frame new, so every one is read; each read takes 300 ms.
+		let changes = 0;
+		fake.page.duringScreenshot = () => {
+			fake.page.image = Buffer.from(`frame ${++changes}`);
+		};
+		fake.page.textDelay = 300;
+		const stream = await events(`${live_view}/events`);
+		await stream.next();
+		const from = pageCalls("screenshot").length;
+		await new Promise((resolve) => setTimeout(resolve, 3000));
+		// A quarter of the time at most: no more than one capture per 1.2 s, where
+		// one every 300 ms would be four times as many.
+		expect(pageCalls("screenshot").length - from).toBeLessThanOrEqual(4);
+		stream.close();
+	});
+
+	it("refuses a screenshot of a page that holds a secret, without an aria snapshot", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { password: "hunter22" } }) },
+		);
+		const session_id = await open(mcp);
+		fake.page.fields = ["hunter22"];
+		const inField = await mcp.tool("screenshot", { session_id });
+		expect(inField.isError).toBe(true);
+		expect(inField.json.message).toBe(
+			"The page holds a secret, so it cannot be shown as pixels. snapshot shows the page as text, without it.",
+		);
+		fake.page.fields = [];
+		fake.page.text = "Hello hunter22";
+		expect(
+			(await mcp.tool("screenshot", { session_id })).json.message,
+		).toContain("holds a secret");
+		fake.page.text = "Go";
+		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(false);
+		expect(pageCalls("ariaSnapshot")).toEqual([]);
+	});
+
+	it("shows no capture of a secret the page cleared while it was taken", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { password: "hunter22" } }) },
+		);
+		const session_id = await open(mcp);
+		fake.page.fields = ["hunter22"];
+		fake.page.duringScreenshot = () => {
+			fake.page.fields = [];
+		};
+		const shot = await mcp.tool("screenshot", { session_id });
+		expect(shot.isError).toBe(true);
+		expect(shot.json.message).toContain("holds a secret");
+	});
+
+	it("shows no capture taken while the page navigated, even back onto the allowed domains", async () => {
+		const mcp = await connect({}, { allowedDomains: ["example.com"] });
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		// Off the domains while captured, and sent back to about:blank before the check.
+		fake.page.duringScreenshot = (navigate: (url: string) => void) => {
+			fake.page.duringScreenshot = undefined;
+			navigate("https://elsewhere.example/");
+		};
+		const shot = await mcp.tool("screenshot", { session_id });
+		expect(shot.isError).toBe(true);
+		expect(JSON.stringify(shot.json)).not.toContain("not really a png");
+		expect(shot.raw.content).toHaveLength(1);
+	});
+
+	it("keeps a password the session has seen out of pixels once the page shows it as text", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		expect((await mcp.tool("screenshot", { session_id })).json.message).toBe(
+			"The page holds a password, so it cannot be shown as pixels. snapshot shows the page as text, without it.",
+		);
+		// A "show password" button turned the field to text.
+		fake.page.login = undefined;
+		fake.page.fields = ["typed-by-hand"];
+		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(true);
+		fake.page.fields = [];
+		fake.page.text = "Your password is typed-by-hand";
+		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(true);
+		fake.page.text = "Go";
+		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(false);
+	});
+
+	it.each([
+		{
+			tool: "type_secret",
+			what: "a secret",
+			args: { name: "password" },
+			held: "holds a secret",
+		},
+		{
+			tool: "type",
+			what: "a secret's value",
+			args: { text: "hunter22" },
+			held: "holds a secret",
+		},
+		{
+			tool: "type",
+			what: "a password the session saw",
+			args: { text: "typed-by-hand" },
+			held: "holds a password",
+			seen: true,
+		},
+	])("shows nothing while $tool puts in $what, the field holding only part of it", async ({
+		tool,
+		args,
+		held,
+		seen,
+	}) => {
+		const mcp = await connect(
+			{},
+			{
+				liveView: true,
+				secrets: new Secrets({ "example.com": { password: "hunter22" } }),
+			},
+		);
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		if (seen) {
+			// A password the session saw in a field the page has since emptied.
+			fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+			await mcp.tool("snapshot", { session_id });
+			fake.page.login = undefined;
+		}
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		// A key every quarter second, as often as frames are taken, into a field
+		// that does not mask it: "hunt" is no secret to any check.
+		fake.page.keyMs = 250;
+		const typed = mcp.tool(tool, { session_id, ref: "e2", ...args });
+		const shown: LiveEvent[] = [];
+		const hiddenFor = async (reason: string) => {
+			for (
+				let event = await stream.next();
+				!(event.event === "hidden" && event.data.includes(reason));
+				event = await stream.next()
+			) {
+				shown.push(event);
+			}
+		};
+		await hiddenFor("A secret is being entered");
+		// A screenshot taken meanwhile is refused the same way.
+		expect(
+			(await mcp.tool("screenshot", { session_id })).json.message,
+		).toContain("A secret is being entered");
+		await hiddenFor(held);
+		expect((await typed).isError).toBe(false);
+		expect(shown.filter((event) => event.event === "frame")).toEqual([]);
+		stream.close();
+	});
+
+	it("finds a secret or a seen password in a placeholder or an image's alt text, which the page draws", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { password: "hunter22" } }) },
+		);
+		const session_id = await open(mcp);
+		const shot = async () =>
+			(await mcp.tool("screenshot", { session_id })).json.message;
+		fake.page.placeholder = "e.g. HUNTER22";
+		expect(await shot()).toContain("holds a secret");
+		fake.page.placeholder = "Your name";
+		fake.page.alt = "Your code is hunter22";
+		expect(await shot()).toContain("holds a secret");
+		fake.page.alt = "A cat";
+		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		expect(await shot()).toContain("holds a password");
+		fake.page.login = undefined;
+		fake.page.alt = "typed-by-hand";
+		expect(await shot()).toContain("holds a password");
+	});
+
+	it("finds a secret in the page's text in any case the redaction finds it", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { password: "kabc" } }) },
+		);
+		const session_id = await open(mcp);
+		// U+212A KELVIN SIGN, which lowercases to "k".
+		fake.page.text = "Kabc";
+		expect(
+			(await mcp.tool("screenshot", { session_id })).json.message,
+		).toContain("holds a secret");
+	});
+
+	it("keeps a typed one-time code out of results and pixels", async () => {
+		const mcp = await connect(
+			{},
+			{
+				secrets: new Secrets({
+					"example.com": { otp: { totp: "JBSWY3DPEHPK3PXP" } },
+				}),
+			},
+		);
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		await mcp.tool("type_secret", { session_id, ref: "e2", name: "otp" });
+		const code: string = pageCalls("pressSequentially")[0].argument;
+		expect(code).toMatch(/^\d{6}$/);
+		fake.page.tree = `- textbox "Code" [ref=e2]: ${code}`;
+		const snap = await mcp.tool("snapshot", { session_id });
+		expect(snap.text).not.toContain(code);
+		expect(snap.json.snapshot).toContain("<secret:otp>");
+		fake.page.fields = [code];
+		expect(
+			(await mcp.tool("screenshot", { session_id })).json.message,
+		).toContain("holds a secret");
+	});
 });
 
 describe("fill_vault_login", () => {
@@ -1027,6 +1836,64 @@ describe("fill_vault_login", () => {
 		expect(await (await connect({}, { vault })).toolNames()).toContain(
 			"fill_vault_login",
 		);
+	});
+
+	it("shows no pixels while it types, on the live view or in a screenshot", async () => {
+		const mcp = await connect({}, { vault, liveView: true });
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		// Into a field that does not mask it: half a password matches no check.
+		fake.page.keyMs = 100;
+		try {
+			const typed = mcp.tool("fill_vault_login", {
+				session_id,
+				ref: "e2",
+				username: ADA.username,
+				field: "password",
+			});
+			const shown: string[] = [];
+			await stream.until((event) => {
+				shown.push(event.event);
+				return event.data.includes("A secret is being entered");
+			});
+			expect(shown).not.toContain("frame");
+			expect(
+				(await mcp.tool("screenshot", { session_id })).json.message,
+			).toContain("A secret is being entered");
+			expect((await typed).isError).toBe(false);
+		} finally {
+			fake.page.keyMs = 0;
+			fake.page.fields = [];
+			stream.close();
+		}
+	});
+
+	it("types nothing into another site the page went to meanwhile", async () => {
+		// As a page can while the person unlocks the manager.
+		const slow: Vault = {
+			...vault,
+			credentials: async (id) => {
+				fake.page.unannounced = "https://elsewhere.example/";
+				return vault.credentials(id);
+			},
+		};
+		const mcp = await connect({}, { vault: slow });
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		try {
+			const filled = await mcp.tool("fill_vault_login", {
+				session_id,
+				ref: "user",
+				username: ADA.username,
+			});
+			expect(filled.isError).toBe(true);
+			expect(filled.json.message).toContain("left https://example.com");
+			expect(pageCalls("pressSequentially")).toEqual([]);
+		} finally {
+			fake.page.unannounced = undefined;
+		}
 	});
 
 	it("types the picked login into the form, and never shows its password", async () => {
@@ -1160,3 +2027,55 @@ describe("fill_vault_login", () => {
 		);
 	});
 });
+
+/** A live view's event stream that is not read until the test resumes it. */
+function pausedEvents(
+	url: string,
+): Promise<{ response: http.IncomingMessage; close(): void }> {
+	return new Promise((resolve, reject) => {
+		const request = http.get(url, (response) => {
+			response.pause();
+			resolve({ response, close: () => request.destroy() });
+		});
+		request.on("error", reject);
+	});
+}
+
+/** Polls `done` until it holds, failing after ten seconds. */
+async function until(done: () => boolean): Promise<void> {
+	const deadline = Date.now() + 10_000;
+	while (!done()) {
+		if (Date.now() > deadline) throw new Error(`still not ${done}`);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+}
+
+/** The encoding a live view answers with to `accept`, an Accept-Encoding header. */
+function encodingFor(
+	url: string,
+	accept: string | undefined,
+): Promise<string | undefined> {
+	return new Promise((resolve, reject) => {
+		const request = http.get(
+			url,
+			{ headers: accept === undefined ? {} : { "accept-encoding": accept } },
+			(response) => {
+				resolve(response.headers["content-encoding"]);
+				request.destroy();
+			},
+		);
+		request.on("error", reject);
+	});
+}
+
+/** The status a live view answers with when the request names `host`. */
+function statusAs(url: string, host: string): Promise<number> {
+	return new Promise((resolve, reject) => {
+		http
+			.get(url, { headers: { host } }, (response) => {
+				response.resume();
+				resolve(response.statusCode ?? 0);
+			})
+			.on("error", reject);
+	});
+}
