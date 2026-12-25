@@ -190,7 +190,7 @@ class Display:
 def make_bundle() -> Path:
     BUNDLE.mkdir(parents=True, exist_ok=True)
     version = BUNDLE / 'version.json'
-    wanted = json.dumps({'version': '152.0.7977.42', 'release': 'alpha.1', 'milestone': 152})
+    wanted = json.dumps({'version': '152.0.7977.42', 'release': 'alpha.1', 'milestone': 152, 'interface': 3})
     if not version.exists() or version.read_text() != wanted:
         version.write_text(wanted)
     binary = BUNDLE / 'camouwolf'

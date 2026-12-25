@@ -752,6 +752,19 @@ export function resolveVersion(executablePath?: string | null): string {
  * What the build claims to be: "chromium" for the public build, "chrome" for
  * one built with Chrome emulation (version.json's `product`).
  */
+/**
+ * The browser interface of the build about to launch: its version.json's
+ * `interface`, which an install records from its release's manifest. A build
+ * that states none is interface 1, as a release from before manifests is.
+ */
+export function browserInterface(executablePath: string): number {
+	const versionFile = buildFile(executablePath, "version.json");
+	if (!fs.existsSync(versionFile)) return 1;
+	return Number(
+		JSON.parse(fs.readFileSync(versionFile, "utf8"))?.interface ?? 1,
+	);
+}
+
 export function buildProduct(executablePath: string): string {
 	const versionFile = buildFile(executablePath, "version.json");
 	if (!fs.existsSync(versionFile)) return "chromium";
@@ -1706,13 +1719,21 @@ export function proxyKey(server: string): string {
 }
 
 /**
+ * The first browser interface that reads proxy:httpCredentials. An older build
+ * ignores the key, so its HTTP proxy's challenge is left to Playwright.
+ */
+export const HTTP_PROXY_CREDENTIALS_INTERFACE = 3;
+
+/**
  * A proxy without its credentials, for Playwright, and the config that gives
  * them to the browser instead. Playwright refuses SOCKS5 credentials for
  * Chromium, and answers an HTTP proxy's challenge by intercepting every
- * request, which turns the cache off; the browser answers it itself.
+ * request, which turns the cache off; a browser of `browserInterface` 3 or
+ * newer answers it itself.
  */
 export function splitProxyCredentials(
 	proxy: ProxyConfig | null | undefined,
+	browserInterface: number,
 ): [ProxyConfig | null | undefined, Config] {
 	if (!proxy?.username) return [proxy, {}];
 	const scheme = (
@@ -1720,6 +1741,12 @@ export function splitProxyCredentials(
 	).toLowerCase();
 	const key = PROXY_CREDENTIAL_KEYS[scheme];
 	if (!key) return [proxy, {}];
+	if (
+		scheme !== "socks5" &&
+		browserInterface < HTTP_PROXY_CREDENTIALS_INTERFACE
+	) {
+		return [proxy, {}];
+	}
 	const username = proxy.username;
 	const password = proxy.password || "";
 	if (scheme === "socks5") {
@@ -2705,7 +2732,6 @@ async function buildLaunchOptions({
 	config = { ...config };
 	addons = [...(addons ?? [])];
 	args = [...(args ?? [])];
-	const [browserProxy, proxyCredentials] = splitProxyCredentials(proxy);
 	readCertificatePaths(config);
 
 	headless ??= false;
@@ -2744,6 +2770,10 @@ async function buildLaunchOptions({
 		await utilsDeps.ensureCamouwolfInstalled();
 		browserBinary = utilsDeps.launchPath();
 	}
+	const [browserProxy, proxyCredentials] = splitProxyCredentials(
+		proxy,
+		browserInterface(browserBinary),
+	);
 	utilsDeps.warnIfPackageOutdated();
 
 	// ---- headless rendering ------------------------------------------------

@@ -254,11 +254,14 @@ describe("launcher-only keys", () => {
 	});
 
 	it("takes proxy credentials off the proxy Playwright sees", () => {
-		const [proxy, config] = utils.splitProxyCredentials({
-			server: "socks5://proxy.example:1081",
-			username: "user",
-			password: "pass",
-		});
+		const [proxy, config] = utils.splitProxyCredentials(
+			{
+				server: "socks5://proxy.example:1081",
+				username: "user",
+				password: "pass",
+			},
+			1,
+		);
 		expect(proxy).toEqual({ server: "socks5://proxy.example:1081" });
 		expect(config).toEqual({
 			"proxy:socks5Credentials": {
@@ -268,11 +271,14 @@ describe("launcher-only keys", () => {
 		// Playwright answers an HTTP proxy's 407 by intercepting every request,
 		// which turns the cache off: a page sees that.
 		expect(
-			utils.splitProxyCredentials({
-				server: "http://proxy.example:8080",
-				username: "u",
-				password: "p",
-			}),
+			utils.splitProxyCredentials(
+				{
+					server: "http://proxy.example:8080",
+					username: "u",
+					password: "p",
+				},
+				3,
+			),
 		).toEqual([
 			{ server: "http://proxy.example:8080" },
 			{
@@ -282,13 +288,30 @@ describe("launcher-only keys", () => {
 			},
 		]);
 		const bare = { server: "http://proxy.example:8080" };
-		expect(utils.splitProxyCredentials(bare)).toEqual([bare, {}]);
+		expect(utils.splitProxyCredentials(bare, 3)).toEqual([bare, {}]);
+		// Released builds before interface 3 ignore proxy:httpCredentials:
+		// moved there, the credentials never reached the proxy and its 407
+		// failed the page.
+		const old = {
+			server: "http://proxy.example:8080",
+			username: "u",
+			password: "p",
+		};
+		for (const browserInterface of [1, 2]) {
+			expect(utils.splitProxyCredentials(old, browserInterface)).toEqual([
+				old,
+				{},
+			]);
+		}
 		expect(() =>
-			utils.splitProxyCredentials({
-				server: "socks5://proxy.example",
-				username: "u",
-				password: "x".repeat(256),
-			}),
+			utils.splitProxyCredentials(
+				{
+					server: "socks5://proxy.example",
+					username: "u",
+					password: "x".repeat(256),
+				},
+				1,
+			),
 		).toThrow("A SOCKS5 password is 1 to 255 bytes (RFC 1929)");
 		const masked = utils.maskedConfig({
 			...config,
@@ -302,6 +325,26 @@ describe("launcher-only keys", () => {
 		expect(masked["proxy:httpCredentials"]).toEqual({
 			"proxy.example:8080": { username: "u", password: "***" },
 		});
+	});
+
+	it("reads the launched build's interface from its version.json", () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "camouwolf-interface-"));
+		const exe = path.join(dir, "camouwolf");
+		try {
+			expect(utils.browserInterface(exe)).toBe(1);
+			fs.writeFileSync(
+				path.join(dir, "version.json"),
+				JSON.stringify({ version: "158.0.8127.36" }),
+			);
+			expect(utils.browserInterface(exe)).toBe(1);
+			fs.writeFileSync(
+				path.join(dir, "version.json"),
+				JSON.stringify({ interface: 3 }),
+			);
+			expect(utils.browserInterface(exe)).toBe(3);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("reads certificatePaths into base64 DER certificates", () => {

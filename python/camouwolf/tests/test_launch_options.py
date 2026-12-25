@@ -21,6 +21,8 @@ from camoucore.camouwolf.exceptions import (
 from camoucore.camouwolf.fingerprints import Screen, chrome_viewport_width, chrome_window_reports
 from camoucore.camouwolf.webgl import chrome_gpus
 
+from conftest import make_bundle
+
 
 @pytest.fixture(autouse=True)
 def linux_host(monkeypatch):
@@ -802,9 +804,9 @@ def test_instant_animations_and_show_cursor_are_opt_in(options):
 
 
 @pytest.mark.parametrize('scheme', ['socks5', 'http'])
-def test_debug_logs_to_stderr_and_masks_proxy_credentials(options, capsys, scheme):
+def test_debug_logs_to_stderr_and_masks_proxy_credentials(options, capsys, tmp_path, scheme):
     proxy = {'server': f'{scheme}://127.0.0.1:1080', 'username': 'user', 'password': 'hunter2'}
-    launch = options(os='linux', debug=True, proxy=proxy)
+    launch = options(os='linux', debug=True, proxy=proxy, executable_path=make_bundle(tmp_path / 'b3', interface=3))
     assert '--enable-logging=stderr' in launch['args']
     printed = capsys.readouterr().out
     assert "'user'" in printed and 'hunter2' not in printed
@@ -832,15 +834,32 @@ def test_socks5_credentials_travel_in_the_config_not_argv(options, server, key):
     ('http://127.0.0.1', '127.0.0.1:80'),
     ('https://[0:0::1]', '[::1]:443'),
 ])
-def test_http_proxy_credentials_go_to_the_browser_not_playwright(options, server, key):
+def test_http_proxy_credentials_go_to_the_browser_not_playwright(options, tmp_path, server, key):
     # Playwright answers an HTTP proxy's 407 by intercepting every request,
     # which turns the cache off: a page sees that.
     proxy = {'server': server, 'username': 'user', 'password': 'p@ss word'}
-    launch = options(os='linux', proxy=proxy)
+    launch = options(os='linux', proxy=proxy, executable_path=make_bundle(tmp_path / 'b3', interface=3))
     assert launch['proxy'] == {'server': server}
     assert config_of(launch)['proxy:httpCredentials'] == {key: {'username': 'user', 'password': 'p@ss word'}}
     assert 'proxy:socks5Credentials' not in config_of(launch)
     assert not any('p@ss word' in arg for arg in launch['args'])
+
+
+@pytest.mark.parametrize('interface', [None, 1, 2])
+def test_a_browser_that_reads_no_http_credentials_leaves_them_with_playwright(options, tmp_path, interface):
+    # Released builds before interface 3 ignore proxy:httpCredentials: moved
+    # there, the credentials never reached the proxy and its 407 failed the page.
+    proxy = {'server': 'http://127.0.0.1:3128', 'username': 'user', 'password': 'p@ss word'}
+    launch = options(os='linux', proxy=proxy, executable_path=make_bundle(tmp_path / 'old', interface=interface))
+    assert launch['proxy'] == proxy
+    assert not {'proxy:httpCredentials', 'proxy:socks5Credentials'} & set(config_of(launch))
+
+
+def test_socks5_credentials_go_to_the_browser_of_every_interface(options, tmp_path):
+    proxy = {'server': 'socks5://127.0.0.1:1080', 'username': 'user', 'password': 'pw'}
+    launch = options(os='linux', proxy=proxy, executable_path=make_bundle(tmp_path / 'old', interface=1))
+    assert launch['proxy'] == {'server': 'socks5://127.0.0.1:1080'}
+    assert config_of(launch)['proxy:socks5Credentials']
 
 
 def test_a_proxy_without_credentials_is_left_alone(options):

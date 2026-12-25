@@ -485,6 +485,16 @@ def resolve_version(executable_path: Optional[Union[str, Path]] = None) -> str:
     return match.group(0)
 
 
+def browser_interface(executable_path: Union[str, Path]) -> int:
+    """The browser interface of the build about to launch: its version.json's
+    `interface`, which an install records from its release's manifest. A build
+    that states none is interface 1, as a release from before manifests is."""
+    version_file = build_file(executable_path, 'version.json')
+    if not version_file.exists():
+        return 1
+    return int(json.loads(version_file.read_bytes()).get('interface', 1))
+
+
 def build_product(executable_path: Union[str, Path]) -> str:
     """What the build claims to be: 'chromium' for the public build, 'chrome'
     for one built with Chrome emulation (version.json's `product`)."""
@@ -1131,17 +1141,25 @@ def proxy_key(server: str) -> str:
     return f'{host}:{port or PROXY_DEFAULT_PORTS[(scheme or "http").lower()]}'
 
 
+# The first browser interface that reads proxy:httpCredentials. An older
+# build ignores the key, so its HTTP proxy's challenge is left to Playwright.
+HTTP_PROXY_CREDENTIALS_INTERFACE = 3
+
+
 def split_proxy_credentials(
-    proxy: Optional[Dict[str, str]],
+    proxy: Optional[Dict[str, str]], interface: int,
 ) -> Tuple[Optional[Dict[str, str]], Dict[str, Dict[str, Dict[str, str]]]]:
     """A proxy without its credentials, for Playwright, and the config that
     gives them to the browser instead. Playwright refuses SOCKS5 credentials
     for Chromium, and answers an HTTP proxy's challenge by intercepting every
-    request, which turns the cache off; the browser answers it itself."""
+    request, which turns the cache off; a browser of `interface` 3 or newer
+    answers it itself."""
     if not proxy or not proxy.get('username'):
         return proxy, {}
     scheme = (Proxy.parse_server(proxy['server'])[0] or 'http').lower()
     if scheme not in PROXY_CREDENTIAL_KEYS:
+        return proxy, {}
+    if scheme != 'socks5' and interface < HTTP_PROXY_CREDENTIALS_INTERFACE:
         return proxy, {}
     username, password = proxy['username'], proxy.get('password') or ''
     if scheme == 'socks5':
@@ -1863,7 +1881,6 @@ def launch_options(
     config = dict(config or {})
     addons = list(addons or [])
     args = list(args or [])
-    browser_proxy, proxy_credentials = split_proxy_credentials(proxy)
     read_certificate_paths(config)
 
     if headless is None:
@@ -1896,6 +1913,7 @@ def launch_options(
         executable_path = Path(abspath(str(executable_path)))
     # launch_path() downloads the browser when none is installed.
     browser_binary = str(executable_path) if executable_path else launch_path()
+    browser_proxy, proxy_credentials = split_proxy_credentials(proxy, browser_interface(browser_binary))
     warn_if_package_outdated()
 
     # ---- headless rendering ------------------------------------------------
