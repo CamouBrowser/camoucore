@@ -38,6 +38,13 @@ const state = vi.hoisted(() => ({
 	modelFetched: false,
 	/** stdin's lines, then EOF. */
 	answers: [] as string[],
+	/** The installed wrapper's version (wrapperVersion). */
+	wrapper: null as string | null,
+}));
+
+vi.mock("../src/launcher/pkgman.js", async (load) => ({
+	...(await load<typeof import("../src/launcher/pkgman.js")>()),
+	wrapperVersion: () => state.wrapper,
 }));
 
 vi.mock("../src/geolocation.js", async (load) => {
@@ -122,6 +129,7 @@ describe.each(ENGINES)("%s", (name, engine) => {
 			geoipGone: false,
 			modelFetched: false,
 			answers: [],
+			wrapper: null,
 		});
 		process.exitCode = undefined;
 		output = "";
@@ -218,6 +226,25 @@ describe.each(ENGINES)("%s", (name, engine) => {
 	it("messages name the launcher", async () => {
 		await run("list", "all");
 		expect(output).toContain(`No repo cache found. Run '${name} sync' first.`);
+	});
+
+	// The launcher's version is the package the user installed, the browser
+	// repository's wrapper, and camoucore has its own row (#63).
+	it("version shows the installed package and camoucore apart", async () => {
+		state.wrapper = "0.5.11";
+		await run("version");
+		const rows = output.split("\n").map((line) => line.trim().split(/\s+/));
+		expect(rows).toContainEqual([l.product.title, "v0.5.11"]);
+		expect(rows).toContainEqual(["camoucore", "v0.5.0"]);
+		expect(l.cli.program().version()).toBe("0.5.11");
+	});
+
+	it("version without a wrapper shows camoucore alone", async () => {
+		await run("version");
+		const rows = output.split("\n").map((line) => line.trim().split(/\s+/));
+		expect(rows).toContainEqual([l.product.title, "?"]);
+		expect(rows).toContainEqual(["camoucore", "v0.5.0"]);
+		expect(l.cli.program().version()).toBe("0.5.0");
 	});
 
 	// ----------------------------------------------------------------------
