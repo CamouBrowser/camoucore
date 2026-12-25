@@ -125,6 +125,31 @@ with Camoucat(persistent_context=True, user_data_dir="profiles/alice") as contex
 With `persistent_context=True` the context manager yields a `BrowserContext`,
 not a `Browser`.
 
+### Keep a login between runs
+
+Playwright's `storage_state` holds a context's cookies and `localStorage`. Save
+it once logged in, and give it to a context of a later launch:
+
+```python
+from pathlib import Path
+
+from camoucat.sync_api import Camoucat, NewContext
+
+state = Path("alice.json")
+with Camoucat(headless=True) as browser:
+    context = NewContext(browser, storage_state=state if state.exists() else None)
+    page = context.new_page()
+    page.goto("https://example.com")
+    # log in here if the page asks for it
+    context.storage_state(path=state)
+```
+
+`browser.new_context(storage_state=...)` takes it too, and so does a browser
+from `connect()`: a [remote server](#remote-server) cannot serve a persistent
+profile, but it can serve this. The file logs in whoever has it, so keep it as
+you would a password. Each launch draws a new identity, and a site that ties a
+session to its device may ask for the login again.
+
 ### One browser, many identities
 
 `NewContext()` gives each context its own identity (navigator, screen, WebGL,
@@ -225,6 +250,30 @@ with Camoucat(exclude_addons=["UBO"]) as browser:
     page = browser.new_page()
     page.goto("https://example.com")
 ```
+
+### Change uBlock Origin's settings
+
+The bundled uBlock Origin starts from the settings in its own files. To change
+them, edit a copy and load it instead:
+
+1. Copy the `addons/UBO` folder of your browser build to a folder of your own. It
+   is under `browsers` in the folder `camoucat path` prints.
+2. Delete `camoucat-seed` from the copy. It holds the filters already compiled,
+   and uBlock Origin does not read edited lists while it is there.
+3. Edit the copy: `userSettingsDefault` in `js/background.js` holds the
+   settings, and `assets/ublock/filters.min.txt` takes your own filters.
+
+```python
+from camoucat.sync_api import Camoucat
+
+with Camoucat(exclude_addons=["UBO"], addons=["/path/to/my-ubo"]) as browser:
+    page = browser.new_page()
+    page.goto("https://example.com")
+```
+
+The copy compiles its lists on every new profile, so its filters start a few
+seconds after the browser. It does not follow browser updates. To block only a
+few requests, Playwright's `page.route()` is simpler.
 
 ### Headless modes
 
@@ -563,7 +612,8 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 | `pool_profile` | `str` | none | Camoucat Pro's own pool warmer only. |
 
 `NewBrowser` and `AsyncNewBrowser` also take `persistent_context` and
-`from_options` (a dict from `launch_options()` to use as is).
+`from_options` (a dict from `launch_options()` to use as is; pass
+`pin_cpu_cores=False` to `NewBrowser()` too, which does the pinning).
 
 ## CLI
 

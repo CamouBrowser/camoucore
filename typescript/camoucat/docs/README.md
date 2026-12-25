@@ -112,6 +112,33 @@ await page.goto("https://example.com");
 await context.close();
 ```
 
+### Keep a login between runs
+
+Playwright's `storageState` holds a context's cookies and `localStorage`. Save
+it once logged in, and give it to a context of a later launch:
+
+```javascript
+import fs from "node:fs";
+import { Camoucat, NewContext } from "camoucat";
+
+const state = "alice.json";
+const browser = await Camoucat({ headless: true });
+const context = await NewContext(browser, {
+    storageState: fs.existsSync(state) ? state : undefined,
+});
+const page = await context.newPage();
+await page.goto("https://example.com");
+// log in here if the page asks for it
+await context.storageState({ path: state });
+await browser.close();
+```
+
+`browser.newContext({ storageState })` takes it too, and so does a browser from
+`connect()`: a [remote server](#remote-server) cannot serve a persistent
+profile, but it can serve this. The file logs in whoever has it, so keep it as
+you would a password. Each launch draws a new identity, and a site that ties a
+session to its device may ask for the login again.
+
 ### One browser, many identities
 
 `NewContext()` gives each context its own identity (navigator, screen, WebGL,
@@ -211,6 +238,34 @@ const page = await browser.newPage();
 await page.goto("https://example.com");
 await browser.close();
 ```
+
+### Change uBlock Origin's settings
+
+The bundled uBlock Origin starts from the settings in its own files. To change
+them, edit a copy and load it instead:
+
+1. Copy the `addons/UBO` folder of your browser build to a folder of your own. It
+   is under `browsers` in the folder `camoucat path` prints.
+2. Delete `camoucat-seed` from the copy. It holds the filters already compiled,
+   and uBlock Origin does not read edited lists while it is there.
+3. Edit the copy: `userSettingsDefault` in `js/background.js` holds the
+   settings, and `assets/ublock/filters.min.txt` takes your own filters.
+
+```ts
+import { Camoucat } from "camoucat";
+
+const browser = await Camoucat({
+    exclude_addons: ["UBO"],
+    addons: ["/path/to/my-ubo"],
+});
+const page = await browser.newPage();
+await page.goto("https://example.com");
+await browser.close();
+```
+
+The copy compiles its lists on every new profile, so its filters start a few
+seconds after the browser. It does not follow browser updates. To block only a
+few requests, Playwright's `page.route()` is simpler.
 
 ### Headless modes
 
@@ -536,7 +591,8 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 | `pool_profile` | `string` | none | Camoucat Pro's own pool warmer only. |
 
 `Camoucat()` and `NewBrowser()` also take `persistent_context`, `user_data_dir`
-and `from_options` (an object from `launchOptions()` to use as is).
+and `from_options` (an object from `launchOptions()` to use as is; pass
+`pin_cpu_cores: false` to `NewBrowser()` too, which does the pinning).
 `launchServer()` also takes `port` and `ws_path`.
 
 ## CLI
