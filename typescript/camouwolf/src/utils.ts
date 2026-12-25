@@ -88,7 +88,7 @@ import {
 	windowSwitchBounds,
 } from "./fingerprints.js";
 import { GPU_SWITCHES, GpuDisplay, selectGpu } from "./gpudisplay.js";
-import { hostGpu } from "./host_rendering.js";
+import { hostGpu, rendersOnHardware } from "./host_rendering.js";
 import { type HumanizeSetting, normalize } from "./humanize.js";
 import { DEFAULTS_FILE, INSTALL_DIR, loadDataFile, OS_NAME } from "./paths.js";
 import {
@@ -114,11 +114,12 @@ import {
 } from "./pycompat.js";
 import {
 	auditSwitches,
+	HEADLESS_GPU_SWITCH,
 	IGNORED_DEFAULT_ARGS,
 	LAUNCHER_DISABLED_FEATURES,
 	mergeListSwitches,
-	PLAYWRIGHT_DISABLED_FEATURES,
-	PLAYWRIGHT_HEADLESS_BLINK_SETTINGS,
+	PLAYWRIGHT_HEADLESS_ARGS,
+	SOFTWARE_WEBGL_SWITCH,
 } from "./switches.js";
 import { LeakWarning, loadWarnings, warn } from "./warnings.js";
 import { chromeGpus, readoutNames, usableGpu } from "./webgl.js";
@@ -748,6 +749,19 @@ export function resolveVersion(executablePath?: string | null): string {
 }
 
 /**
+ * The browser interface of the build about to launch: its version.json's
+ * `interface`, which an install records from its release's manifest. A build
+ * that states none is interface 1, as a release from before manifests is.
+ */
+export function browserInterface(executablePath: string): number {
+	const versionFile = buildFile(executablePath, "version.json");
+	if (!fs.existsSync(versionFile)) return 1;
+	return Number(
+		JSON.parse(fs.readFileSync(versionFile, "utf8"))?.interface ?? 1,
+	);
+}
+
+/**
  * What the build claims to be: "chromium" for the public build, "chrome" for
  * one built with Chrome emulation (version.json's `product`).
  */
@@ -1017,8 +1031,9 @@ export function refusePerContextIdentity(options: Config): void {
  *   reports the viewport as the screen. Without it the page reads the real
  *   window. A caller's `viewport` wins.
  * - the host's own media features instead of Playwright's emulated ones.
- * - the launch's geolocation (geoip, or geolocation:* in config), granted, as
- *   a browser whose user chose "Always allow" has it.
+ * - the launch's geolocation (geoip, or geolocation:* in config) as the
+ *   position a grant answers with. The permission stays at "prompt", as in
+ *   a browser no site has asked yet; a granted one is a tell.
  * - a LeakWarning for an option its pages would answer with against the
  *   context's identity (NewContext refuses those outright), unless the
  *   launch is passthrough.
@@ -1054,9 +1069,6 @@ export function contextDefaults(
 		}
 		if (geolocation && !("geolocation" in out)) {
 			out.geolocation = { ...geolocation };
-			const permissions: string[] = [...(out.permissions ?? [])];
-			if (!permissions.includes("geolocation")) permissions.push("geolocation");
-			out.permissions = permissions;
 		}
 		return out;
 	};
@@ -1307,13 +1319,15 @@ export function newContextOptions(
 	}
 	const options: Config = { ...contextOptions };
 	if (proxy) options.proxy = proxy;
-	const place = geolocation ?? geolocationOf(identity);
-	if (place) {
-		options.geolocation = place;
+	// A position the caller gives is granted with it; the identity's own
+	// (geoip's) is not, as a browser no site has asked yet has none granted.
+	if (geolocation) {
 		const permissions: string[] = [...(options.permissions ?? [])];
 		if (!permissions.includes("geolocation")) permissions.push("geolocation");
 		options.permissions = permissions;
 	}
+	const place = geolocation ?? geolocationOf(identity);
+	if (place) options.geolocation = place;
 	return options;
 }
 
@@ -1458,6 +1472,44 @@ export function startTelemetry(
 	} catch {
 		// Telemetry never affects a launch.
 	}
+}
+
+/**
+ * Headless Chrome's --screen-info for the identity's screen, or null without
+ * one. Its own screen is 800x600, which its window manager fills on fullscreen
+ * and maximize; the page reads the identity's (patch 0004). Sizes and
+ * work-area insets are in device pixels.
+ */
+export function headlessScreenInfo(config: Config): string | null {
+	const width = num(config["screen.width"] || 0);
+	const height = num(config["screen.height"] || 0);
+	if (!width || !height) return null;
+	const dpr = num(config["window.devicePixelRatio"] || 1);
+	const left = num(config["screen.availLeft"] || 0);
+	const top = num(config["screen.availTop"] || 0);
+	const insets: [string, number][] = [
+		["workAreaLeft", left],
+		["workAreaTop", top],
+		[
+			"workAreaRight",
+			width - left - num(config["screen.availWidth"] || width - left),
+		],
+		[
+			"workAreaBottom",
+			height - top - num(config["screen.availHeight"] || height - top),
+		],
+	];
+	// Chrome rounds a window's DIP size up from pixels, so the screen's pixels
+	// are rounded down for a fullscreen window to measure the identity's screen.
+	const parts = [
+		`${Math.floor(width * dpr + 1e-6)}x${Math.floor(height * dpr + 1e-6)}`,
+		`devicePixelRatio=${dpr}`,
+		`colorDepth=${num(config["screen.colorDepth"] || 24)}`,
+		...insets
+			.filter(([, value]) => value)
+			.map(([name, value]) => `${name}=${Math.floor(value * dpr + 0.5)}`),
+	];
+	return `--screen-info={${parts.join(" ")}}`;
 }
 
 /** The launch options a Camouwolf browser was launched with. */
@@ -1640,62 +1692,94 @@ export function osesForCpu(cpu: unknown, os: ListOrString): ListOrString {
 	return typeof os === "string" ? os : fits;
 }
 
-export const SOCKS5_DEFAULT_PORT = 1080;
+/** A proxy server without a scheme is an HTTP proxy, to Playwright and Chromium. */
+export const PROXY_DEFAULT_PORTS: Record<string, number> = {
+	socks5: 1080,
+	http: 80,
+	https: 443,
+};
+
+/** The config key the browser reads a proxy's credentials from, by scheme. */
+export const PROXY_CREDENTIAL_KEYS: Record<string, string> = {
+	socks5: "proxy:socks5Credentials",
+	http: "proxy:httpCredentials",
+	https: "proxy:httpCredentials",
+};
 
 /**
- * The "host:port" the browser looks a SOCKS5 proxy's credentials up by: the
- * proxy's canonical host and port, as net::HostPortPair prints them.
+ * The "host:port" the browser looks a proxy's credentials up by: the proxy's
+ * canonical host and port, as net::HostPortPair prints them.
  */
-export function socks5ProxyKey(server: string): string {
-	const { url, port } = ProxyHelper.parseServer(server);
+export function proxyKey(server: string): string {
+	const { schema, url, port } = ProxyHelper.parseServer(server);
 	let host = url.replace(/^\[|\]$/g, "").toLowerCase();
 	// The URL parser writes an IPv6 address in its one canonical form.
 	if (host.includes(":")) host = new URL(`http://[${host}]`).hostname;
-	return `${host}:${port || SOCKS5_DEFAULT_PORT}`;
+	return `${host}:${port || PROXY_DEFAULT_PORTS[(schema || "http").toLowerCase()]}`;
 }
 
 /**
- * A socks5 proxy without its credentials, for Playwright (which refuses them
- * for Chromium), and the credentials as proxy:socks5Credentials, which the
- * browser reads from its config rather than from argv.
+ * The first browser interface that reads proxy:httpCredentials. An older build
+ * ignores the key, so its HTTP proxy's challenge is left to Playwright.
  */
-export function splitSocks5Credentials(
+export const HTTP_PROXY_CREDENTIALS_INTERFACE = 3;
+
+/**
+ * A proxy without its credentials, for Playwright, and the config that gives
+ * them to the browser instead. Playwright refuses SOCKS5 credentials for
+ * Chromium, and answers an HTTP proxy's challenge by intercepting every
+ * request, which turns the cache off; a browser of `browserInterface` 3 or
+ * newer answers it itself.
+ */
+export function splitProxyCredentials(
 	proxy: ProxyConfig | null | undefined,
-): [ProxyConfig | null | undefined, Config | null] {
+	browserInterface: number,
+): [ProxyConfig | null | undefined, Config] {
+	if (!proxy?.username) return [proxy, {}];
+	const scheme = (
+		ProxyHelper.parseServer(proxy.server).schema || "http"
+	).toLowerCase();
+	const key = PROXY_CREDENTIAL_KEYS[scheme];
+	if (!key) return [proxy, {}];
 	if (
-		!proxy?.username ||
-		ProxyHelper.parseServer(proxy.server).schema !== "socks5"
+		scheme !== "socks5" &&
+		browserInterface < HTTP_PROXY_CREDENTIALS_INTERFACE
 	) {
-		return [proxy, null];
+		return [proxy, {}];
 	}
 	const username = proxy.username;
 	const password = proxy.password || "";
-	for (const [field, value] of [
-		["username", username],
-		["password", password],
-	]) {
-		const bytes = Buffer.byteLength(value, "utf-8");
-		if (bytes < 1 || bytes > 255) {
-			throw new ValueError(`A SOCKS5 ${field} is 1 to 255 bytes (RFC 1929)`);
+	if (scheme === "socks5") {
+		for (const [field, value] of [
+			["username", username],
+			["password", password],
+		]) {
+			const bytes = Buffer.byteLength(value, "utf-8");
+			if (bytes < 1 || bytes > 255) {
+				throw new ValueError(`A SOCKS5 ${field} is 1 to 255 bytes (RFC 1929)`);
+			}
 		}
 	}
 	const { username: _u, password: _p, ...stripped } = proxy;
-	return [stripped, { [socks5ProxyKey(proxy.server)]: { username, password } }];
+	return [
+		stripped,
+		{ [key]: { [proxyKey(proxy.server)]: { username, password } } },
+	];
 }
 
 /** The config with proxy credentials masked, for printing. */
 export function maskedConfig(config: Config): Config {
-	const credentials = config["proxy:socks5Credentials"];
-	if (!pyTruthy(credentials)) return config;
-	return {
-		...config,
-		"proxy:socks5Credentials": Object.fromEntries(
-			Object.entries(credentials as Config).map(([key, entry]) => [
-				key,
+	const masked = { ...config };
+	for (const key of new Set(Object.values(PROXY_CREDENTIAL_KEYS))) {
+		if (!pyTruthy(config[key])) continue;
+		masked[key] = Object.fromEntries(
+			Object.entries(config[key] as Config).map(([proxy, entry]) => [
+				proxy,
 				{ username: entry.username, password: "***" },
 			]),
-		),
-	};
+		);
+	}
+	return masked;
 }
 
 const PEM_CERTIFICATE =
@@ -2081,10 +2165,12 @@ export interface LaunchOptions {
 	chromium_prefs?: Record<string, any>;
 	/** Camoucat's option; throws NotImplementedError. */
 	firefox_user_prefs?: Record<string, any>;
-	/** Proxy to use for the browser. A socks5:// proxy may carry a username
-	 * and password: the browser answers the proxy's RFC 1929 challenge with
-	 * them. They travel in the config's environment variables, never on the
-	 * command line. */
+	/** Proxy to use for the browser. A proxy's username and password go to
+	 * the browser, which answers the proxy's challenge itself (RFC 1929 for
+	 * socks5://, a 407 for http:// and https://). They travel in the config's
+	 * environment variables, never on the command line, and Playwright never
+	 * sees them, so it does not intercept requests (and turn the cache off)
+	 * to answer the challenge. */
 	proxy?: ProxyConfig;
 	/** Keep the HTTP cache. On by default: a page sees a missing cache in what it re-fetches. */
 	enable_cache?: boolean;
@@ -2647,7 +2733,6 @@ async function buildLaunchOptions({
 	config = { ...config };
 	addons = [...(addons ?? [])];
 	args = [...(args ?? [])];
-	const [browserProxy, socks5Credentials] = splitSocks5Credentials(proxy);
 	readCertificatePaths(config);
 
 	headless ??= false;
@@ -2686,7 +2771,31 @@ async function buildLaunchOptions({
 		await utilsDeps.ensureCamouwolfInstalled();
 		browserBinary = utilsDeps.launchPath();
 	}
+	const [browserProxy, proxyCredentials] = splitProxyCredentials(
+		proxy,
+		browserInterface(browserBinary),
+	);
 	utilsDeps.warnIfPackageOutdated();
+
+	// ---- headless rendering ------------------------------------------------
+	// Headed renders on the host's GPU where it has one; so does headless, when a
+	// launch through EGL reads a hardware renderer. Without one, Chrome turns
+	// WebGL off on EGL rather than fall back, so headless keeps SwiftShader.
+	if (
+		headless === true &&
+		utilsDeps.osName() === "lin" &&
+		!args.some(
+			(a) => a.startsWith("--use-angle=") || a.startsWith("--use-gl="),
+		) &&
+		rendersOnHardware(
+			await utilsDeps.hostGpu(browserBinary, true, env, [
+				HEADLESS_GPU_SWITCH,
+				...args,
+			]),
+		)
+	) {
+		args.unshift(HEADLESS_GPU_SWITCH);
+	}
 
 	// ---- display -----------------------------------------------------------
 	const ownedDisplay =
@@ -2818,7 +2927,7 @@ async function buildLaunchOptions({
 		config.instantAnimations = true;
 	}
 	if (show_cursor) config.showcursor = true;
-	if (socks5Credentials) config["proxy:socks5Credentials"] = socks5Credentials;
+	Object.assign(config, proxyCredentials);
 
 	// ---- switches ----------------------------------------------------------
 	if (block_images) {
@@ -2844,11 +2953,10 @@ async function buildLaunchOptions({
 		);
 	}
 	// A repeated --disable-features replaces Playwright's own list (Chromium
-	// reads the last one), so that list is restated with the launcher's.
-	const disabled = [
-		...PLAYWRIGHT_DISABLED_FEATURES,
-		...LAUNCHER_DISABLED_FEATURES,
-	];
+	// reads the last one): only the launcher's own features are disabled, so
+	// Playwright's defaults (ThirdPartyStoragePartitioning, ...) stay on as in
+	// stock Chrome.
+	const disabled = [...LAUNCHER_DISABLED_FEATURES];
 	if (disable_coop) {
 		LeakWarning.warn(loadWarnings().disable_coop, i_know_what_im_doing);
 		disabled.push("CrossOriginOpenerPolicy");
@@ -2899,6 +3007,8 @@ async function buildLaunchOptions({
 			`--window-position=${Math.trunc(num(screenX))},${Math.trunc(num(screenY))}`,
 		);
 	}
+	const screenInfo = headless === true ? headlessScreenInfo(config) : null;
+	if (screenInfo) launchArgs.push(screenInfo);
 	if (languages && pyTruthy(languages)) {
 		launchArgs.push(`--lang=${languages[0]}`);
 		launchArgs.push(`--accept-lang=${languages.join(",")}`);
@@ -2960,7 +3070,8 @@ async function buildLaunchOptions({
 			: [
 					...new Set<string>([
 						...IGNORED_DEFAULT_ARGS,
-						...(headless === true ? [PLAYWRIGHT_HEADLESS_BLINK_SETTINGS] : []),
+						...(headless === true ? PLAYWRIGHT_HEADLESS_ARGS : []),
+						...("webGl:renderer" in config ? [] : [SOFTWARE_WEBGL_SWITCH]),
 						...(ignored || []),
 					]),
 				];

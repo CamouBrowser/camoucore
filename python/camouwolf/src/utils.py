@@ -55,7 +55,7 @@ from .fingerprints import (
 )
 from camoucore.geolocation import geoip_allowed, get_geolocation
 from .gpudisplay import GPU_SWITCHES, GpuDisplay, select_gpu
-from .host_rendering import host_gpu
+from .host_rendering import host_gpu, renders_on_hardware
 from .humanize import HumanizeSetting
 from .humanize import normalize as normalize_humanize
 from camoucore.ip import Proxy, public_ip, public_ipv6, valid_ipv4
@@ -89,9 +89,10 @@ from .pkgman import (
 )
 from .switches import (
     IGNORED_DEFAULT_ARGS,
-    PLAYWRIGHT_HEADLESS_BLINK_SETTINGS,
+    SOFTWARE_WEBGL_SWITCH,
+    HEADLESS_GPU_SWITCH,
+    PLAYWRIGHT_HEADLESS_ARGS,
     LAUNCHER_DISABLED_FEATURES,
-    PLAYWRIGHT_DISABLED_FEATURES,
     audit_switches,
     merge_list_switches,
 )
@@ -484,6 +485,16 @@ def resolve_version(executable_path: Optional[Union[str, Path]] = None) -> str:
     return match.group(0)
 
 
+def browser_interface(executable_path: Union[str, Path]) -> int:
+    """The browser interface of the build about to launch: its version.json's
+    `interface`, which an install records from its release's manifest. A build
+    that states none is interface 1, as a release from before manifests is."""
+    version_file = build_file(executable_path, 'version.json')
+    if not version_file.exists():
+        return 1
+    return int(json.loads(version_file.read_bytes()).get('interface', 1))
+
+
 def build_product(executable_path: Union[str, Path]) -> str:
     """What the build claims to be: 'chromium' for the public build, 'chrome'
     for one built with Chrome emulation (version.json's `product`)."""
@@ -672,8 +683,9 @@ def context_defaults(geolocation: Optional[Dict[str, float]], passthrough: bool 
       reports the viewport as the screen. Without it the page reads the real
       window. A caller's viewport= or no_viewport= wins.
     - the host's own media features instead of Playwright's emulated ones.
-    - the launch's geolocation (geoip, or geolocation:* in config), granted, as
-      a browser whose user chose "Always allow" has it.
+    - the launch's geolocation (geoip, or geolocation:* in config) as the
+      position a grant answers with. The permission stays at "prompt", as in
+      a browser no site has asked yet; a granted one is a tell.
     - a LeakWarning for an option that gives the context another identity than
       the browser's (NewContext refuses those outright). A passthrough browser
       has no identity to contradict.
@@ -688,10 +700,6 @@ def context_defaults(geolocation: Optional[Dict[str, float]], passthrough: bool 
             kwargs.setdefault(option, value)
         if geolocation and 'geolocation' not in kwargs:
             kwargs['geolocation'] = dict(geolocation)
-            permissions = list(kwargs.get('permissions') or [])
-            if 'geolocation' not in permissions:
-                permissions.append('geolocation')
-            kwargs['permissions'] = permissions
 
     return adjust
 
@@ -865,13 +873,16 @@ def new_context_options(
     options = dict(context_kwargs)
     if proxy:
         options['proxy'] = proxy
-    geolocation = geolocation or geolocation_of(identity)
+    # A position the caller gives is granted with it; the identity's own
+    # (geoip's) is not, as a browser no site has asked yet has none granted.
     if geolocation:
-        options['geolocation'] = geolocation
         permissions = list(options.get('permissions') or [])
         if 'geolocation' not in permissions:
             permissions.append('geolocation')
         options['permissions'] = permissions
+    geolocation = geolocation or geolocation_of(identity)
+    if geolocation:
+        options['geolocation'] = geolocation
     return options
 
 
@@ -916,6 +927,30 @@ def attach_context_defaults(browser: Any, from_options: Dict[str, Any]) -> None:
     )
     driver_defaults.mark(browser)
     setattr(getattr(browser, '_impl_obj', browser), _LAUNCH_OPTIONS, from_options)
+
+
+def headless_screen_info(config: Dict[str, Any]) -> Optional[str]:
+    """Headless Chrome's --screen-info for the identity's screen, or None
+    without one. Its own screen is 800x600, which its window manager fills on
+    fullscreen and maximize; the page reads the identity's (patch 0004).
+    Sizes and work-area insets are in device pixels."""
+    width, height = config.get('screen.width'), config.get('screen.height')
+    if not (width and height):
+        return None
+    dpr = float(config.get('window.devicePixelRatio') or 1)
+    left, top = config.get('screen.availLeft') or 0, config.get('screen.availTop') or 0
+    insets = {
+        'workAreaLeft': left,
+        'workAreaTop': top,
+        'workAreaRight': width - left - (config.get('screen.availWidth') or width - left),
+        'workAreaBottom': height - top - (config.get('screen.availHeight') or height - top),
+    }
+    # Chrome rounds a window's DIP size up from pixels, so the screen's pixels
+    # are rounded down for a fullscreen window to measure the identity's screen.
+    parts = [f'{math.floor(width * dpr + 1e-6)}x{math.floor(height * dpr + 1e-6)}', f'devicePixelRatio={dpr:g}',
+             f'colorDepth={config.get("screen.colorDepth") or 24}']
+    parts += [f'{name}={math.floor(value * dpr + 0.5)}' for name, value in insets.items() if value]
+    return '--screen-info={' + ' '.join(parts) + '}'
 
 
 def launch_options_of(browser: Any) -> Dict[str, Any]:
@@ -1082,48 +1117,68 @@ def oses_for_cpu(cpu: Any, os: ListOrString) -> ListOrString:
     return os if isinstance(os, str) else fits
 
 
-SOCKS5_DEFAULT_PORT = 1080
+# A proxy server without a scheme is an HTTP proxy, to Playwright and Chromium.
+PROXY_DEFAULT_PORTS = {'socks5': 1080, 'http': 80, 'https': 443}
+
+# The config key the browser reads a proxy's credentials from, by scheme.
+PROXY_CREDENTIAL_KEYS = {
+    'socks5': 'proxy:socks5Credentials',
+    'http': 'proxy:httpCredentials',
+    'https': 'proxy:httpCredentials',
+}
 
 
-def socks5_proxy_key(server: str) -> str:
-    """The "host:port" the browser looks a SOCKS5 proxy's credentials up by:
-    the proxy's canonical host and port, as net::HostPortPair prints them."""
-    _, host, port = Proxy.parse_server(server)
+def proxy_key(server: str) -> str:
+    """The "host:port" the browser looks a proxy's credentials up by: the
+    proxy's canonical host and port, as net::HostPortPair prints them."""
+    scheme, host, port = Proxy.parse_server(server)
     host = host.strip('[]').lower()
     try:
         host = ipaddress.ip_address(host).compressed
     except ValueError:
         pass
     host = f'[{host}]' if ':' in host else host
-    return f'{host}:{port or SOCKS5_DEFAULT_PORT}'
+    return f'{host}:{port or PROXY_DEFAULT_PORTS[(scheme or "http").lower()]}'
 
 
-def split_socks5_credentials(
-    proxy: Optional[Dict[str, str]],
-) -> Tuple[Optional[Dict[str, str]], Optional[Dict[str, Dict[str, str]]]]:
-    """A socks5 proxy without its credentials, for Playwright (which refuses
-    them for Chromium), and the credentials as proxy:socks5Credentials, which
-    the browser reads from its config rather than from argv."""
-    if not proxy or not proxy.get('username') or Proxy.parse_server(proxy['server'])[0] != 'socks5':
-        return proxy, None
+# The first browser interface that reads proxy:httpCredentials. An older
+# build ignores the key, so its HTTP proxy's challenge is left to Playwright.
+HTTP_PROXY_CREDENTIALS_INTERFACE = 3
+
+
+def split_proxy_credentials(
+    proxy: Optional[Dict[str, str]], interface: int,
+) -> Tuple[Optional[Dict[str, str]], Dict[str, Dict[str, Dict[str, str]]]]:
+    """A proxy without its credentials, for Playwright, and the config that
+    gives them to the browser instead. Playwright refuses SOCKS5 credentials
+    for Chromium, and answers an HTTP proxy's challenge by intercepting every
+    request, which turns the cache off; a browser of `interface` 3 or newer
+    answers it itself."""
+    if not proxy or not proxy.get('username'):
+        return proxy, {}
+    scheme = (Proxy.parse_server(proxy['server'])[0] or 'http').lower()
+    if scheme not in PROXY_CREDENTIAL_KEYS:
+        return proxy, {}
+    if scheme != 'socks5' and interface < HTTP_PROXY_CREDENTIALS_INTERFACE:
+        return proxy, {}
     username, password = proxy['username'], proxy.get('password') or ''
-    for field, value in (('username', username), ('password', password)):
-        if not 1 <= len(value.encode()) <= 255:
-            raise ValueError(f'A SOCKS5 {field} is 1 to 255 bytes (RFC 1929)')
+    if scheme == 'socks5':
+        for field, value in (('username', username), ('password', password)):
+            if not 1 <= len(value.encode()) <= 255:
+                raise ValueError(f'A SOCKS5 {field} is 1 to 255 bytes (RFC 1929)')
     stripped = {k: v for k, v in proxy.items() if k not in ('username', 'password')}
-    return stripped, {socks5_proxy_key(proxy['server']): {'username': username, 'password': password}}
+    credentials = {proxy_key(proxy['server']): {'username': username, 'password': password}}
+    return stripped, {PROXY_CREDENTIAL_KEYS[scheme]: credentials}
 
 
 def masked_config(config: Dict[str, Any]) -> Dict[str, Any]:
     """The config with proxy credentials masked, for printing."""
-    credentials = config.get('proxy:socks5Credentials')
-    if not credentials:
-        return config
-    return {
-        **config,
-        'proxy:socks5Credentials': {key: {'username': entry['username'], 'password': '***'}
-                                    for key, entry in credentials.items()},
-    }
+    masked = dict(config)
+    for key in set(PROXY_CREDENTIAL_KEYS.values()):
+        if config.get(key):
+            masked[key] = {proxy: {'username': entry['username'], 'password': '***'}
+                           for proxy, entry in config[key].items()}
+    return masked
 
 
 _PEM_CERTIFICATE = re.compile(r'-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----', re.S)
@@ -1738,9 +1793,12 @@ def launch_options(
         proxy (Optional[Dict[str, str]]):
             Proxy to use for the browser.
             Note: If geoip is True, a request will be sent through this proxy to find the target IP.
-            A socks5:// proxy may carry a username and password: the browser
-            answers the proxy's RFC 1929 challenge with them. They travel in
-            the config's environment variables, never on the command line.
+            A proxy's username and password go to the browser, which answers
+            the proxy's challenge itself (RFC 1929 for socks5://, a 407 for
+            http:// and https://). They travel in the config's environment
+            variables, never on the command line, and Playwright never sees
+            them, so it does not intercept requests (and turn the cache off)
+            to answer the challenge.
         enable_cache (Optional[bool]):
             Keep the HTTP cache. On by default: every real browser has one, and
             a page sees a missing cache in what it re-fetches and revalidates.
@@ -1824,7 +1882,6 @@ def launch_options(
     config = dict(config or {})
     addons = list(addons or [])
     args = list(args or [])
-    browser_proxy, socks5_credentials = split_socks5_credentials(proxy)
     read_certificate_paths(config)
 
     if headless is None:
@@ -1857,7 +1914,20 @@ def launch_options(
         executable_path = Path(abspath(str(executable_path)))
     # launch_path() downloads the browser when none is installed.
     browser_binary = str(executable_path) if executable_path else launch_path()
+    browser_proxy, proxy_credentials = split_proxy_credentials(proxy, browser_interface(browser_binary))
     warn_if_package_outdated()
+
+    # ---- headless rendering ------------------------------------------------
+    # Headed renders on the host's GPU where it has one; so does headless, when a
+    # launch through EGL reads a hardware renderer. Without one, Chrome turns
+    # WebGL off on EGL rather than fall back, so headless keeps SwiftShader.
+    if (
+        headless is True
+        and OS_NAME == 'lin'
+        and not any(a.startswith(('--use-angle=', '--use-gl=')) for a in args)
+        and renders_on_hardware(host_gpu(browser_binary, True, env, [HEADLESS_GPU_SWITCH, *args]))
+    ):
+        args.insert(0, HEADLESS_GPU_SWITCH)
 
     # ---- display -----------------------------------------------------------
     owned_display = virtual_display if isinstance(virtual_display, VirtualDisplay) else None
@@ -1951,8 +2021,7 @@ def launch_options(
         config['instantAnimations'] = True
     if show_cursor:
         config['showcursor'] = True
-    if socks5_credentials:
-        config['proxy:socks5Credentials'] = socks5_credentials
+    config.update(proxy_credentials)
 
     # ---- switches ----------------------------------------------------------
     if block_images:
@@ -1973,8 +2042,10 @@ def launch_options(
         confirm_paths(addons)
         args.append('--load-extension=' + ','.join(abspath(path) for path in addons))
     # A repeated --disable-features replaces Playwright's own list (Chromium
-    # reads the last one), so that list is restated with the launcher's.
-    disabled = [*PLAYWRIGHT_DISABLED_FEATURES, *LAUNCHER_DISABLED_FEATURES]
+    # reads the last one): only the launcher's own features are disabled, so
+    # Playwright's defaults (ThirdPartyStoragePartitioning, ...) stay on as in
+    # stock Chrome.
+    disabled = [*LAUNCHER_DISABLED_FEATURES]
     if disable_coop:
         LeakWarning.warn(WARNINGS_DATA['disable_coop'], i_know_what_im_doing)
         disabled.append('CrossOriginOpenerPolicy')
@@ -2009,6 +2080,8 @@ def launch_options(
             launch_args.append(f'--window-position={x},{y}')
     elif screen_x is not None and screen_y is not None:
         launch_args.append(f'--window-position={int(screen_x)},{int(screen_y)}')
+    if headless is True and (info := headless_screen_info(config)):
+        launch_args.append(info)
     if languages:
         launch_args.append(f'--lang={languages[0]}')
         launch_args.append(f'--accept-lang={",".join(languages)}')
@@ -2048,7 +2121,8 @@ def launch_options(
         ignore_default_args: Any = True
     else:
         ignore_default_args = list(dict.fromkeys([
-            *IGNORED_DEFAULT_ARGS, *([PLAYWRIGHT_HEADLESS_BLINK_SETTINGS] if headless is True else []), *(ignored or [])
+            *IGNORED_DEFAULT_ARGS, *(PLAYWRIGHT_HEADLESS_ARGS if headless is True else ()),
+            *(() if 'webGl:renderer' in config else (SOFTWARE_WEBGL_SWITCH,)), *(ignored or [])
         ]))
 
     if telemetry is False:
