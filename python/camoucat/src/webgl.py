@@ -18,7 +18,12 @@ from typing import AbstractSet, Any, Dict, FrozenSet, List, Optional, Tuple
 
 from camoucore.compact_json import dumps
 from .coherence import firefox_major, gpu_fits_cpu, gpu_fits_machine, gpu_fits_os, gpu_versions
-from .fingerprints import _FPGEN_OS, gpu_screen_is_plausible, is_software_renderer
+from .fingerprints import (
+    _FPGEN_OS,
+    RFP_RENDERER as _RFP_RENDERER,
+    gpu_screen_is_plausible,
+    is_software_renderer,
+)
 from camoucore.browserforge_model import load_browserforge
 
 # Extensions a release Firefox never exposes (draft extensions behind
@@ -83,11 +88,6 @@ _TEXTURE_MIRROR_CLAMP_TO_EDGE = 'EXT_texture_mirror_clamp_to_edge'
 # fpgen recorded the drivers' own limit, up to 4 GiB.
 _MAX_UNIFORM_BLOCK_SIZE = '35376'
 _MAX_UNIFORM_BLOCK_SIZE_CAP = 64 * 1024
-
-# What Firefox reports under privacy.resistFingerprinting. A Camoucat identity
-# presents none of RFP's other changes (UTC, rounded windows), so "Mozilla"
-# beside them names a browser that does not exist.
-_RFP_RENDERER = 'Mozilla'
 
 
 def _filtered_extensions(target_os: str) -> FrozenSet[str]:
