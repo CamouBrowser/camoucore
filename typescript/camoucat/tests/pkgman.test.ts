@@ -55,10 +55,10 @@ describe("this launcher's Version", () => {
 });
 
 describe("RepoConfig", () => {
-	it("parses the comma-separated fallback repo list", () => {
+	it("loads the official repository entry", () => {
 		const official = RepoConfig.findByName("Official");
 		expect(official).toBeDefined();
-		expect(official?.repos).toEqual(["daijro/camoucat", "camoufox/camoufox"]);
+		expect(official?.repos).toEqual(["daijro/camoucat"]);
 		expect(official?.repo).toBe("daijro/camoucat");
 	});
 
@@ -108,29 +108,16 @@ describe("platform matrix", () => {
 	});
 });
 
-describe("the fpgen model directory", () => {
-	/** fpgen's model directory once paths.ts is imported with this env. */
-	async function modelDirWith(env: string): Promise<[string, string]> {
-		vi.stubEnv("CAMOUCAT_FPGEN_DATA", env);
+describe("the BrowserForge data directory", () => {
+	it("accepts the launcher's BrowserForge override", async () => {
+		const env = path.join(os.tmpdir(), "camoucat-browserforge-data");
+		vi.stubEnv("BROWSERFORGE_DATA", "");
+		vi.stubEnv("CAMOUCAT_BROWSERFORGE_DATA", env);
 		vi.resetModules();
-		const { INSTALL_DIR } = await import("../src/paths.js");
-		const { modelDir } = await import("fpgen-js");
-		return [modelDir(), INSTALL_DIR];
-	}
-
-	afterEach(() => {
+		await import("../src/paths.js");
+		expect(process.env.BROWSERFORGE_DATA).toBe(env);
 		vi.unstubAllEnvs();
 		vi.resetModules();
-	});
-
-	it("is fpgen/ in the Camoucat cache", async () => {
-		const [dir, installDir] = await modelDirWith("");
-		expect(dir).toBe(path.join(installDir, "fpgen"));
-	});
-
-	it("is $CAMOUCAT_FPGEN_DATA when set", async () => {
-		const env = path.join(os.tmpdir(), "camoucat-fpgen-data");
-		expect((await modelDirWith(env))[0]).toBe(env);
 	});
 });
 

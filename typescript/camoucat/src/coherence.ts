@@ -9,6 +9,7 @@
  *
  * `validate()` reports what is still broken; `apply()` repairs what it can.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
 	Coherence,
 	CSS_GEOMETRY_KEYS,
@@ -75,6 +76,48 @@ export const BROWSER_CHROME_HEIGHT = 86;
  * an Intel Mac's UHD 630 and Radeon Pro 5300M report.
  */
 const NOT_A_MAC_GPU = ["ANGLE", "llvmpipe"];
+/**
+ * From this Firefox major on, a Mac reports its GPU through ANGLE on Metal ("ANGLE (Apple, ANGLE
+ * Metal Renderer: Apple M1), or similar"; Bug 2046027): no record of Firefox 153-159 on a Mac
+ * names ANGLE, and every record of 160 on does.
+ */
+export const ANGLE_METAL_FROM = 160;
+
+// The major version of the Firefox a launch draws an identity for. GPU strings depend on it, so
+// the GPUs offered and the rules that check them both read it. null: no build is known, and the
+// rules are Firefox 152's.
+const firefoxRelease = new AsyncLocalStorage<{ major: number | null }>();
+
+function majorOf(version: unknown): number | null {
+	const major = String(version ?? "").split(".")[0];
+	return /^\d+$/.test(major) ? Number(major) : null;
+}
+
+/** The major version of the Firefox being drawn for, if a launch has said. */
+export function firefoxMajor(): number | null {
+	return firefoxRelease.getStore()?.major ?? null;
+}
+
+/** Name the Firefox being drawn for, inside withFirefoxRelease. */
+export function setFirefoxMajor(version: unknown): void {
+	const store = firefoxRelease.getStore();
+	if (store) store.major = majorOf(version);
+}
+
+/** Draw and check GPUs for this Firefox version inside `fn`. */
+export function withFirefoxRelease<T>(version: unknown, fn: () => T): T {
+	return firefoxRelease.run({ major: majorOf(version) }, fn);
+}
+
+/** The Firefox majors whose GPU strings a build of `major` reports alike. */
+export function gpuVersions(
+	major: number | null,
+): [number | null, number | null] {
+	if (major === null) return [null, null];
+	return major < ANGLE_METAL_FROM
+		? [null, ANGLE_METAL_FROM - 1]
+		: [ANGLE_METAL_FROM, null];
+}
 
 /** navigator.hardwareConcurrency on an Intel Mac, physical or logical. */
 export const INTEL_MAC_IGP_CORES: ReadonlySet<number> = new Set(
@@ -128,7 +171,12 @@ export function gpuFitsOs(
 ): boolean {
 	const r = pyTruthy(rendererString) ? pyStr(rendererString) : "";
 	if (!r) return true;
-	if (targetOs === "mac") return !NOT_A_MAC_GPU.some((bad) => r.includes(bad));
+	if (targetOs === "mac") {
+		const major = firefoxMajor();
+		if (major !== null && major >= ANGLE_METAL_FROM)
+			return r.includes("ANGLE Metal Renderer");
+		return !NOT_A_MAC_GPU.some((bad) => r.includes(bad));
+	}
 	if (targetOs === "win") return r.startsWith("ANGLE");
 	if (targetOs === "lin") return !r.includes("ANGLE") && !r.includes("Apple M");
 	return true;

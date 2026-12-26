@@ -471,7 +471,7 @@ describe.skipIf(!MODEL.ok)("the fpgen model", () => {
 
 describe.skipIf(!MODEL.ok)("a Mac's screen and a machine's memory", () => {
 	it("lists the screens fpgen records on Macs, less the Windows-laptop panels", async () => {
-		const { trace } = await import("fpgen-js");
+		const { trace } = await import("../../core/src/browserforge-model.js");
 		const { LAUNCHER_CONSTANTS } = await import("../src/paths.js");
 		const recorded = new Set(
 			(trace("screen", { browser: "Chrome", os: "macOS" }) as any[]).map(

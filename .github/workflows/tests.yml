@@ -85,7 +85,6 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install -q -r python/requirements-dev.txt -e "python[$extras]"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-      - uses: ./.github/actions/fpgen-model
       - name: pytest
         working-directory: python
         env:
@@ -124,7 +123,7 @@ jobs:
         run: '"$RUNNER_TEMP/venv/bin/python" -m pytest browser-ci/tests -q'
 
   typescript:
-    name: TypeScript ${{ matrix.suite }}
+    name: TypeScript ${{ matrix.suite }}${{ matrix.node == '20' && ' (Node 20)' || '' }}
     needs: static
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     timeout-minutes: 30
@@ -132,6 +131,8 @@ jobs:
       fail-fast: false
       matrix:
         suite: ${{ fromJSON(needs.static.outputs.suites) }}
+        # package.json's floor, and the release the packages are built with.
+        node: ["22.15", "20"]
     env:
       SUITE: ${{ matrix.suite }}
     defaults:
@@ -153,12 +154,11 @@ jobs:
           .venv/bin/pip install -q -r python/requirements-dev.txt -e python
           prefix=$([ "$SUITE" = core ] && echo CAMOUCORE || echo "${SUITE^^}")
           echo "${prefix}_PYTHON=$PWD/.venv/bin/python" >> "$GITHUB_ENV"
-      - uses: ./.github/actions/fpgen-model
-        with:
-          python: .venv/bin/python
       - name: Test prerequisites
         run: command -v xvfb-run >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends xvfb; }
       - uses: ./.github/actions/node
+        with:
+          node-version: ${{ matrix.node }}
       # The whole package, once: these do not split by suite.
       - name: Type check
         if: matrix.suite == 'core'

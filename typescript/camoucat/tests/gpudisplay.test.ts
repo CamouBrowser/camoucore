@@ -1,7 +1,7 @@
 /**
  * Tests for gpudisplay.ts (headless="virtual-gpu") that need no GPU and go
  * through this launcher: the launch's display, environment and prefs, the
- * identity's GPU probe, and the server kept or failed on the GPU proof. The
+ * identity's native GPU, and the server kept or failed on the GPU proof. The
  * display, and a launch kept or failed on the GPU proof, are camoucore's
  * (core/tests/gpudisplay.test.ts).
  *
@@ -19,7 +19,6 @@ const { recordWarnings } = await import("../src/warnings.js");
 const gpudisplay = await import("../src/gpudisplay.js");
 const { GPU_PREFS, GpuDisplay, PROBE_PAGE } = gpudisplay;
 type GpuDevice = import("../src/gpudisplay.js").GpuDevice;
-const { hostGpu } = await import("../src/host_rendering.js");
 const { firefox } = await import("playwright-core");
 
 const deps = utils.utilsDeps;
@@ -104,23 +103,15 @@ describe("the launch", () => {
 		expect(overrides).toEqual([]);
 	});
 
-	it("probes the identity's GPU on the GPU display, with its prefs", async () => {
-		// The identity claims the GPU Firefox reports on the GPU display, not
-		// the one the desktop renders on.
+	it("leaves the identity's GPU native on the GPU display", async () => {
+		// The browser reports the GPU it draws with on the GPU display: no GPU
+		// is read or written for an identity on the host's OS.
 		started();
 		stubHost();
 		deps.hostOsKey = () => "lin";
-		const probes: any[] = [];
-		deps.hostGpu = async (_exe, _headless, env, prefs) => {
-			probes.push([
-				env.DISPLAY,
-				Object.fromEntries(Object.keys(GPU_PREFS).map((k) => [k, prefs[k]])),
-			]);
-			return ["NVIDIA Corporation", "NVIDIA GeForce GTX 980, or similar"];
-		};
 		const options: Record<string, any> = { gpu: "0" };
 		await utils.startVirtualDisplay("virtual-gpu", false, options);
-		await quietly(() =>
+		const launched = await quietly(() =>
 			utils.launchOptions({
 				...options,
 				os: "linux",
@@ -129,23 +120,15 @@ describe("the launch", () => {
 				i_know_what_im_doing: true,
 			}),
 		);
-		expect(probes).toEqual([[":77", GPU_PREFS]]);
-	});
-
-	it("reads the probe with the launch's rendering prefs only", () => {
-		const launch = vi
-			.spyOn(firefox, "launch")
-			.mockImplementation(() => new Promise(() => undefined));
-		hostGpu(
-			"/x/camoucat",
-			false,
-			{ DISPLAY: ":77" },
-			{ ...GPU_PREFS, "intl.locale.requested": "en-US" },
-		);
-		expect(launch.mock.calls[0][0]?.firefoxUserPrefs).toEqual({
-			...GPU_PREFS,
-			"webgl.force-enabled": true,
-		});
+		const prefs = launched.firefoxUserPrefs;
+		expect(
+			Object.fromEntries(Object.keys(GPU_PREFS).map((k) => [k, prefs[k]])),
+		).toEqual(GPU_PREFS);
+		const config = Object.entries(launched.env)
+			.filter(([k]) => k.startsWith("CAMOU_CONFIG_"))
+			.map(([, v]) => v)
+			.join("");
+		expect(config).not.toContain("webGl:");
 	});
 });
 
@@ -223,8 +206,8 @@ describe("the server", () => {
 	});
 });
 
-describe("headless=true on Linux with no display draws with a GPU, as a desktop does", () => {
-	function linux(node: string | null = "/dev/dri/renderD129") {
+describe("headless=true on Linux draws with a GPU, as a window does", () => {
+	function linux(node = "/dev/dri/renderD129") {
 		deps.hostOsKey = () => "lin";
 		const picked: unknown[] = [];
 		deps.headlessRenderNode = (gpu) => {
@@ -254,17 +237,19 @@ describe("headless=true on Linux with no display draws with a GPU, as a desktop 
 		});
 	});
 
-	it("software sets nothing", async () => {
-		linux(null);
+	it("software hands the browser an empty name", async () => {
+		linux("");
 		const options: Record<string, any> = { gpu: "software", env: {} };
 		await utils.startVirtualDisplay(true, false, options);
-		expect(options).toEqual({ env: {} });
+		// Empty, not unset: launchOptions picks a card for a launch that names none.
+		expect(options).toEqual({ env: { [utils.HEADLESS_RENDER_NODE_ENV]: "" } });
 	});
 
 	it.each([
+		{},
 		{ DISPLAY: ":0" },
 		{ WAYLAND_DISPLAY: "wayland-0" },
-	])("a headless launch with a display uses its GL (%o)", async (display) => {
+	])("with no card named launchOptions picks (%o)", async (display) => {
 		const picked = linux();
 		const options: Record<string, any> = { env: { ...display } };
 		await utils.startVirtualDisplay(true, false, options);
@@ -296,17 +281,18 @@ describe("the virtual displays' deprecation", () => {
 	const PREF = 'defaultPref("layers.gpu-process.allow-headless", true);';
 
 	it.each([
-		["a build with native headless", PREF, true, 1],
-		["an older build", "", true, 0],
-		["a caller's own display", PREF, false, 0],
-	])("%s", async (_name, cfg, started, count) => {
+		["a build with native headless", PREF, true, 1, "camoucat"],
+		["one under the launcher's old name", PREF, true, 1, "camoufox"],
+		["an older build", "", true, 0, "camoucat"],
+		["a caller's own display", PREF, false, 0, "camoucat"],
+	])("%s", async (_name, cfg, started, count, build) => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "camoucat-cfg-"));
 		onTestFinished(() => fs.rmSync(dir, { recursive: true }));
-		fs.writeFileSync(path.join(dir, "camoucat.cfg"), cfg);
+		fs.writeFileSync(path.join(dir, `${build}.cfg`), cfg);
 		const { warnings: caught } = await recordWarnings(() =>
 			utils.warnIfVirtualDisplayDeprecated(
 				started ? ({} as any) : null,
-				path.join(dir, "camoucat-bin"),
+				path.join(dir, `${build}-bin`),
 			),
 		);
 		expect(caught.map((w: any) => w.category)).toEqual(

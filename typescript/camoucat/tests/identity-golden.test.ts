@@ -216,9 +216,8 @@ describe("font draws", () => {
 				c.os,
 				big(c.seed),
 				c.native ?? false,
-				c.locale,
 			);
-			const label = `${c.os} seed ${c.seed} ${c.locale} native=${c.native}`;
+			const label = `${c.os} seed ${c.seed} native=${c.native}`;
 			if (c.fonts) expect(fonts, label).toEqual(c.fonts);
 			expect(fonts.length, label).toBe(c.len);
 			expect(h(fonts), label).toBe(c.hash);
@@ -435,26 +434,15 @@ describe("geometry fixes", () => {
 		}
 	});
 	it(`fixHardwareConcurrency (${fx.hardwareConcurrency.length} host/draw combinations)`, () => {
-		for (const [
-			drawn,
-			host,
-			supported,
-			canPin,
-			out,
-		] of fx.hardwareConcurrency) {
+		for (const [drawn, host, out] of fx.hardwareConcurrency) {
 			const c: Record<string, any> =
 				drawn === null ? {} : { "navigator.hardwareConcurrency": drawn };
-			fp.fixHardwareConcurrency(c, canPin, {
-				cpuCount: host,
-				canPinHost: supported,
-			});
+			fp.fixHardwareConcurrency(c, { cpuCount: host });
 			const got =
 				"navigator.hardwareConcurrency" in c
 					? c["navigator.hardwareConcurrency"]
 					: "__missing__";
-			expect(got, JSON.stringify([drawn, host, supported, canPin])).toEqual(
-				out,
-			);
+			expect(got, JSON.stringify([drawn, host])).toEqual(out);
 		}
 	});
 });

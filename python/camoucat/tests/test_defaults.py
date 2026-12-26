@@ -14,7 +14,7 @@ from camoucore.camoucat.addons import DefaultAddons
 from camoucore.camoucat.fingerprints import Screen
 
 # Launch arguments that are not defaults: an internal value.
-NOT_DEFAULTS = {'virtual_display'}
+NOT_DEFAULTS = {'virtual_display', 'pro_key', 'pool_profile'}
 
 
 def entries():

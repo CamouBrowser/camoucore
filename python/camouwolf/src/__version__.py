@@ -9,7 +9,9 @@ class CONSTRAINTS:
     """
 
     MIN_VERSION = 'alpha.1'
-    MAX_VERSION = '1'
+    # Exclusive. Stable builds are numbered 1, 2, 3 and so on, so the bound sits far
+    # above them; INTERFACE below says which browsers this library can drive.
+    MAX_VERSION = '1000'
 
     # (playwright_version, required_browser_build): from that Playwright on, the
     # browser must be at least that build. Empty: Camouwolf is driven over CDP,

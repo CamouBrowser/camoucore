@@ -11,15 +11,17 @@ from camoucore.ip import ExitGeo, Proxy, proxy_exit_geo
 from camoucore.launcher.sync_api import BrowserManager
 from camoucore.virtdisplay import VirtualDisplay
 
-from . import _humanize_playwright, driver_defaults, telemetry
+from . import _humanize_playwright, driver_defaults, page_camera, pro, telemetry
 from .defaults import with_defaults
 from .fingerprints import generate_context_fingerprint
+from .gpudisplay import GpuDisplay
 from .utils import (
     attach_context_defaults,
     attach_socks5_auth,
     context_identity,
     host_identity,
     launch_options,
+    launch_config,
     launch_os,
     needs_exit_geo,
     new_context_options,
@@ -138,13 +140,10 @@ def _launch(
     canvas_noise: Optional[bool] = False
     if not from_options:
         canvas_noise = False if passthrough else kwargs.get('canvas_noise')
-        # Opt-in (2026-09-17). Pinning keeps the identity's core count by
-        # constraining the browser to that many cores; it costs real CPU, needs
-        # a launch lock, and does nothing on macOS. What it defends against is a
-        # page timing N parallel workers, which is expensive and noisy on a busy
-        # machine. Off, the host's own snapped count is reported, so reported
-        # and measurable still agree -- the identity just loses that one draw.
-        kwargs.setdefault('pin_cpu_cores', False)
+        # headless='virtual-gpu' draws on this machine's GPU, so a Pro lease
+        # asks for no farm GPU unless the caller said otherwise.
+        if isinstance(virtual_display, GpuDisplay):
+            kwargs.setdefault('farm_gpu', False)
         from_options = launch_options(headless=headless, debug=debug, **kwargs)
 
     # Playwright's default viewport deadlocks Juggler when the window is spoofed
@@ -158,7 +157,12 @@ def _launch(
     from camoucore import cpu_affinity
     from .utils import driver_pid, pinned_core_count
 
-    pin_to = pinned_core_count(from_options)
+    lease = pro.claim(from_options, virtual_display)
+    # A Camoucat Pro profile runs in its own user-data directory.
+    persistent_context = persistent_context or bool(lease and lease.grants.get('profile'))
+    # On unless the caller turned it off: it costs the browser the host's other
+    # cores and a launch lock, and does nothing on macOS, which cannot pin.
+    pin_to = pinned_core_count(from_options) if kwargs.get('pin_cpu_cores') is not False else None
     pid = driver_pid(playwright) if pin_to else None
     previous = cpu_affinity.pin_driver(pid, pin_to) if pin_to else None
     try:
@@ -167,16 +171,26 @@ def _launch(
                 **persistent_context_options(from_options, no_viewport_default)
             )
             driver_defaults.mark(context)
+            page_camera.mark(context, from_options, launch_config(from_options))
+            if lease:
+                pro.attach_lease(lease, context, 'close')
+                pro.observe(lease, context)
             telemetry.attach(context, telemetry.start(from_options, telemetry_setting, passthrough), is_async=False)
             return sync_attach_vd(context, virtual_display), launch_os(from_options)
 
         identity = host_identity(from_options, canvas_noise)
         browser = playwright.firefox.launch(**from_options)
+        if lease:
+            pro.attach_lease(lease, browser, 'disconnected')
         attach_context_defaults(browser, no_viewport_default, launch_proxy=bool(from_options.get('proxy')))
         browser._camoucat_host_identity = identity
         browser._camoucat_passthrough = passthrough
+        page_camera.mark(browser, from_options, launch_config(from_options))
         telemetry.attach(browser, telemetry.start(from_options, telemetry_setting, passthrough), is_async=False)
         return sync_attach_vd(browser, virtual_display), launch_os(from_options)
+    except Exception as error:
+        pro.launch_failed(lease, error)
+        raise
     finally:
         if pid:
             cpu_affinity.restore(pid, previous)
@@ -235,9 +249,9 @@ def NewContext(
             _resolve_proxy_geo(proxy), webrtc_ip, geolocation, context_kwargs
         )
 
-    os, webgl_config = context_identity(browser, os, preset)
+    os, native_gpu = context_identity(browser, os, preset)
     fp = generate_context_fingerprint(
-        preset=preset, os=os, ff_version=ff_version, webrtc_ip=webrtc_ip, webgl_config=webgl_config,
+        preset=preset, os=os, ff_version=ff_version, webrtc_ip=webrtc_ip, native_gpu=native_gpu,
     )
 
     # A browser launched elsewhere takes SOCKS5 credentials too.

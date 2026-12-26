@@ -141,9 +141,9 @@ def draw_device_memory(target_os: str, cores: int, allowed: Callable[[Any], bool
     memory belongs to another machine. With no record at that core count the
     OS's own spread is used; None when nothing recorded is allowed.
     """
-    from camoucore.fpgen_model import load_fpgen
+    from camoucore.browserforge_model import load_browserforge
 
-    RestrictiveConstraints = load_fpgen().exceptions.RestrictiveConstraints
+    RestrictiveConstraints = load_browserforge().RestrictiveConstraints
     for conditions in ({'navigator.hardwareConcurrency': cores}, {}):
         try:
             traced = _generator().trace(
@@ -436,7 +436,16 @@ def platform_codecs(fingerprint: Dict[str, Any], target_os: Optional[str]) -> Di
     H265). AAC is encoded by the OS on Windows and macOS. A record without the
     data claims nothing.
     """
-    decoders = (fingerprint.get('mediaDecoderSupport') or {}).get('video')
+    support = fingerprint.get('mediaDecoderSupport') or {}
+    decoders = support.get('video')
+    if decoders is None and isinstance(support.get('videoDecode'), dict):
+        # BrowserForge records one flag per "codec:preference" (isConfigSupported with that
+        # hardwareAcceleration); fpgen listed the configs each codec decoded.
+        decoders = {}
+        for key, supported in support['videoDecode'].items():
+            codec, _, preference = str(key).rpartition(':')
+            if supported is True and codec:
+                decoders.setdefault(codec, []).append({'hardwareAcceleration': preference})
     codecs = ((fingerprint.get('rtcCapabilities') or {}).get('video') or {}).get('codecs')
     if not isinstance(decoders, dict) or not isinstance(codecs, list):
         return {}
@@ -620,7 +629,9 @@ def generate_fingerprint(
     try:
         fingerprint = _generator().generate(browser='Chrome', **conditions, **screen_conditions)
     except Exception as exc:  # fpgen.exceptions.InvalidConstraints
-        if not screen_conditions or type(exc).__name__ != 'InvalidConstraints':
+        # BrowserForge: InvalidConstraints when the bound fits no screen it records,
+        # RestrictiveConstraints when none fits beside the other conditions.
+        if not screen_conditions or type(exc).__name__ not in ('InvalidConstraints', 'RestrictiveConstraints'):
             raise
         # The screen bound is best-effort: a display the model has nothing to
         # fit (a 1x1 Xvfb, a small panel) must not stop generation, and

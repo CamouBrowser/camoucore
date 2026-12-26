@@ -47,6 +47,7 @@ const paths = await import("../src/paths.js");
 
 // Imported after launch-host, which has to set the cache directory first.
 const { MODEL } = await import("./fpgen-setup.js");
+const { intelMacGpu } = await import("./recorded-gpus.js");
 
 const deps = utils.utilsDeps;
 // The real disk probe, captured before any test stubs it.
@@ -1461,14 +1462,50 @@ describe.skipIf(!MODEL.ok)(
 			expect(config["screen.width"]).toBe(Math.round(1760 * drawn));
 		});
 
-		it("a real display scale from fpgen stays unmapped", async () => {
-			withDisplay({ maxWidth: 1920, maxHeight: 1080 });
+		it("a real display scale is the identity's", async () => {
+			// 1.25 is a scale Windows offers: the page reports it and renders at
+			// it, whatever this host's scale is (test_launch_geometry.py).
+			withDisplay({ maxWidth: 2560, maxHeight: 1440 });
 			const config = await launchConfig({
 				headless: true,
 				fingerprint: zoomedWindows(1.25),
 			});
-			expect("window.devicePixelRatio" in config).toBe(false);
+			expect(config["window.devicePixelRatio"]).toBe(1.25);
 			expect(config["screen.width"]).toBe(1760);
+		});
+
+		it("a MacBook screen reports its Retina scale", async () => {
+			// identity-dpr-is-drawn: 1512x982 is recorded at devicePixelRatio 2 only; unmapped, the page
+			// read the host's 1 (test_launch_geometry.py).
+			withDisplay({ maxWidth: 3440, maxHeight: 1440 });
+			const fp = fingerprints.generateFingerprint({ os: "macos" }) as Record<
+				string,
+				any
+			>;
+			Object.assign(fp.screen, {
+				width: 1512,
+				height: 982,
+				availWidth: 1512,
+				availHeight: 906,
+				availLeft: 0,
+				availTop: 25,
+			});
+			Object.assign(fp.window, {
+				devicePixelRatio: 2,
+				outerWidth: 1512,
+				outerHeight: 906,
+				screenX: 0,
+				screenY: 25,
+			});
+			const config = await launchConfig({
+				headless: true,
+				os: "macos",
+				fingerprint: fp,
+			});
+			expect(config["window.devicePixelRatio"]).toBe(2);
+			expect([config["screen.width"], config["screen.height"]]).toEqual([
+				1512, 982,
+			]);
 		});
 
 		it("headful generated geometry never exceeds the display (15 draws)", async () => {
@@ -1644,7 +1681,7 @@ describe.skipIf(!MODEL.ok)(
 
 		it("a failed font draw warns and uses the OS's font list", async () => {
 			deps.generateRandomFontSubset = () => {
-				throw new OSError("font-bases.json missing");
+				throw new OSError("font-lists.json missing");
 			};
 			const { config, warned } = await launchWarning(
 				{
@@ -1653,7 +1690,7 @@ describe.skipIf(!MODEL.ok)(
 					executable_path: BUNDLE_EXE,
 				},
 				"FallbackWarning",
-				"OSError: font-bases.json missing",
+				"OSError: font-lists.json missing",
 			);
 			expect(warned).toBe(true);
 			expect(config.fonts.length).toBeGreaterThan(0);
@@ -1671,7 +1708,12 @@ describe.skipIf(!MODEL.ok)(
 			]);
 		});
 
-		it("a preset GPU survives a host core count no Mac with it reports (test_coherence.py)", async () => {
+		it("a preset GPU survives a host core count no Mac with it reports (test_coherence.py)", async ({
+			skip,
+		}) => {
+			const intel = intelMacGpu();
+			if (!intel)
+				return skip("the model records no Intel Mac GPU for Firefox 150");
 			// The launch replaces the preset's cores with the host's after the
 			// preset's GPU is read. On a host whose count no Intel iGPU Mac
 			// reports, the count is the value that yields (16 is the most such a
@@ -1690,17 +1732,12 @@ describe.skipIf(!MODEL.ok)(
 				},
 				webgl: {
 					...base.webgl,
-					unmaskedVendor: "Intel Inc.",
-					unmaskedRenderer: "Intel(R) HD Graphics 400, or similar",
+					unmaskedVendor: intel[0],
+					unmaskedRenderer: intel[1],
 				},
 			};
-			deps.fixHardwareConcurrency = (config, canPin, _host, targetOs) =>
-				fingerprints.fixHardwareConcurrency(
-					config,
-					canPin,
-					{ cpuCount: 20 },
-					targetOs,
-				);
+			deps.fixHardwareConcurrency = (config, _host, targetOs) =>
+				fingerprints.fixHardwareConcurrency(config, { cpuCount: 20 }, targetOs);
 			const config = await launchConfig({
 				os: "macos",
 				fingerprint_preset: preset,
@@ -1740,7 +1777,7 @@ describe.skipIf(!MODEL.ok)(
 				executable_path: BUNDLE_EXE,
 				webgl_config: [
 					"Google Inc. (Microsoft)",
-					"ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0), or similar",
+					"ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0), or similar",
 				],
 			});
 			expect(options.firefoxUserPrefs["webgl.enable-webgl2"]).toBe(false);
@@ -1827,15 +1864,14 @@ describe.skipIf(!MODEL.ok)(
 		it.each([
 			12, 32,
 		])("every bundled macos preset keeps its GPU on a %i-core host", async (cores) => {
-			// The launch replaces the preset's core count with the host's; on a
+			// The launch caps the preset's core count by the host's; on a
 			// host whose count no Intel-iGPU Mac reports, that used to cost the
 			// preset its GPU, redrawn from the generic pool
 			// (daijro/camoucat#1090). The host count is pinned so the guard
 			// holds on runners of any size (test_identity_salt.py).
-			deps.fixHardwareConcurrency = (config, canPin, _host, targetOs) =>
+			deps.fixHardwareConcurrency = (config, _host, targetOs) =>
 				fingerprints.fixHardwareConcurrency(
 					config,
-					canPin,
 					{ cpuCount: cores },
 					targetOs,
 				);
@@ -1933,7 +1969,7 @@ describe("test_caller_config_kept", () => {
 			`LEAK: config sets ${key}`,
 		);
 
-	it("keeps an incoherent caller value and warns", async () => {
+	it("keeps an incoherent caller value and warns", async ({ skip }) => {
 		const depth = await launchMac(
 			{ ...MAC, "screen.colorDepth": 24 },
 			"screen.colorDepth",
@@ -1948,9 +1984,12 @@ describe("test_caller_config_kept", () => {
 		expect(dpr.config["window.devicePixelRatio"]).toBe(1.5);
 		expect(dpr.warned).toBe(true);
 		// An Intel Mac GPU behind a notched panel only Apple Silicon Macs have.
-		const intel = "Intel(R) HD Graphics 400, or similar";
+		const recorded = intelMacGpu();
+		if (!recorded)
+			return skip("the model records no Intel Mac GPU for Firefox 150");
+		const [vendor, intel] = recorded;
 		const gpu = await launchMac(
-			{ ...MAC, "webGl:vendor": "Intel Inc.", "webGl:renderer": intel },
+			{ ...MAC, "webGl:vendor": vendor, "webGl:renderer": intel },
 			"webGl:renderer",
 		);
 		expect(gpu.config["webGl:renderer"]).toBe(intel);

@@ -268,19 +268,20 @@ class VirtualGpu:
     def headless_render_node(
         self, selector: Optional[Union[str, int]] = None, gpus: Optional[List[GpuDevice]] = None
     ) -> Optional[str]:
-        """The render node a display-less headless launch draws with, or None for
-        Mesa's software rasterizer.
+        """The render node a headless launch draws with, '' for the software
+        rasterizer, or None where there is no GPU.
 
         The card `selector` (or <NAME>_GPU) names, as select_gpu reads it, or
         'software'. Without one: the host's only GPU, or the card it booted on,
         which a desktop on this machine would draw with. A machine with no GPU
-        draws in software, as it does with a display. Several GPUs and no boot
-        card among them raises: the card is named, never guessed.
+        draws in software, as it does with a display. So does one with several
+        GPUs and no boot card among them, with a warning: the card is never
+        guessed, and a server nobody configured still launches.
         """
         if selector is None:
             selector = os.environ.get(self.gpu_env_var) or None
         if str(selector).strip().lower() == 'software':
-            return None
+            return ''
         if gpus is None:
             gpus = enumerate_gpus()
         if selector is not None:
@@ -290,10 +291,9 @@ class VirtualGpu:
         boot = [gpu for gpu in gpus if gpu.boot_vga]
         if len(gpus) == 1 or len(boot) == 1:
             return (gpus if len(gpus) == 1 else boot)[0].render_node
-        raise AmbiguousGpuSelection(
-            f'headless: {len(gpus)} GPUs and none the boot card. Name one with gpu= or {self.gpu_env_var}, '
-            f"or gpu='software':\n{_listing(gpus)}"
-        )
+        message = self.messages['headless_gpu_not_named'].format(count=len(gpus), env_var=self.gpu_env_var)
+        LeakWarning.warn(f'{message}\n{_listing(gpus)}')
+        return ''
 
     def xorg_config(self, gpu: GpuDevice, screen: str = GPU_SCREEN) -> str:
         """An xorg.conf that drives `gpu` with a virtual screen and no outputs.

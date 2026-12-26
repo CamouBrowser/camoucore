@@ -16,13 +16,8 @@ export const FIXTURES = path.join(HERE, "fixtures", "launch");
 export const BUNDLE = path.join(FIXTURES, "bundle");
 export const BUNDLE_EXE = path.join(BUNDLE, "camoucat-bin");
 
-// Keep reading the real fpgen model: it lives in the real cache, which the
-// scratch XDG_CACHE_HOME below would otherwise hide.
-if (!process.env.CAMOUCAT_FPGEN_DATA) {
-	const xdg = process.env.XDG_CACHE_HOME?.trim();
-	const base = xdg ? xdg : path.join(os.homedir(), ".cache");
-	process.env.CAMOUCAT_FPGEN_DATA = path.join(base, "camoucat", "fpgen");
-}
+// Keep reading the installed BrowserForge data package. A caller can point
+// BROWSERFORGE_DATA at a local release for model-backed tests.
 
 export const SCRATCH = fs.mkdtempSync(
 	path.join(os.tmpdir(), "camoucat-launch-test-"),
@@ -50,10 +45,8 @@ export function restoreDeps(): void {
 	Object.assign(deps, ORIGINAL);
 }
 
-/** The host every launch test runs against: no display, a fixed disk, and no
- * WebGL, so launchOptions never launches the browser to read the host's GPU. */
+/** The host every launch test runs against: no display and a fixed disk. */
 export function stubHost(): void {
-	deps.hostGpu = async () => null;
 	deps.hasDisplay = () => false;
 	deps.getScreenCons = () => null;
 	deps.stockProfileDiskCapacityKb = () => 250_000_000;

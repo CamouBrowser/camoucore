@@ -33,3 +33,13 @@ it("drops the viewport when the window is spoofed", async () => {
 	expect(typeof utils.spoofsWindowDimensions).toBe("function");
 	expect(typeof utils.attachNoViewportDefault).toBe("function");
 });
+
+it("reports the drawn core count on any host", async () => {
+	// identity-cores-are-drawn: not the host's, which every identity on it shared.
+	const { fixHardwareConcurrency } = await import("../src/fingerprints.js");
+	const config: Record<string, unknown> = {
+		"navigator.hardwareConcurrency": 10,
+	};
+	fixHardwareConcurrency(config, { cpuCount: 36 });
+	expect(config["navigator.hardwareConcurrency"]).toBe(10);
+});

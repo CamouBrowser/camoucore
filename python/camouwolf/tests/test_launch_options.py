@@ -786,6 +786,16 @@ def test_certificate_paths_are_read_into_base64_der(options, tmp_path):
 # ---- cpu -------------------------------------------------------------------
 
 
+def skip_unless_recorded(os_name, arch):
+    """Skip when the model records no Chrome on this OS with this CPU (k-anonymity leaves out
+    machines fewer than k devices reported: Windows on ARM, so far)."""
+    from camoucore.browserforge_model import load_browserforge
+
+    archs = {t.value for t in load_browserforge().Generator().trace(target='cpu.arch', browser='Chrome', os=os_name)}
+    if arch not in archs:
+        pytest.skip(f'the model records no Chrome on {os_name} with an {arch} CPU')
+
+
 @pytest.mark.parametrize('os_name, cpu, arch', [
     ('windows', {'manufacturer': 'amd'}, 'x86'),
     ('windows', {'arch': 'x86', 'manufacturer': 'intel'}, 'x86'),
@@ -795,6 +805,7 @@ def test_certificate_paths_are_read_into_base64_der(options, tmp_path):
     ('linux', {'manufacturer': 'intel'}, 'x86'),
 ])
 def test_cpu_is_sec_ch_ua_arch_beside_a_gpu_that_machine_has(options, os_name, cpu, arch):
+    skip_unless_recorded(os_name, arch)
     config = config_of(options(os=os_name, cpu=cpu, allow_os_mismatch=True))
     assert config['userAgentData.architecture'] == arch
     gpu_arch, makers = coherence.gpu_cpu(config['webGl:renderer'], utils.OS_KEYS[os_name])
@@ -814,6 +825,8 @@ def test_cpu_is_sec_ch_ua_arch_beside_a_gpu_that_machine_has(options, os_name, c
     ('x86_64', {'manufacturer': 'intel'}, False),
 ])
 def test_an_x86_identity_on_an_arm_host_warns(options, monkeypatch, machine, cpu, warns):
+    if cpu.get('arch') == 'arm':
+        skip_unless_recorded('windows', 'arm')
     monkeypatch.setattr(utils.platform, 'machine', lambda: machine)
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter('always', LeakWarning)

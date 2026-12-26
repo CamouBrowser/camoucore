@@ -1,29 +1,19 @@
 """What this machine renders, and covering it when the identity claims another machine.
 
 A page can draw a canvas or a WebGL scene and read the pixels back, and those
-pixels come from the real OS, driver and GPU whatever the identity claims. On
-the host's own OS the identity claims the GPU the host renders with, so the
-pixels agree with it. An identity on another OS, or naming another GPU,
-cannot agree, so its canvas readback is replaced with random data, as
-privacy.resistFingerprinting does in LibreWolf, Tor Browser and Mullvad
-Browser. Stock Firefox does not do that.
-WebGPU hands the page the host's adapter, so the identity gets it only when it
-claims the host's GPU.
+pixels come from the real OS, driver and GPU whatever the identity claims. An
+identity on the host's own OS that names no GPU claims none: the browser
+reports its own GPU, which its pixels agree with (native). An identity on
+another OS, or naming a GPU, cannot agree, so its canvas readback is replaced
+with random data, as privacy.resistFingerprinting does in LibreWolf, Tor
+Browser and Mullvad Browser. Stock Firefox does not do that.
+WebGPU hands the page the host's adapter, so a native identity keeps it and an
+identity claiming a GPU gets none.
 """
 
-import json
-import sys
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping
 
-from camoucore.launcher.host_rendering import (  # noqa: F401 -- part of this module's API
-    HOST_GPU_PROBE_TIMEOUT_S,
-    Gpu,
-    probe_host_gpu,
-)
-
-from .fingerprints import is_software_renderer
-from .gpudisplay import GPU_PREFS
-from .product import PRODUCT
+from camoucore.launcher.host_rendering import Gpu  # noqa: F401 -- part of this module's API
 
 BASELINE_OVERRIDES_PREF = 'privacy.baselineFingerprintingProtection.overrides'
 
@@ -42,22 +32,6 @@ WEBGPU_BLOCKLIST_PREF = 'gfx.blacklist.webgpu'
 FEATURE_STATUS_OK = 1
 FEATURE_BLOCKED_DEVICE = 4
 
-# What the launcher itself adds to the browser's environment; none of it
-# changes which device Firefox renders on.
-_LAUNCHER_ENV = ('CAMOU_', 'FONTCONFIG_FILE')
-# Except the GPU a headless launch on Linux draws with (utils.start_virtual_display):
-# without it the probe reads the software rasterizer, and the identity claims
-# llvmpipe over the card's pixels.
-_RENDER_NODE_ENV = 'CAMOU_HEADLESS_RENDER_NODE'
-
-_READ_GPU = """() => {
-    const gl = document.createElement('canvas').getContext('webgl');
-    const info = gl && gl.getExtension('WEBGL_debug_renderer_info');
-    return info
-        ? [gl.getParameter(info.UNMASKED_VENDOR_WEBGL), gl.getParameter(info.UNMASKED_RENDERER_WEBGL)]
-        : null;
-}"""
-
 
 def add_canvas_placeholder(prefs: Dict[str, Any]) -> None:
     """Turn on the canvas placeholder, keeping any baseline overrides already set."""
@@ -69,12 +43,14 @@ def has_canvas_placeholder(prefs: Mapping[str, Any]) -> bool:
     return CANVAS_PLACEHOLDER_TARGETS[0] in str(prefs.get(BASELINE_OVERRIDES_PREF) or '')
 
 
-def set_webgpu(prefs: Dict[str, Any], target_os: str, gpu: Gpu, host: Optional[Gpu]) -> None:
-    """Expose navigator.gpu where Firefox on the claimed device has it, with the
-    host's adapter only when `gpu` is the host's hardware GPU.
+def set_webgpu(prefs: Dict[str, Any], target_os: str, gpu: Gpu) -> None:
+    """Expose navigator.gpu where Firefox on the claimed device has it, with no
+    adapter: an identity that claims `gpu` claims a GPU other than the one the
+    host's adapter describes (a native identity, which claims none, is left to
+    the browser and never comes here).
 
     Firefox enables WebGPU on Windows and on Apple Silicon Macs only
-    (dom.webgpu.enabled in StaticPrefList.yaml). Any other adapter would
+    (dom.webgpu.enabled in StaticPrefList.yaml). The host's adapter would
     contradict the claimed GPU, so requestAdapter() returns null, as Windows
     Firefox does on the Microsoft Basic Render Driver. The status is written
     either way, because a persistent profile saves it and the next startup
@@ -82,86 +58,4 @@ def set_webgpu(prefs: Dict[str, Any], target_os: str, gpu: Gpu, host: Optional[G
     """
     enabled = prefs.setdefault('dom.webgpu.enabled', target_os == 'win' or (target_os == 'mac' and gpu[0] == 'Apple'))
     if enabled:
-        own_adapter = renders_on_hardware(host) and gpu == host
-        prefs.setdefault(WEBGPU_BLOCKLIST_PREF, FEATURE_STATUS_OK if own_adapter else FEATURE_BLOCKED_DEVICE)
-
-
-def host_gpu(
-    executable_path: str, headless: bool, env: Mapping[str, Any], prefs: Mapping[str, Any]
-) -> Optional[Gpu]:
-    """The (vendor, renderer) this machine's Firefox reports, or None without WebGL.
-
-    Read from the binary about to launch, with no identity applied, under the
-    same display and the same rendering prefs: headless, Xvfb, a GPU display
-    and a real display can each render on a different device. The strings are
-    the ones Firefox sanitizes itself.
-    """
-    return _host_gpu(
-        str(executable_path),
-        bool(headless),
-        tuple(sorted((k, str(v)) for k, v in env.items() if k == _RENDER_NODE_ENV or not k.startswith(_LAUNCHER_ENV))),
-        tuple(sorted((k, prefs[k]) for k in GPU_PREFS if k in prefs)),
-    )
-
-
-_PROBED: Dict[Tuple[Any, ...], Optional[Gpu]] = {}
-
-
-def _host_gpu(
-    executable_path: str,
-    headless: bool,
-    env: Tuple[Tuple[str, str], ...],
-    prefs: Tuple[Tuple[str, Any], ...],
-) -> Optional[Gpu]:
-    key = (executable_path, headless, env, prefs)
-    if key not in _PROBED:
-        _PROBED[key] = _probe_host_gpu(executable_path, headless, env, prefs)
-    return _PROBED[key]
-
-
-def _probe_host_gpu(
-    executable_path: str,
-    headless: bool,
-    env: Tuple[Tuple[str, str], ...],
-    prefs: Tuple[Tuple[str, Any], ...],
-) -> Optional[Gpu]:
-    request = {'executable_path': executable_path, 'headless': headless, 'env': dict(env), 'prefs': dict(prefs)}
-    return probe_host_gpu(PRODUCT, __name__, request, HOST_GPU_PROBE_TIMEOUT_S)
-
-
-def _read_host_gpu(
-    executable_path: str,
-    headless: bool,
-    env: Dict[str, str],
-    prefs: Dict[str, Any],
-    timeout: float,
-) -> Optional[List[str]]:
-    """Launch the binary once, given `timeout` seconds to start, and read its
-    WebGL vendor and renderer."""
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        browser = playwright.firefox.launch(
-            executable_path=executable_path,
-            headless=headless,
-            env=env,
-            # Playwright's own 30 s would end a probe that was given longer.
-            timeout=timeout * 1000,
-            # The launch forces WebGL on, which can choose another device.
-            firefox_user_prefs={**prefs, 'webgl.force-enabled': True},
-        )
-        try:
-            return browser.new_page().evaluate(_READ_GPU)
-        finally:
-            browser.close()
-
-
-def renders_on_hardware(gpu: Optional[Gpu]) -> bool:
-    """Whether the host's canvas and WebGL come from a GPU, not a software rasterizer."""
-    return gpu is not None and not is_software_renderer(gpu[1])
-
-
-if __name__ == '__main__':
-    # _host_gpu's child: reads its request from stdin, writes the GPU as JSON.
-    request = json.load(sys.stdin)
-    json.dump(_read_host_gpu(**request), sys.stdout)
+        prefs.setdefault(WEBGPU_BLOCKLIST_PREF, FEATURE_BLOCKED_DEVICE)

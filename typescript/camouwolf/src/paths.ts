@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { localData } from "../../core/src/data.js";
 import {
 	dataFileLoader,
-	useFpgenModelDir,
+	useBrowserForgeDataDir,
 } from "../../core/src/launcher/paths.js";
 import { PRODUCT } from "./product.js";
 
@@ -77,7 +77,7 @@ export const LAUNCHER_CONSTANTS: Readonly<LauncherConstants> = loadDataFile(
 	"launcher-constants.json",
 );
 
-useFpgenModelDir(PRODUCT);
+useBrowserForgeDataDir(PRODUCT);
 
 export { OS_ARCH_MATRIX } from "../../core/src/launcher/pkgman.js";
 

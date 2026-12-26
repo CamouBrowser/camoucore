@@ -15,7 +15,8 @@ import * as net from "node:net";
 import { loadDataFile } from "./data.js";
 import type { Product } from "./product.js";
 
-export const DEFAULT_ENDPOINT = "https://api.camoufox.com/v1/telemetry/antibot";
+export const DEFAULT_ENDPOINT =
+	"https://api.camoubrowser.com/v1/telemetry/antibot";
 export const SCHEMA = 1;
 export const OUTCOMES = ["success", "challenge", "block", "unknown"] as const;
 export type Outcome = (typeof OUTCOMES)[number];

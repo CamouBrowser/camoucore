@@ -41,7 +41,6 @@ sys.path.insert(0, str(HERE))
 
 
 from camoucore.camoucat import coherence  # noqa: E402
-from camoucore import cpu_affinity  # noqa: E402
 from camoucore.camoucat import fingerprints as fp  # noqa: E402
 from camoucore.camoucat import webgl  # noqa: E402
 
@@ -219,17 +218,16 @@ def record_fonts():
     cases = []
     for os_name in OS_NAMES + ('plan9',):
         for seed in range(150):
-            locale = None if seed < 100 else ('zh-TW' if seed < 125 else 'en-US')
-            fonts = fp._generate_random_font_subset(os_name, seed=seed, locale=locale)
-            case = {'os': os_name, 'seed': seed, 'locale': locale, 'hash': h(fonts), 'len': len(fonts)}
+            fonts = fp._generate_random_font_subset(os_name, seed=seed)
+            case = {'os': os_name, 'seed': seed, 'hash': h(fonts), 'len': len(fonts)}
             if seed < 2:
                 case['fonts'] = fonts
             cases.append(case)
         for seed in (2**32 - 1, 2**40 + 3):
             fonts = fp._generate_random_font_subset(os_name, seed=seed)
-            cases.append({'os': os_name, 'seed': str(seed), 'locale': None, 'hash': h(fonts), 'len': len(fonts)})
+            cases.append({'os': os_name, 'seed': str(seed), 'hash': h(fonts), 'len': len(fonts)})
         fonts = fp._generate_random_font_subset(os_name, seed=0, native=True)
-        cases.append({'os': os_name, 'seed': 0, 'native': True, 'locale': None, 'hash': h(fonts),
+        cases.append({'os': os_name, 'seed': 0, 'native': True, 'hash': h(fonts),
                       'len': len(fonts), 'fonts': fonts})
     write('fonts.json', {'cases': cases})
 
@@ -483,16 +481,13 @@ def record_geometry():
                     arch.append([ua, plat, oscpu, target, d.get('navigator.platform'), d.get('navigator.oscpu')])
 
     hc = []
-    for host in (None, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 22, 24, 26, 32, 64, 128):
-        for supported in (True, False):
-            for can_pin in (None, True, False):
-                for drawn in (None, 1, 2, 3, 4, 5, 7, 8, 9, 11, 13, 15, 16, 18, 24, 32, 48, True, '8', 8.5):
-                    c = {} if drawn is None else {'navigator.hardwareConcurrency': drawn}
-                    d = copy.deepcopy(c)
-                    with mock.patch.object(fp, 'host_cpu_count', lambda n=host: n), \
-                            mock.patch.object(cpu_affinity, 'supported', lambda s=supported: s):
-                        fp.fix_hardware_concurrency(d, can_pin=can_pin)
-                    hc.append([drawn, host, supported, can_pin, d.get('navigator.hardwareConcurrency', '__missing__')])
+    for host in (None, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 22, 24, 26, 32, 36, 64, 128):
+        for drawn in (None, 1, 2, 3, 4, 5, 7, 8, 9, 11, 13, 15, 16, 18, 24, 32, 48, True, '8', 8.5):
+            c = {} if drawn is None else {'navigator.hardwareConcurrency': drawn}
+            d = copy.deepcopy(c)
+            with mock.patch.object(fp, 'host_cpu_count', lambda n=host: n):
+                fp.fix_hardware_concurrency(d)
+            hc.append([drawn, host, d.get('navigator.hardwareConcurrency', '__missing__')])
     write('geometry.json', {'cases': cases, 'arch': arch, 'hardwareConcurrency': hc})
 
 

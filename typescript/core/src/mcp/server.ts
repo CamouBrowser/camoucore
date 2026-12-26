@@ -792,11 +792,10 @@ export function createServer(
 		const seen = [...session.passwords].filter(
 			(value) => !secrets.contains(value),
 		);
-		if (secrets.empty && !seen.length) return found;
-		const secretText = secrets.empty ? undefined : secrets.textPattern();
-		const seenField = seen.length ? anyOf(seen) : undefined;
-		const seenLong = seen.filter((value) => value.length >= MIN_LENGTH);
-		const seenText = seenLong.length ? anyOf(seenLong) : undefined;
+		const secretText = secrets.textPattern();
+		const seenField = anyOf(seen);
+		const seenText = anyOf(seen.filter((value) => value.length >= MIN_LENGTH));
+		if (!secretText && !seenField) return found;
 		for (const frame of page.frames()) {
 			const fields = await fieldValues(
 				frame,
@@ -811,9 +810,8 @@ export function createServer(
 			}
 			if (
 				!found &&
-				((seenField !== undefined &&
-					fields.some((field) => seenField.test(field))) ||
-					(seenText !== undefined && (await drawnMatches(frame, seenText))))
+				((seenField && fields.some((field) => seenField.test(field))) ||
+					(seenText && (await drawnMatches(frame, seenText))))
 			) {
 				found = password;
 			}

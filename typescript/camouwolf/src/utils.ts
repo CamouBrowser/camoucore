@@ -11,7 +11,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { inspect } from "node:util";
-import { ensureModel, ValueError as FpgenValueError } from "fpgen-js";
+import {
+	ensureModel,
+	ValueError as FpgenValueError,
+	InvalidConstraints,
+	RestrictiveConstraints,
+} from "../../core/src/browserforge-model.js";
 import * as cpuAffinity from "../../core/src/cpu_affinity.js";
 import { hasDisplay, largestDisplay } from "../../core/src/display.js";
 import { geoipAllowed, getGeolocation } from "../../core/src/geolocation.js";
@@ -1731,6 +1736,9 @@ function noRecordedMachine(err: unknown): boolean {
 	return (
 		err instanceof ValueError ||
 		err instanceof FpgenValueError ||
+		err instanceof InvalidConstraints ||
+		// A ValueError in Python, where `except ValueError` takes it.
+		err instanceof RestrictiveConstraints ||
 		err instanceof RuntimeError
 	);
 }

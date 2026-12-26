@@ -650,7 +650,7 @@ class Pkgman:
 
         versions: List[AvailableVersion] = []
         for asset in release['assets']:
-            match = pattern.match(asset['name'])
+            match = pattern.fullmatch(asset['name'])
             if not match:
                 continue
 
@@ -884,7 +884,7 @@ class BrowserFetcher:
         """
         Match a release asset against version constraints, OS, and arch
         """
-        match = self.pattern.match(asset['name'])
+        match = self.pattern.fullmatch(asset['name'])
         if not match:
             return None
 

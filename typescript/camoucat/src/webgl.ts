@@ -4,13 +4,18 @@
  * and the draws run in a fixed order so a seed gives the same device in both.
  */
 
-import {
-	lookupPossibilities,
-	type TraceResult,
-	traceWithEvidence,
-} from "fpgen-js";
 import { Random, type Seed } from "python-random";
-import { gpuFitsCpu, gpuFitsMachine, gpuFitsOs } from "./coherence.js";
+import {
+	trace as browserforgeTrace,
+	type TraceResult,
+} from "../../core/src/browserforge-model.js";
+import {
+	firefoxMajor,
+	gpuFitsCpu,
+	gpuFitsMachine,
+	gpuFitsOs,
+	gpuVersions,
+} from "./coherence.js";
 import {
 	FPGEN_OS,
 	gpuScreenIsPlausible,
@@ -109,7 +114,7 @@ function fpgenOs(targetOs: string): string {
 	return name;
 }
 
-type Pin = readonly [node: string, index: string];
+type Pin = readonly [node: string, value: any];
 
 /**
  * Evidence fixing `node` to exactly the value stored as `text`.
@@ -119,9 +124,7 @@ type Pin = readonly [node: string, index: string];
  * applies. Pinning the value's own lookup index is exact.
  */
 function pin(node: string, text: string): Pin {
-	const index = lookupPossibilities(node, false)?.get(text);
-	if (index === undefined) throw new KeyError(pyStrRepr(text));
-	return [node, index];
+	return [node, JSON.parse(text)];
 }
 
 const traceCache = new Map<string, readonly TraceResult[]>();
@@ -132,15 +135,31 @@ function trace(
 	targetOs: string,
 	pinned: readonly Pin[] = [],
 ): readonly TraceResult[] {
-	const key = JSON.stringify([target, targetOs, pinned]);
+	// Only the Firefox versions that report a GPU as the launching build does (gpuVersions): the
+	// strings changed on macOS at ANGLE_METAL_FROM.
+	const [minVersion, maxVersion] = gpuVersions(firefoxMajor());
+	const browser =
+		minVersion === null && maxVersion === null
+			? "Firefox"
+			: {
+					name: "firefox",
+					...(minVersion === null ? {} : { minVersion }),
+					...(maxVersion === null ? {} : { maxVersion }),
+				};
+	const key = JSON.stringify([
+		target,
+		targetOs,
+		pinned,
+		minVersion,
+		maxVersion,
+	]);
 	let results = traceCache.get(key);
 	if (!results) {
-		results = traceWithEvidence(
-			target,
-			{ browser: "Firefox", os: fpgenOs(targetOs) },
-			{},
-			new Map(pinned.map(([node, index]) => [node, new Set([index])])),
-		) as TraceResult[];
+		results = browserforgeTrace(target, {
+			browser,
+			os: fpgenOs(targetOs),
+			conditions: Object.fromEntries(pinned),
+		});
 		traceCache.set(key, results);
 	}
 	return results;
@@ -174,7 +193,7 @@ function backendExtensions(
 	const extensions = [...(BACKEND_EXTENSIONS[targetOs] ?? [])];
 	const desktopGl =
 		targetOs === "lin" &&
-		(webgl.supportedExtensions as string[]).includes("EXT_depth_clamp");
+		((webgl.supportedExtensions ?? []) as string[]).includes("EXT_depth_clamp");
 	if ((targetOs === "win" && hasWebgl2) || desktopGl) {
 		extensions.push(POLYGON_OFFSET_CLAMP, CLIP_CONTROL);
 	}
@@ -191,26 +210,29 @@ function contextConfig(
 	backend: readonly string[],
 ): Record<string, any> {
 	const blocked = filteredExtensions(targetOs);
-	const extensions = (webgl.supportedExtensions as string[]).filter(
+	const extensions = ((webgl.supportedExtensions ?? []) as string[]).filter(
 		(extension) => !blocked.has(extension),
 	);
 	for (const extension of backend) {
-		if (extensions.includes(extension)) continue;
-		// Firefox lists them in WebGLExtensionID order: alphabetical, ignoring case.
-		const at = extensions.findIndex(
-			(other) => other.toLowerCase() > extension.toLowerCase(),
-		);
-		extensions.splice(at === -1 ? extensions.length : at, 0, extension);
+		if (!extensions.includes(extension)) extensions.push(extension);
 	}
+	// Firefox lists them in WebGLExtensionID order: alphabetical, ignoring case. The recorded order
+	// cannot stand in for it: the data keeps the list in plain sorted() order, which puts EXT_sRGB
+	// before EXT_shader_texture_lod.
+	extensions.sort((a, b) => {
+		const x = a.toLowerCase();
+		const y = b.toLowerCase();
+		return x < y ? -1 : x > y ? 1 : 0;
+	});
 	return {
 		[`${prefix}:supportedExtensions`]: extensions,
 		[`${prefix}:parameters`]: Object.fromEntries(
-			Object.entries(webgl.params as Record<string, any>).map(
-				([pname, param]) => [pname, param.value],
-			),
+			Object.entries(
+				(webgl.params ?? webgl.parameters ?? {}) as Record<string, any>,
+			).map(([pname, param]) => [pname, param.value]),
 		),
 		[`${prefix}:shaderPrecisionFormats`]: Object.fromEntries(
-			(webgl.shaderPrecisionFormats as Array<Record<string, any>>).map(
+			((webgl.shaderPrecisionFormats ?? []) as Array<Record<string, any>>).map(
 				(entry) => [
 					`${entry.shaderType},${entry.precisionType}`,
 					entry.shaderPrecisionFormat,
@@ -278,11 +300,21 @@ function webglConfig(
 ): WebGLData {
 	const gpuPin = pin("gpu", gpuText);
 	const webgl = choose(rng, trace("webgl", targetOs, [gpuPin]));
+	const gpu = JSON.parse(gpuText) as Record<string, string>;
+	const webglValue = parsePyJson(webgl.text) as Record<string, any>;
+	webglValue.vendor ??= gpu.vendor;
+	webglValue.renderer ??= gpu.renderer;
+	const webgl2Results = trace("webgl2", targetOs, [
+		gpuPin,
+		pin("webgl", webgl.text),
+	]);
 	const webgl2 = choose(
 		rng,
-		trace("webgl2", targetOs, [gpuPin, pin("webgl", webgl.text)]),
+		webgl2Results.length
+			? webgl2Results
+			: [{ value: {}, probability: 1, text: "{}" }],
 	);
-	return toConfig(parsePyJson(webgl.text), parsePyJson(webgl2.text), targetOs);
+	return toConfig(webglValue, parsePyJson(webgl2.text), targetOs);
 }
 
 /**
@@ -325,7 +357,8 @@ function cpuPair(
 
 /**
  * Draw a GPU for a synthetic identity, weighted as fpgen records Firefox on
- * `targetOs`, and its WebGL config.
+ * `targetOs`, and its WebGL config. With `renderers`, only those GPUs are
+ * drawn: the ones a Camoucat Pro render farm draws on.
  *
  * Only GPUs the rest of the identity can stand beside are drawn: never a
  * software rasteriser, a GPU the OS cannot report, the resistFingerprinting
@@ -344,6 +377,7 @@ export function sampleWebglForScreen(
 	seed?: Seed,
 	cores?: number | null,
 	cpu?: Record<string, any> | null,
+	renderers?: ReadonlySet<string> | null,
 ): WebGLData {
 	const [arch, maker] = cpuPair(cpu);
 	const fits = (
@@ -355,7 +389,8 @@ export function sampleWebglForScreen(
 		gpuFitsOs(result.value.renderer, targetOs) &&
 		gpuFitsMachine(result.value.renderer, targetOs, cores, width, height) &&
 		gpuScreenIsPlausible(result.value.renderer, width, height) &&
-		gpuFitsCpu(result.value.renderer, targetOs, arch, maker);
+		gpuFitsCpu(result.value.renderer, targetOs, arch, maker) &&
+		(renderers == null || renderers.has(result.value.renderer));
 	let candidates = trace("gpu", targetOs).filter((r) => fits(r, false));
 	// Beside some CPUs fpgen records no hardware GPU at all: an ARM CPU in
 	// Firefox on Linux reports only llvmpipe. Such an identity draws what that
@@ -373,6 +408,12 @@ export function sampleWebglForScreen(
 		candidates = trace("gpu", targetOs).filter((r) => fits(r, true));
 	}
 	if (!candidates.length) {
+		if (renderers != null) {
+			throw new ValueError(
+				`No GPU the render farm draws on (${[...renderers].sort().join(", ")}) fits this ` +
+					`${targetOs} identity's ${pyStr(width)}x${pyStr(height)} screen, ${pyStr(cores)} cores and CPU`,
+			);
+		}
 		if (
 			cpu &&
 			Object.keys(cpu).length &&

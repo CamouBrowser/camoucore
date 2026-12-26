@@ -43,13 +43,13 @@ Any other MCP client takes the same command:
 ```
 
 The launcher reads its usual environment, so `CAMOUWOLF_EXECUTABLE_PATH` points
-the server at a build of your own. Node.js 22.15 or newer.
+the server at a build of your own. Node.js 20 or newer.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `session_open { os?, visible?, humanize?, passthrough?, profile? }` | Launches one browser with a fresh identity. `visible` opens a window a person can take over; `humanize` defaults to true. `passthrough` launches with this machine's own fingerprint instead, on a launcher that exports `PASSTHROUGH`. `profile` runs on a copy of [your own profile](#your-own-profile). With `--live-view`, the result has the session's [`live_view`](#live-view) URL. |
+| `session_open { os?, visible?, humanize?, passthrough?, profile? }` | Launches one browser with a fresh identity. `visible` opens a window a person can take over; `humanize` defaults to true. `passthrough` launches with this machine's own fingerprint instead, on a launcher that exports `PASSTHROUGH` (camoucat and camouwolf from camoucore 0.9.1). `profile` runs on a copy of [your own profile](#your-own-profile). With `--live-view`, the result has the session's [`live_view`](#live-view) URL. |
 | `navigate { session_id, url }` | http and https only. |
 | `snapshot { session_id, ref?, depth?, find? }` | The accessibility tree with refs. Refs last until the page changes URL; a ref whose node the page has redrawn since (a re-render, a list that redraws its options under the pointer) is found again by its role and name, and one that is truly gone is refused at once, asking for a new snapshot. On a large page, read only what you need: `ref` is one element's subtree, `depth` stops that many levels down, and `find` keeps the lines containing its text (ignoring case) under their named ancestors. `find` searches the redacted tree, so it cannot test for a secret. Without `ref`, `frames` lists the page's frames with their boxes in viewport CSS pixels, including frames the tree cannot reach into. |
 | `click`, `hover { session_id, ref }` | |
@@ -112,7 +112,8 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
   `https` unless it says `http` or `http*` (both), `*.` adds subdomains, and a
   path may end in `*`. Every secret has a pattern; there is no secret for any
   site.
-- **Values are redacted from everything the server returns**: snapshots, page
+- **Values are redacted from everything the server returns** (but not one under
+  4 characters, see below): snapshots, page
   titles, URLs and errors, as `<secret:name>`, including their HTML, JSON, URL,
   base64 and hex encodings and any change of case. A snapshot holds every
   field's value, masked or not, so this is what keeps a typed password out of
@@ -137,8 +138,13 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
   of results and pixels like any other value until the end of the second
   30-second step after its own. A verifier takes a code at most one step late,
   so by then it opens nothing.
-- The file is refused if anyone but its owner can read it, and a value under 4
-  characters is refused, since redacting it would mangle ordinary text.
+- The file is refused if anyone but its owner can read it.
+- A value under 4 characters, such as a username `dev`, is typed but not
+  redacted from anything the server returns, and does not hide the page's
+  pixels, since redacting it would mangle ordinary text ("developer",
+  `dev.example.com`). The server notes each one on stderr at start. Keep
+  passwords longer than that. An empty value, or a TOTP seed under 4
+  characters, is refused.
 
 What this does not cover: the browser's own memory, and anything you paste into
 the chat yourself. A secret you have not configured, or a payment, is still a

@@ -1665,6 +1665,16 @@ describe("camoucore-mcp tools", () => {
 		).toContain("holds a secret");
 	});
 
+	it("shows a page when every secret is too short to hide", async () => {
+		const mcp = await connect(
+			{},
+			{ secrets: new Secrets({ "example.com": { username: "dev" } }) },
+		);
+		const session_id = await open(mcp);
+		fake.page.text = "A developer";
+		expect((await mcp.tool("screenshot", { session_id })).isError).toBe(false);
+	});
+
 	it("keeps a typed one-time code out of results and pixels", async () => {
 		const mcp = await connect(
 			{},

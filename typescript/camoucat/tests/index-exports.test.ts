@@ -11,4 +11,21 @@ describe("the package entry point", () => {
 		expect(camoucat.PRODUCT.name).toBe("camoucat");
 		expect(typeof camoucat.NewBrowser).toBe("function");
 	});
+
+	it("exports Camoucat Pro's errors, options and proxy listings", () => {
+		expect(camoucat.WAITLIST).toBe(
+			"We will be launching soon! Please join the waitlist here: camoubrowser.com",
+		);
+		expect(new camoucat.ProNotLaunched("profile")).toBeInstanceOf(Error);
+		expect(new camoucat.LeaseRefused("x")).toBeInstanceOf(camoucat.ProError);
+		for (const listing of [
+			camoucat.listProxies,
+			camoucat.listStatics,
+			camoucat.proxyTargets,
+			camoucat.releaseStatic,
+		]) {
+			expect(typeof listing).toBe("function");
+		}
+		expect(camoucat.ProxyType).toBeDefined();
+	});
 });

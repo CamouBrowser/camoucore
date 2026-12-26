@@ -110,6 +110,24 @@ def test_sync_lists_only_browsers_this_library_can_drive(launcher, manifests):
     assert [v.interface for v in versions] == [interface, 1]
 
 
+def test_a_checksum_beside_the_package_is_not_a_package(launcher, manifests):
+    # Camouwolf 158.0.8127.36-1 ships <package>.zip.sha256 beside each package; the fetcher took
+    # the 107-byte checksum for the browser and failed to unzip it.
+    served, _ = manifests
+    release = _release(launcher, "v156.0.1-beta.39", "beta.39")
+    package = release["assets"][0]
+    checksum = {"name": package["name"] + ".sha256",
+                "browser_download_url": "https://example.invalid/v156.0.1-beta.39/browser.zip.sha256"}
+    release["assets"] = [package, checksum]
+    served[API] = [release]
+
+    fetcher = _fetcher(launcher)
+    assert fetcher.check_asset(checksum, release) is None
+    assert fetcher.check_asset(package, release) is not None
+    versions = launcher.pkgman.list_available_versions(spoof_os="lin", spoof_arch="x86_64")
+    assert [v.url for v in versions] == [package["browser_download_url"]]
+
+
 def _active_install(launcher, interface):
     root = launcher.root
     relative = "browsers/official/156.0.1-beta.40"

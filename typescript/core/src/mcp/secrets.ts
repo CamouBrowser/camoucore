@@ -2,7 +2,8 @@
  * Secrets the agent can type but never read, after browser-use's
  * `sensitive_data`: the model names a secret, the server types its value into
  * a field whose frame is on the secret's domain, and every value is replaced
- * by `<secret:name>` in whatever goes back to the model.
+ * by `<secret:name>` in whatever goes back to the model, except a plain value
+ * under MIN_LENGTH, which is typed but not redacted.
  */
 import { createHmac } from "node:crypto";
 import fs from "node:fs";
@@ -100,7 +101,13 @@ interface Entry {
 	value: Value;
 }
 
-/** Below this a value would be redacted out of ordinary text too often. */
+/**
+ * Below this a value would be redacted out of ordinary text too often (a
+ * username "dev" in "developer" and in dev.example.com), so a shorter plain
+ * value is typed but never redacted: the agent can see it in any result and
+ * in a screenshot. A value that short cannot be kept hidden anyway. A TOTP
+ * seed is never that short, so a short one is refused.
+ */
 export const MIN_LENGTH = 4;
 
 /**
@@ -116,15 +123,21 @@ function anyCase(value: string): string {
 
 /**
  * A pattern matching any of `values` in any case, for a search the browser
- * runs over a page's text: one pass instead of one per value.
+ * runs over a page's text: one pass instead of one per value. None without
+ * values, since an empty pattern would match every text.
  */
-export function anyOf(values: string[]): RegExp {
-	return new RegExp(values.map(anyCase).join("|"), "iu");
+export function anyOf(values: string[]): RegExp | undefined {
+	return values.length
+		? new RegExp(values.map(anyCase).join("|"), "iu")
+		: undefined;
 }
 
 export class Secrets {
 	private readonly entries: Entry[] = [];
-	/** Each configured value with its name, longest first, for redaction. */
+	/**
+	 * Each configured value with its name, longest first, for redaction and the
+	 * check on pixels; a plain value under MIN_LENGTH is left out of both.
+	 */
 	private readonly literals: [string, string][];
 	/**
 	 * Each one-time code typed, with its secret's name and when it is let go:
@@ -153,12 +166,17 @@ export class Secrets {
 						`Secret ${name} for ${source} is a string or { "totp": "<base32 seed>" }.`,
 					);
 				}
-				if (literal.length < MIN_LENGTH) {
-					throw new Error(
-						`Secret ${name} for ${source} is shorter than ${MIN_LENGTH} characters, too short to keep out of page text.`,
-					);
+				if (literal.length === 0) {
+					throw new Error(`Secret ${name} for ${source} is empty.`);
 				}
-				if (typeof value !== "string") totp(value.totp);
+				if (typeof value !== "string") {
+					if (literal.length < MIN_LENGTH) {
+						throw new Error(
+							`The TOTP seed of ${name} for ${source} is shorter than ${MIN_LENGTH} characters.`,
+						);
+					}
+					totp(value.totp);
+				}
 				this.entries.push({ pattern, name, value });
 			}
 		}
@@ -167,6 +185,7 @@ export class Secrets {
 				typeof entry.value === "string" ? entry.value : entry.value.totp,
 				entry.name,
 			])
+			.filter(([value]) => value.length >= MIN_LENGTH)
 			.sort(([a], [b]) => b.length - a.length);
 	}
 
@@ -182,6 +201,16 @@ export class Secrets {
 
 	get empty(): boolean {
 		return this.entries.length === 0;
+	}
+
+	/**
+	 * `<pattern> <name>` of each value too short to redact: the agent can see
+	 * it in any result and in a screenshot.
+	 */
+	unredacted(): string[] {
+		return this.entries
+			.filter((e) => typeof e.value === "string" && e.value.length < MIN_LENGTH)
+			.map((e) => `${e.pattern.source} ${e.name}`);
 	}
 
 	/** Every pattern and the names under it; neither is secret. */
@@ -249,11 +278,14 @@ export class Secrets {
 
 	/** Whether `text` holds any secret value, in any case. */
 	contains(text: string): boolean {
-		return !this.empty && this.textPattern().test(text);
+		return this.textPattern()?.test(text) ?? false;
 	}
 
-	/** Every secret value at once, in any case: what `contains` and the browser's text search find. */
-	textPattern(): RegExp {
+	/**
+	 * Every secret value at once, in any case: what `contains` and the
+	 * browser's text search find. None when no value is long enough to hide.
+	 */
+	textPattern(): RegExp | undefined {
 		return anyOf(this.values().map(([value]) => value));
 	}
 

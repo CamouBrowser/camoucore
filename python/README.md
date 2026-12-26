@@ -21,7 +21,7 @@ The core's modules:
 | `timezones.json` | The timezone names the browsers' ICU knows, which a launch's `timezone` is checked against. |
 | `geolocation`, `geoip.yml` | GeoIP lookup of a proxy's exit. The database cache is shared by every launcher. |
 | `ip` | Proxy parsing and public IP lookup. |
-| `fpgen_model`, `fpgen-model.json` | Installs the pinned fpgen model before fpgen loads. Every launcher pins the same model. |
+| `browserforge_model` | Loads the weekly BrowserForge distribution and adapts its complete node map for the launchers. |
 | `display`, `virtdisplay` | Monitor probing and the Xvfb display for `headless="virtual"`. |
 | `cpu_affinity`, `download`, `host` | CPU pinning, verified downloads, host OS and architecture. |
 

@@ -103,3 +103,10 @@ describe.skipIf(!MODEL.ok)("passthrough", () => {
 		await expect(NewContext(launched)).rejects.toThrow(ValueError);
 	});
 });
+
+describe("the package entry point", () => {
+	it("declares passthrough to the MCP server", async () => {
+		const camouwolf = await import("../src/index.js");
+		expect(camouwolf.PASSTHROUGH).toBe(true);
+	});
+});

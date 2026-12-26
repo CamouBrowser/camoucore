@@ -11,7 +11,7 @@ import { parseArgs } from "node:util";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
-import { Secrets } from "./secrets.js";
+import { MIN_LENGTH, Secrets } from "./secrets.js";
 import { createServer, loadLauncher } from "./server.js";
 
 export interface ServeOptions {
@@ -87,6 +87,11 @@ export async function serve(
 	const secrets = parsed.values.secrets
 		? Secrets.load(parsed.values.secrets)
 		: undefined;
+	for (const name of secrets?.unredacted() ?? []) {
+		console.error(
+			`Secret ${name} is under ${MIN_LENGTH} characters: it is typed, but not redacted from results or kept out of screenshots.`,
+		);
+	}
 	const profile = parsed.values.profile
 		? path.resolve(parsed.values.profile)
 		: undefined;

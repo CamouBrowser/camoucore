@@ -15,7 +15,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as readline from "node:readline";
 import { Argument, Command, Option } from "commander";
-import { ensureModel } from "fpgen-js";
+import { ensureModel } from "../browserforge-model.js";
 import { rprint, style } from "../download.js";
 import { FileNotFoundError } from "../exceptions.js";
 import {
@@ -343,6 +343,13 @@ export interface CliHooks {
 	fetchDefaultAddons?: () => Promise<unknown>;
 	/** The launch defaults `defaults` copies for the user; no command without it. */
 	defaultsFile?: string;
+	/**
+	 * Builds a named fetch: `fetch <name> [version]` runs `fetchNamed[name](version)`
+	 * instead of installing a public build. With none, `fetch` takes one argument.
+	 */
+	fetchNamed?: Readonly<Record<string, (version?: string) => Promise<void>>>;
+	/** Adds the launcher's own commands, once the shared ones are built. */
+	extraCommands?: (program: Command, cli: Cli) => void;
 }
 
 /** A launcher's commander program, bound to its Pkgman and its hooks. */
@@ -698,16 +705,32 @@ export class Cli {
 		return [this.pkgman.hooks.RepoConfig.findByName(repo.name), selected];
 	};
 
-	/** What `fetch` does: the browser, then the GeoIP database, the fpgen model and any default addons. */
-	fetch = async (version?: string): Promise<void> => {
+	/** What `fetch` does: the browser (or a named fetch's build), then the GeoIP database, the BrowserForge data and any default addons. */
+	fetch = async (version?: string, namedVersion?: string): Promise<void> => {
 		// Clean up an incompatible old data directory
 		this.multiversion.removeIncompatibleData();
 
-		await this.fetchPublic(this.multiversion.loadConfig(), version);
+		const named = this.hooks.fetchNamed ?? {};
+		const config = this.multiversion.loadConfig();
+		// After `fetch <name>`, a plain `fetch` follows that channel.
+		const following = Object.keys(named).find(
+			(n) => config.channel === `${n}/stable`,
+		);
+		if (version && Object.hasOwn(named, version)) {
+			await named[version](namedVersion);
+		} else if (namedVersion) {
+			fail(
+				`Only \`${this.product.name} fetch ${Object.keys(named).join(" | ") || "<name>"}\` takes a second argument.`,
+			);
+		} else if (!version && following) {
+			await named[following](config.pinned ?? undefined);
+		} else {
+			await this.fetchPublic(config, version);
+		}
 		if (allowGeoip()) {
 			await downloadMmdb();
 		}
-		// Fetch the pinned fpgen model now rather than on the first launch.
+		// Validate the BrowserForge data now rather than on the first launch.
 		await ensureModel();
 		if (this.hooks.fetchDefaultAddons) {
 			// The default addons are not part of this browser's bundle: each is
@@ -847,6 +870,32 @@ export class Cli {
 				rprint(
 					"Use: version-build, repo/channel, or repo/channel/version-build",
 					"yellow",
+				);
+				return;
+			}
+
+			if (
+				parts.length === 3 &&
+				parts[1] === "stable" &&
+				Object.hasOwn(this.hooks.fetchNamed ?? {}, repoName)
+			) {
+				// Its builds come from `fetch <repoName>`, not a synced repository:
+				// only an installed one can be pinned.
+				const inst = this.findInstalled(`${repoName}/${spec}`);
+				if (!inst) {
+					fail(
+						`${this.product.title} ${repoName} ${spec} is not installed. ` +
+							`Run \`${name} fetch ${repoName} ${spec}\`.`,
+					);
+				}
+				this.setPinned(
+					repoName,
+					"stable",
+					{ version: inst.version.version, build: inst.version.build } as Pick<
+						CachedVersion,
+						"version" | "build"
+					>,
+					inst,
 				);
 				return;
 			}
@@ -1287,11 +1336,25 @@ export class Cli {
 				);
 			});
 
-		program
+		const named = hooks.fetchNamed ?? {};
+		const fetch = program
 			.command("fetch")
 			.description("Install the active version, or a specific version")
-			.argument("[version]", `e.g. official/${hooks.exampleVersion}`)
-			.action((version?: string) => this.fetch(version));
+			.argument("[version]", `e.g. official/${hooks.exampleVersion}`);
+		if (Object.keys(named).length) {
+			fetch
+				.argument(
+					"[named_version]",
+					`for ${Object.keys(named)
+						.map((n) => `\`fetch ${n}\``)
+						.join(", ")}: the release to install`,
+				)
+				.action((version?: string, namedVersion?: string) =>
+					this.fetch(version, namedVersion),
+				);
+		} else {
+			fetch.action((version?: string) => this.fetch(version));
+		}
 
 		program
 			.command("set")
@@ -1452,6 +1515,7 @@ export class Cli {
 				});
 		}
 
+		hooks.extraCommands?.(program, this);
 		return program;
 	}
 }
@@ -1488,7 +1552,7 @@ export class VersionInfo {
 	packages(): void {
 		this.header("Packages");
 		this.pkg(this.cli.product.title, this.cli.hooks.libraryVersion);
-		this.pkg("fpgen", installedPackageVersion("fpgen-js"));
+		this.pkg("BrowserForge", installedPackageVersion("browserforge-js"));
 		this.pkg("Playwright", resolvedPlaywrightVersionRaw());
 	}
 

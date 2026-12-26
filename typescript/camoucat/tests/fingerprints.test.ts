@@ -6,8 +6,8 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Generator } from "fpgen-js";
 import { describe, expect, it, vi } from "vitest";
+import { Generator } from "../../core/src/browserforge-model.js";
 import { INTEL_MAC_IGP_CORES } from "../src/coherence.js";
 import { InvalidIP } from "../src/exceptions.js";
 import {
@@ -37,7 +37,6 @@ import {
 	setMediaDevicesDefaults,
 	speechdVoices,
 	versionlessUa,
-	WINDOWS_11_MARKER_FONTS,
 } from "../src/fingerprints.js";
 import { LOCAL_DATA } from "../src/paths.js";
 import { MODEL } from "./fpgen-setup.js";
@@ -341,13 +340,13 @@ describe("fixHardwareConcurrency", () => {
 	it("bounds a Mac's draw to cores a Mac with its GPU has", () => {
 		// An Intel iGPU Mac reports at most 16 threads, so a kept draw snaps
 		// into that table (#1090); a dGPU Mac goes to 56 and keeps 32.
-		const host = { cpuCount: 32, canPinHost: true };
+		const host = { cpuCount: 32 };
 		for (const drawn of [12, 6]) {
 			const c = {
 				"webGl:renderer": "Intel(R) HD Graphics 400, or similar",
 				"navigator.hardwareConcurrency": drawn,
 			};
-			fixHardwareConcurrency(c, undefined, host, "mac");
+			fixHardwareConcurrency(c, host, "mac");
 			expect([...INTEL_MAC_IGP_CORES]).toContain(
 				c["navigator.hardwareConcurrency"],
 			);
@@ -356,7 +355,7 @@ describe("fixHardwareConcurrency", () => {
 			"webGl:renderer": "Radeon Pro 5300M, or similar",
 			"navigator.hardwareConcurrency": 32,
 		};
-		fixHardwareConcurrency(dgpu, undefined, host, "mac");
+		fixHardwareConcurrency(dgpu, host, "mac");
 		expect(dgpu["navigator.hardwareConcurrency"]).toBe(32);
 
 		// Off macOS the GPU does not bound the count.
@@ -364,14 +363,14 @@ describe("fixHardwareConcurrency", () => {
 			"webGl:renderer": "Intel(R) HD Graphics 400, or similar",
 			"navigator.hardwareConcurrency": 12,
 		};
-		fixHardwareConcurrency(lin, undefined, host, "lin");
+		fixHardwareConcurrency(lin, host, "lin");
 		expect(lin["navigator.hardwareConcurrency"]).toBe(12);
 	});
 
-	it("keeps a plausible draw the host can be pinned to", () => {
+	it("keeps a plausible draw", () => {
 		for (const drawn of [4, 6, 8, 10, 12, 14, 16]) {
 			const c = { "navigator.hardwareConcurrency": drawn };
-			fixHardwareConcurrency(c, undefined, { cpuCount: 16, canPinHost: true });
+			fixHardwareConcurrency(c, { cpuCount: 16 });
 			expect(c["navigator.hardwareConcurrency"]).toBe(drawn);
 		}
 	});
@@ -390,15 +389,28 @@ describe("fixHardwareConcurrency", () => {
 			[32, 16],
 		]) {
 			const c = { "navigator.hardwareConcurrency": drawn };
-			fixHardwareConcurrency(c, undefined, { cpuCount: 16, canPinHost: true });
+			fixHardwareConcurrency(c, { cpuCount: 16 });
 			expect(c["navigator.hardwareConcurrency"], String(drawn)).toBe(want);
 		}
 		const c = { "navigator.hardwareConcurrency": 2 };
-		fixHardwareConcurrency(c, undefined, { cpuCount: 4, canPinHost: true });
+		fixHardwareConcurrency(c, { cpuCount: 4 });
 		expect(c["navigator.hardwareConcurrency"]).toBe(4);
 	});
 
-	it("snaps host parallelism when it cannot pin", () => {
+	it("keeps the draw on a host that cannot pin", () => {
+		// A 36-core Mac Studio reported its own 32 on every identity, a count no
+		// recorded Mac has.
+		for (const drawn of [8, 10, 12, 14]) {
+			const c = {
+				"webGl:renderer": "Apple M1, or similar",
+				"navigator.hardwareConcurrency": drawn,
+			};
+			fixHardwareConcurrency(c, { cpuCount: 36 }, "mac");
+			expect(c["navigator.hardwareConcurrency"]).toBe(drawn);
+		}
+	});
+
+	it("snaps host parallelism without a draw", () => {
 		for (const [host, want] of [
 			[16, 16],
 			[10, 10],
@@ -412,32 +424,20 @@ describe("fixHardwareConcurrency", () => {
 			[2, 4],
 			[9, 8],
 		]) {
-			const c = { "navigator.hardwareConcurrency": 2 };
-			fixHardwareConcurrency(c, undefined, {
-				cpuCount: host,
-				canPinHost: false,
-			});
+			const c: Record<string, unknown> = {};
+			fixHardwareConcurrency(c, { cpuCount: host });
 			expect(c["navigator.hardwareConcurrency"], String(host)).toBe(want);
 		}
 		const c = { "navigator.hardwareConcurrency": 32 };
-		fixHardwareConcurrency(c, undefined, { cpuCount: 8, canPinHost: true });
+		fixHardwareConcurrency(c, { cpuCount: 8 });
 		expect(c["navigator.hardwareConcurrency"]).toBe(8);
 	});
 
-	it("reports the host when the launch will not pin", () => {
-		const c = { "navigator.hardwareConcurrency": 8 };
-		fixHardwareConcurrency(c, false, { cpuCount: 16, canPinHost: true });
-		expect(c["navigator.hardwareConcurrency"]).toBe(16);
-	});
-
-	it("reports the table floor on a small pinnable host", () => {
+	it("reports the table floor on a small host", () => {
 		for (const host of [1, 2, 3]) {
 			for (const drawn of [1, 2, 3, 8]) {
 				const c = { "navigator.hardwareConcurrency": drawn };
-				fixHardwareConcurrency(c, undefined, {
-					cpuCount: host,
-					canPinHost: true,
-				});
+				fixHardwareConcurrency(c, { cpuCount: host });
 				expect(c["navigator.hardwareConcurrency"]).toBe(4);
 			}
 		}
@@ -445,7 +445,7 @@ describe("fixHardwareConcurrency", () => {
 
 	it("leaves the draw without a host count", () => {
 		const c = { "navigator.hardwareConcurrency": 8 };
-		fixHardwareConcurrency(c, undefined, { cpuCount: null });
+		fixHardwareConcurrency(c, { cpuCount: null });
 		expect(c["navigator.hardwareConcurrency"]).toBe(8);
 	});
 
@@ -706,142 +706,44 @@ describe("font distribution (test_font_distribution.py)", () => {
 		macos: "mac",
 		linux: "lin",
 	};
-	const N = 1500;
-	const BASES = data("font-bases.json");
-	const GROUPS = data("font-groups.json");
+	const N = 3000;
+	const LISTS = data("font-lists.json");
 	const REPORTABLE = data("fonts.json");
-	const samples: Record<string, Set<string>[]> = {};
-	for (const os of Object.keys(OS_KEYS)) {
-		samples[os] = Array.from(
-			{ length: N },
-			(_, i) => new Set(generateRandomFontSubset(os, i)),
-		);
-	}
-	const tolerance = (p: number, n = N, sigmas = 5.0, floor = 0.03) =>
+	const tolerance = (p: number, n = N, sigmas = 5.0, floor = 0.01) =>
 		Math.max(floor, sigmas * Math.sqrt(Math.max(p * (1 - p), 1e-6) / n));
-	const union = (sets: Iterable<string>[]) => {
-		const out = new Set<string>();
-		for (const s of sets) for (const x of s) out.add(x);
-		return out;
-	};
-	const unitExclusive = (osKey: string, unit: any) => {
-		const others = union(
-			GROUPS[osKey]
-				.filter((u: any) => u.id !== unit.id)
-				.map((u: any) => u.fonts),
-		);
-		const inBase = union(BASES[osKey].map((b: any) => b.fonts));
-		return new Set<string>(
-			unit.fonts.filter((f: string) => !others.has(f) && !inBase.has(f)),
-		);
-	};
 
 	for (const os of Object.keys(OS_KEYS)) {
 		const key = OS_KEYS[os];
-		it(`${os}: every draw contains one complete base`, () => {
-			const bases = BASES[key].map((b: any) => new Set<string>(b.fonts));
-			samples[os].forEach((fonts, i) => {
-				const ok = bases.some((b: Set<string>) =>
-					[...b].every((f) => fonts.has(f)),
-				);
-				expect(ok, `draw #${i}`).toBe(true);
-			});
-		});
+		const draws = Array.from({ length: N }, (_, i) =>
+			generateRandomFontSubset(os, i).join("\n"),
+		);
 
-		it(`${os}: base weights and unit probabilities match the manifest`, () => {
-			const bases = BASES[key];
-			if (bases.length >= 2) {
-				for (const b of bases) {
-					const others = union(
-						bases.filter((o: any) => o.id !== b.id).map((o: any) => o.fonts),
-					);
-					const ex = b.fonts.filter((f: string) => !others.has(f));
-					if (!ex.length) continue;
-					const seen =
-						samples[os].filter((fonts) => ex.every((f: string) => fonts.has(f)))
-							.length / N;
-					expect(Math.abs(seen - b.weight), `base ${b.id}`).toBeLessThanOrEqual(
-						tolerance(b.weight),
-					);
-				}
-			}
-			let checked = 0;
-			for (const unit of GROUPS[key]) {
-				if (unit.requiresLocale) continue;
-				const ex = unitExclusive(key, unit);
-				if (!ex.size) continue;
-				const hits = samples[os].filter((fonts) =>
-					[...ex].some((f) => fonts.has(f)),
-				).length;
-				checked++;
-				expect(
-					Math.abs(hits / N - unit.prob),
-					`unit ${unit.id}`,
-				).toBeLessThanOrEqual(tolerance(unit.prob));
-			}
-			expect(checked).toBeGreaterThan(0);
-		});
-
-		it(`${os}: bundles are all-or-nothing, a-la-carte units piecemeal`, () => {
-			let alacarte = 0;
-			for (const unit of GROUPS[key]) {
-				const ex = unitExclusive(key, unit);
-				if (unit.kind === "bundle" && ex.size >= 2) {
-					for (const fonts of samples[os]) {
-						const present = [...ex].filter((f) => fonts.has(f)).length;
-						expect(
-							present === 0 || present === ex.size,
-							`bundle ${unit.id}`,
-						).toBe(true);
-					}
-				}
-				if (unit.kind === "alacarte" && ex.size >= 4) {
-					alacarte++;
-					const counts = new Set(
-						samples[os].map(
-							(fonts) => [...ex].filter((f) => fonts.has(f)).length,
-						),
-					);
-					expect(
-						[...counts].some((c) => c > 0 && c < ex.size),
-						`alacarte ${unit.id}`,
-					).toBe(true);
-				}
-			}
-			expect(alacarte).toBeGreaterThan(0);
-		});
-
-		it(`${os}: draws vary, stay renderable, repeat per seed, never duplicate`, () => {
-			const lists = samples[os].map((s) => [...s].sort().join("\n"));
+		it(`${os}: every draw is a recorded list, at its recorded rate`, () => {
 			const counts = new Map<string, number>();
-			for (const l of lists) counts.set(l, (counts.get(l) ?? 0) + 1);
-			expect(counts.size).toBeGreaterThanOrEqual(50);
-			expect(Math.max(...counts.values()) / N).toBeLessThanOrEqual(0.5);
-			expect(
-				new Set(samples[os].map((s) => s.size)).size,
-			).toBeGreaterThanOrEqual(5);
+			for (const d of draws) counts.set(d, (counts.get(d) ?? 0) + 1);
+			const recorded = new Set(LISTS[key].map((e: any) => e.fonts.join("\n")));
+			for (const d of counts.keys()) expect(recorded.has(d)).toBe(true);
+			for (const entry of LISTS[key]) {
+				const got = (counts.get(entry.fonts.join("\n")) ?? 0) / N;
+				expect(Math.abs(got - entry.p)).toBeLessThanOrEqual(tolerance(entry.p));
+			}
+			expect(counts.size).toBeGreaterThanOrEqual(
+				Math.min(5, LISTS[key].length),
+			);
+		});
+
+		it(`${os}: recorded lists are renderable, and draws repeat per seed`, () => {
 			const pool = new Set<string>(REPORTABLE[key]);
-			for (const fonts of samples[os]) {
-				for (const f of fonts) expect(pool.has(f), f).toBe(true);
+			for (const entry of LISTS[key]) {
+				for (const f of entry.fonts) expect(pool.has(f), f).toBe(true);
 			}
 			for (const seed of [1, 7, 99]) {
 				expect(generateRandomFontSubset(os, seed)).toEqual(
 					generateRandomFontSubset(os, seed),
 				);
 			}
-			for (let i = 0; i < 200; i++) {
-				const list = generateRandomFontSubset(os, i);
-				expect(new Set(list).size).toBe(list.length);
-			}
 		});
 	}
-
-	it("every Windows identity presents Windows 11", () => {
-		for (let i = 0; i < 50; i++) {
-			const fonts = new Set(generateRandomFontSubset("windows", i));
-			for (const f of WINDOWS_11_MARKER_FONTS) expect(fonts.has(f)).toBe(true);
-		}
-	});
 
 	it("a native identity claims only the OS base", () => {
 		const native = generateRandomFontSubset("linux", 0, true);
@@ -1002,15 +904,15 @@ describe.skipIf(!MODEL.ok)("fpgen generation (needs the model)", () => {
 	});
 
 	it("a Linux identity's platform matches its UA once the arch fix runs", () => {
-		// Draw until the corpus hands back the incoherent kind, so the check
-		// cannot pass vacuously.
-		let fingerprint: Record<string, any> | undefined;
-		for (let i = 0; i < 5000 && !fingerprint; i++) {
-			const f = generateFingerprint({ os: "linux" });
-			if (String(f.navigator.platform) === "Win32") fingerprint = f;
-		}
-		expect(fingerprint).toBeDefined();
-		const config = fromFpgen(fingerprint as Record<string, any>, "152");
+		// The kind fpgen's Linux pool handed back now and then: a Linux UA with
+		// a Windows platform and oscpu.
+		const fingerprint = generateFingerprint({ os: "linux" });
+		fingerprint.navigator = {
+			...fingerprint.navigator,
+			platform: "Win32",
+			oscpu: "Windows NT 10.0; Win64; x64",
+		};
+		const config = fromFpgen(fingerprint, "152");
 		fixNavigatorArch(config, "lin");
 		expect(config["navigator.platform"]).toBe("Linux x86_64");
 		expect(config["navigator.oscpu"]).toBe("Linux x86_64");
@@ -1044,19 +946,13 @@ describe.skipIf(!MODEL.ok)("fpgen generation (needs the model)", () => {
 		expect([f.window.outerWidth, f.window.outerHeight]).toEqual([800, 600]);
 	});
 
-	it("accepts a list of OSes (Python raises InvalidConstraints here)", () => {
-		// Divergence by design: fpgen passes predicates the casefolded value,
-		// so Python's `v in {'Linux', 'Windows'}` never matches; TS compares
-		// casefolded. The predicate is checked directly because 20 random
-		// draws miss one of the OSes in about 0.4% of runs (#1094).
+	it("accepts a list of OSes", () => {
 		const real = Generator.prototype.generate;
-		let predicate: ((v: unknown) => boolean) | null = null;
+		let os: unknown = null;
 		const spy = vi
 			.spyOn(Generator.prototype, "generate")
 			.mockImplementation(function (this: Generator, ...args: any[]) {
-				const conditions = (args[0] ?? {}) as Record<string, unknown>;
-				if (typeof conditions.os === "function")
-					predicate = conditions.os as (v: unknown) => boolean;
+				os = ((args[0] ?? {}) as Record<string, unknown>).os;
 				return (real as any).apply(this, args);
 			});
 		try {
@@ -1065,11 +961,7 @@ describe.skipIf(!MODEL.ok)("fpgen generation (needs the model)", () => {
 				const p = String(f.navigator.platform);
 				expect(p.includes("Linux") || p === "Win32", p).toBe(true);
 			}
-			expect(predicate).not.toBeNull();
-			const pred = predicate as (v: unknown) => boolean;
-			expect(pred("linux")).toBe(true);
-			expect(pred("windows")).toBe(true);
-			expect(pred("macos")).toBe(false);
+			expect(os).toEqual(["Linux", "Windows"]);
 		} finally {
 			spy.mockRestore();
 		}
