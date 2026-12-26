@@ -119,13 +119,15 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
   field's value, masked or not, so this is what keeps a typed password out of
   the conversation.
 - **Pixels cannot be redacted,** so `screenshot` is refused, and the
-  [live view](#live-view) shows nothing new, while the page holds a secret or a
-  password: a password field with a value, or a secret, or a password the
-  session has seen in one, in another field (where a "show password" button
-  puts it) or in what the page draws as text (its text, a placeholder, an
-  image's alt text), in any frame or open shadow root. Nor while one is going
-  in, by `type_secret`, `fill_saved_login` or a `type` whose text holds one: a
-  field holding part of a value matches none of these. The page is checked
+  [live view](#live-view) shows nothing new, while a secret, or a password the
+  session has seen in a password field, could be read off the page: in another
+  field (where a "show password" button puts it) or in what the page draws as
+  text (its text, a placeholder, an image's alt text), in any frame or open
+  shadow root. Nor while one is going in where it shows, by `type_secret`,
+  `fill_saved_login` or a `type` whose text holds one: a field holding part of a
+  value matches none of these. A password field draws dots, so the live view
+  shows a login as it is filled in; `screenshot`, which the agent reads, is
+  refused while one holds a password. The page is checked
   before and after each capture, and a capture across a navigation or an entry
   is dropped. The check reads the page through Playwright's own queries rather
   than an aria snapshot, since each aria snapshot replaces the refs the agent
@@ -254,9 +256,10 @@ left open says the session is closed.
   refs are untouched.
 - **The page's URL above them**, as the tools show it, secrets and passwords
   hidden. It changes with the first frame of the new page, not before it.
-- **Nothing new while the page holds a secret or a password** (the rule
-  `screenshot` follows, under [Secrets](#secrets)), or while it is off the
-  [allowed domains](#allowed-domains). A viewer that was watching fades the
+- **Nothing new while a secret or a password could be read off the page**
+  (under [Secrets](#secrets)), or while it is off the
+  [allowed domains](#allowed-domains). A password in its own field is dots, as
+  in any browser, and hides nothing. A viewer that was watching fades the
   last frame it showed, which was taken before, and says why; one that arrives
   meanwhile is told only why, since that frame may show a value the session
   has since learned is a password. An agent that can read the panel would

@@ -341,6 +341,8 @@ interface Session {
 }
 
 const HIDDEN_PASSWORD = "<hidden password>";
+const HOLDS_PASSWORD =
+	"The page holds a password, so it cannot be shown as pixels.";
 
 /** How long the browser's login dropdown takes to open, and to follow a key. */
 const DROPDOWN_OPENS_MS = 1000;
@@ -648,15 +650,26 @@ export function createServer(
 	}
 
 	/**
+	 * Adds `values` to the session's passwords, each in place of the parts of it
+	 * read while it was typed: kept, "pass" would hide that word everywhere.
+	 */
+	function learn(session: Session, values: string[]): void {
+		for (const value of values) {
+			for (const seen of session.passwords) {
+				if (value.startsWith(seen)) session.passwords.delete(seen);
+			}
+			session.passwords.add(value);
+		}
+	}
+
+	/**
 	 * Adds what the session's password fields hold to its passwords. A frame
 	 * that detaches or a tab that closes while it is read holds none.
 	 */
 	async function notePasswords(session: Session): Promise<void> {
 		for (const page of session.pages) {
 			for (const frame of page.frames()) {
-				for (const value of await passwordsIn(frame).catch(() => [])) {
-					session.passwords.add(value);
-				}
+				learn(session, await passwordsIn(frame).catch(() => []));
 			}
 		}
 	}
@@ -712,19 +725,24 @@ export function createServer(
 		navigations: number;
 		/** How many secret entries the session had begun. */
 		entered: number;
+		/** Whether a password field held a password, which it draws as dots. */
+		dots: boolean;
 		/** Why it could not be shown, when it could not. */
 		hidden?: string | undefined;
 	}
 
 	/**
-	 * Pixels cannot be redacted, so a page is not shown while it holds a
-	 * secret or a password the session has seen, nor off the allowed domains,
-	 * nor while a secret is being entered. The URL, the navigations and the
-	 * entries are read last, once the reads before them have let a
-	 * navigation's news arrive.
+	 * Pixels cannot be redacted, so a page is not shown while a secret or a
+	 * password the session has seen could be read off it, nor off the allowed
+	 * domains, nor while a secret is being entered where it shows. The URL, the
+	 * navigations and the entries are read last, once the reads before them
+	 * have let a navigation's news arrive.
 	 */
 	async function check(session: Session, page: Page): Promise<Check> {
-		const held = session.entering ? undefined : await heldValue(session, page);
+		const dots = !session.entering && (await holdsPassword(session, page));
+		const held = session.entering
+			? undefined
+			: await readableValue(session, page);
 		const url = page.url();
 		const hidden = session.entering
 			? "A secret is being entered, so the page cannot be shown as pixels."
@@ -737,6 +755,7 @@ export function createServer(
 			url,
 			navigations: navigations.get(page) ?? 0,
 			entered: session.entered,
+			dots,
 			hidden,
 		};
 	}
@@ -768,29 +787,28 @@ export function createServer(
 		let holds = false;
 		for (const frame of page.frames()) {
 			const held = await passwordsIn(frame);
-			for (const value of held) session.passwords.add(value);
+			learn(session, held);
 			if (held.length) holds = true;
 		}
 		return holds;
 	}
 
-	async function heldValue(
+	/**
+	 * Why a secret or a password the session has seen could be read off `page`,
+	 * if one could: in a field that shows it, or in what the page draws as text.
+	 */
+	async function readableValue(
 		session: Session,
 		page: Page,
 	): Promise<string | undefined> {
-		const secret = "The page holds a secret, so it cannot be shown as pixels.";
-		const password =
-			"The page holds a password, so it cannot be shown as pixels.";
-		let found = (await holdsPassword(session, page)) ? password : undefined;
-		// A password the session has seen may since be in a field the page
-		// turned to text, or in what it draws as text.
+		let found: string | undefined;
 		const seen = [...session.passwords].filter(
 			(value) => !secrets.contains(value),
 		);
 		const secretText = secrets.textPattern();
-		const seenField = anyOf(seen);
+		// One too short to look for in text is still a field's whole value.
 		const seenText = anyOf(seen.filter((value) => value.length >= MIN_LENGTH));
-		if (!secretText && !seenField) return found;
+		if (!secretText && !seen.length) return undefined;
 		for (const frame of page.frames()) {
 			const fields = await fieldValues(
 				frame,
@@ -801,21 +819,24 @@ export function createServer(
 				(fields.some((field) => secretText.test(field)) ||
 					(await drawnMatches(frame, secretText)))
 			) {
-				return secret;
+				return "The page holds a secret, so it cannot be shown as pixels.";
 			}
 			if (
 				!found &&
-				((seenField && fields.some((field) => seenField.test(field))) ||
+				(fields.some(
+					(field) => seen.includes(field) || seenText?.test(field),
+				) ||
 					(seenText && (await drawnMatches(frame, seenText))))
 			) {
-				found = password;
+				found = HOLDS_PASSWORD;
 			}
 		}
 		return found;
 	}
 
 	/**
-	 * A capture of `page` between two checks, or why it cannot be shown. None
+	 * A capture of `page` for the agent, between two checks, or why it cannot be
+	 * shown: also while a password field holds a password, dots or not. None
 	 * when the page navigated meanwhile, since neither check read what the
 	 * capture may show.
 	 */
@@ -824,11 +845,15 @@ export function createServer(
 		page: Page,
 		options: Parameters<Page["screenshot"]>[0],
 	): Promise<{ image: Buffer } | { hidden: string } | undefined> {
+		const refusal = ({ hidden, dots }: Check) =>
+			hidden ?? (dots ? HOLDS_PASSWORD : undefined);
 		const before = await check(session, page);
-		if (before.hidden) return { hidden: before.hidden };
+		let hidden = refusal(before);
+		if (hidden) return { hidden };
 		const image = await page.screenshot(options);
 		const after = await check(session, page);
-		if (after.hidden) return { hidden: after.hidden };
+		hidden = refusal(after);
+		if (hidden) return { hidden };
 		return unbroken(before, after) ? { image } : undefined;
 	}
 
@@ -898,6 +923,34 @@ export function createServer(
 		view?.press(session.id);
 	}
 
+	const isPasswordField = async (target: Locator) =>
+		(await target.getAttribute("type")) === "password";
+
+	/**
+	 * Types `text` into `target` key by key, as a person does, and with `submit`
+	 * presses Enter. Text the server hides goes in with the page's pixels
+	 * withheld, since the field holds only part of it until the last key, which
+	 * no check finds; but not into a password field, which draws dots.
+	 */
+	async function typeInto(
+		session: Session,
+		target: Locator,
+		text: string,
+		submit = false,
+	): Promise<void> {
+		const enter = async () => {
+			await click(session, target);
+			await target.pressSequentially(text);
+			if (submit) await target.press("Enter");
+		};
+		const readable =
+			withoutPasswords(session, secrets.redact(text)) !== text &&
+			!(await isPasswordField(target));
+		await settled(session.page, () =>
+			readable ? entering(session, enter) : enter(),
+		);
+	}
+
 	const locate = (session: Session, ref: string) => resolveRef(session, ref);
 	const sessionId = z.string().describe("From session_open.");
 	const ref = z
@@ -936,8 +989,8 @@ export function createServer(
 				(liveView
 					? " session_open gives each session a live_view URL, a page the person can watch it on: " +
 						"give it to them, or open it in a browser panel they can see if they ask, and close " +
-						"that panel when you session_close: a page cannot close itself. It shows nothing " +
-						"while the page holds a password or a secret."
+						"that panel when you session_close: a page cannot close itself. It hides the page " +
+						"while a password or a secret could be read off it."
 					: ""),
 		},
 	);
@@ -1259,18 +1312,7 @@ export function createServer(
 					);
 				}
 				const target = await locate(session, args.ref);
-				const enter = async () => {
-					await click(session, target);
-					await target.pressSequentially(args.text);
-					if (args.submit) await target.press("Enter");
-				};
-				// Text the server would hide goes in as a secret does: the field
-				// holds only part of it until the last key, which no check finds.
-				const hidden =
-					withoutPasswords(session, secrets.redact(args.text)) !== args.text;
-				await settled(session.page, () =>
-					hidden ? entering(session, enter) : enter(),
-				);
+				await typeInto(session, target, args.text, args.submit);
 				return answer({ typed: args.ref, url: session.page.url() });
 			},
 		),
@@ -1311,13 +1353,7 @@ export function createServer(
 					await handle.dispose();
 					if (!frame) throw new Error(`${args.ref} is no longer in the page.`);
 					const value = secrets.valueFor(args.name, frame.url());
-					await settled(session.page, () =>
-						entering(session, async () => {
-							await click(session, target);
-							await target.pressSequentially(value);
-							if (args.submit) await target.press("Enter");
-						}),
-					);
+					await typeInto(session, target, value, args.submit);
 					return answer({ typed_secret: args.name, ref: args.ref });
 				},
 			),
@@ -1362,7 +1398,7 @@ export function createServer(
 					const frame = await handle.ownerFrame();
 					await handle.dispose();
 					if (!frame) throw new Error(`${args.ref} is no longer in the page.`);
-					const isPassword = (await target.getAttribute("type")) === "password";
+					const isPassword = await isPasswordField(target);
 					if (args.username !== undefined && isPassword) {
 						throw new Error(
 							"A login is picked by username from the username field: give its ref.",

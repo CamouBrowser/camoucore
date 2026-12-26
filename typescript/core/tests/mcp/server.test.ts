@@ -1129,9 +1129,12 @@ describe("camoucore-mcp tools", () => {
 		change({ text: "Go" });
 		await stream.until(frame);
 
+		// Dots in its field, then text once a button shows it.
 		change({ login: { ...fake.loginForm(), pass: "typed-by-hand" } });
+		await stream.until(frame);
+		change({ login: undefined, fields: ["typed-by-hand"] });
 		await stream.until(hidden("holds a password"));
-		change({ login: undefined });
+		change({ fields: [] });
 		await stream.until(frame);
 
 		change({ unannounced: "https://elsewhere.example/" });
@@ -1211,7 +1214,7 @@ describe("camoucore-mcp tools", () => {
 	it("tells a viewer that arrives while the page is hidden why", async () => {
 		const mcp = await connect({}, { liveView: true });
 		const { live_view } = (await mcp.tool("session_open")).json;
-		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		showPassword();
 		const first = await events(`${live_view}/events`);
 		await first.until((event) => event.event === "hidden");
 		const second = await events(`${live_view}/events`);
@@ -1235,7 +1238,7 @@ describe("camoucore-mcp tools", () => {
 		const { response, close } = await pausedEvents(`${live_view}/events`);
 		await until(() => pageCalls("screenshot").length >= 6);
 		const taken = pageCalls("screenshot").length;
-		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		showPassword();
 		// The second read since finds the password, and the live view says so
 		// before the third: all while the viewer is behind.
 		const reads = () =>
@@ -1329,13 +1332,13 @@ describe("camoucore-mcp tools", () => {
 
 		// One that arrives while the page is hidden gets only why: the last frame
 		// may show a value the session has since learned is a password.
-		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		showPassword();
 		fake.page.image = Buffer.from("typed");
 		await first.until((event) => event.event === "hidden");
 		const third = await events(`${live_view}/events`);
 		expect(await third.next()).toEqual(BLANK);
 		expect((await third.next()).event).toBe("hidden");
-		fake.page.login = undefined;
+		fake.page.fields = [];
 		expect(await third.next()).toEqual({ event: "frame", data: data("typed") });
 		first.close();
 		second.close();
@@ -1362,7 +1365,7 @@ describe("camoucore-mcp tools", () => {
 			event: "url",
 			data: "https://example.com/?key=<secret:password>",
 		});
-		// Hidden as a password the session has seen, while the page is too.
+		// Hidden as a password the session has seen.
 		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
 		await mcp.tool("navigate", {
 			session_id,
@@ -1389,7 +1392,6 @@ describe("camoucore-mcp tools", () => {
 			event: "url",
 			data: "https://example.com/?p=<hidden password>",
 		});
-		expect((await stream.next()).event).toBe("hidden");
 		stream.close();
 	});
 
@@ -1447,7 +1449,7 @@ describe("camoucore-mcp tools", () => {
 		expect(await pointer()).toEqual({ event: "pointer", data: "12 34" });
 
 		// The pointer is the agent's own input, not the page: shown while it is hidden.
-		fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+		showPassword();
 		fake.page.image = Buffer.from("typed");
 		await stream.until((event) => event.event === "hidden");
 		fake.page.cursor = { x: 56, y: 78 };
@@ -1639,6 +1641,57 @@ describe("camoucore-mcp tools", () => {
 		stream.close();
 	});
 
+	it.each([
+		["type", { text: "password123" }],
+		["type_secret", { name: "password" }],
+	])("shows a login while %s fills its password field, whose dots hide it", async (tool, args) => {
+		const mcp = await connect(
+			{},
+			{
+				liveView: true,
+				secrets: new Secrets({ "example.com": { password: "password123" } }),
+			},
+		);
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		fake.page.login = { ...fake.loginForm(), user: "me@example.com" };
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		fake.page.keyMs = 100;
+		const typed = mcp.tool(tool, { session_id, ref: "pass", ...args });
+		const shown: LiveEvent[] = [];
+		const last = Buffer.from("11 keys in").toString("base64");
+		await stream.until((event) => {
+			shown.push(event);
+			return event.data === last;
+		});
+		expect((await typed).isError).toBe(false);
+		expect(shown.filter((event) => event.event === "hidden")).toEqual([]);
+		// The agent's own pixels are still refused.
+		expect(
+			(await mcp.tool("screenshot", { session_id })).json.message,
+		).toContain("holds a password");
+		stream.close();
+	});
+
+	it("forgets the part of a password it read while it was typed", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		fake.page.login = fake.loginForm();
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		// Slower than frames are taken, so most lengths of it are read.
+		fake.page.keyMs = 300;
+		await mcp.tool("type", { session_id, ref: "pass", text: "password1" });
+		// "pass" and the rest are words again, on the page the login led to.
+		fake.page.login = undefined;
+		fake.page.tree = "- text: Your passport, not password1";
+		expect((await mcp.tool("snapshot", { session_id })).json.snapshot).toBe(
+			"- text: Your passport, not <hidden password>",
+		);
+		stream.close();
+	});
+
 	it("finds a secret or a seen password in a placeholder or an image's alt text, which the page draws", async () => {
 		const mcp = await connect(
 			{},
@@ -1721,6 +1774,12 @@ function pausedEvents(
 		});
 		request.on("error", reject);
 	});
+}
+
+/** The page shows as text a password one of its fields holds. */
+function showPassword(): void {
+	fake.page.login = { ...fake.loginForm(), pass: "typed-by-hand" };
+	fake.page.fields = ["typed-by-hand"];
 }
 
 /** Polls `done` until it holds, failing after ten seconds. */

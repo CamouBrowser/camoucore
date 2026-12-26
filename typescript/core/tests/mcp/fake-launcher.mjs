@@ -70,7 +70,8 @@ export const page = {
 	cursor: undefined,
 	/**
 	 * How long each key of a key-by-key entry takes, in ms, the field and the
-	 * pixels showing each as it goes in; at 0 the text goes in at once.
+	 * pixels showing each as it goes in (a password field as a dot); at 0 the
+	 * text goes in at once.
 	 */
 	keyMs: 0,
 };
@@ -239,7 +240,9 @@ function fakePage() {
 			pressSequentially: async (text) => {
 				await act("pressSequentially")(text);
 				for (let typed = 1; page.keyMs && typed <= text.length; typed++) {
-					page.fields = [text.slice(0, typed)];
+					const part = text.slice(0, typed);
+					if (page.login && field[selector]) page.login[field[selector]] = part;
+					else page.fields = [part];
 					page.image = Buffer.from(`${typed} keys in`);
 					await new Promise((resolve) => setTimeout(resolve, page.keyMs));
 				}

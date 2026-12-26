@@ -365,6 +365,30 @@ describe.runIf(
 		stream.close();
 	});
 
+	it("shows a login while its password goes in as dots, until the page shows it as text", async () => {
+		const { session_id, live_view } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}login` });
+		const { snapshot } = await tool("snapshot", { session_id });
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		await tool("type_secret", {
+			session_id,
+			ref: refOf(snapshot, 'textbox "Password"'),
+			name: "password",
+		});
+		await tool("click", { session_id, ref: refOf(snapshot, 'button "Show"') });
+		const seen: LiveEvent[] = [];
+		await stream.until((event) => {
+			seen.push(event);
+			return event.event === "hidden";
+		});
+		// A frame as it went in, and hidden only once the page echoed it.
+		expect(seen.filter((event) => event.event === "frame")).not.toEqual([]);
+		expect(seen.at(-1)?.data).toContain("holds a secret");
+		await tool("session_close", { session_id });
+		stream.close();
+	});
+
 	it("reads one part of the page, and acts on the refs it gives", async () => {
 		const { session_id } = await tool("session_open");
 		await tool("navigate", { session_id, url: `${url}upload` });
