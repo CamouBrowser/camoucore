@@ -110,6 +110,8 @@ describe("camoucore-mcp tools", () => {
 		fake.page.unannounced = undefined;
 		fake.page.cursor = undefined;
 		fake.page.keyMs = 0;
+		fake.page.unmasks = false;
+		fake.page.unmasked = false;
 		fake.page.placeholder = "Your name";
 		fake.page.alt = "A cat";
 	});
@@ -1503,6 +1505,50 @@ describe("camoucore-mcp tools", () => {
 		stream.close();
 	});
 
+	it("takes frames again at once after a look that was held up", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		let changes = 0;
+		let held = 0;
+		// Every frame new, and the third held up, as by a page that blocks.
+		fake.page.duringScreenshot = async () => {
+			if (++changes === 3) {
+				await new Promise((resolve) => setTimeout(resolve, 1500));
+				held = Date.now();
+			}
+			fake.page.image = Buffer.from(`frame ${changes}`);
+		};
+		const stream = await events(`${live_view}/events`);
+		const fourth = Buffer.from("frame 4").toString("base64");
+		await stream.until((event) => event.data === fourth);
+		// Not three times as long as the look that was held up.
+		expect(Date.now() - held).toBeLessThan(1500);
+		stream.close();
+	});
+
+	it.each([
+		["crashed", () => Promise.reject(new Error("Page crashed"))],
+		["hangs", (answers: Promise<void>) => answers],
+	])("says a page that %s is not answering, and shows it once it is", async (_, look) => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		let answer = () => {};
+		const answers = new Promise<void>((resolve) => {
+			answer = resolve;
+		});
+		fake.page.duringScreenshot = () => look(answers);
+		expect(
+			await stream.until((event) => event.event === "hidden"),
+		).toMatchObject({ data: "The page is not answering." });
+		// The same pixels as before, which are sent again all the same.
+		fake.page.duringScreenshot = undefined;
+		answer();
+		await stream.until((event) => event.event === "frame");
+		stream.close();
+	});
+
 	it("refuses a screenshot of a page that holds a secret, without an aria snapshot", async () => {
 		const mcp = await connect(
 			{},
@@ -1672,6 +1718,52 @@ describe("camoucore-mcp tools", () => {
 			(await mcp.tool("screenshot", { session_id })).json.message,
 		).toContain("holds a password");
 		stream.close();
+	});
+
+	it("shows nothing of a secret going into a password field the page turns to text", async () => {
+		const mcp = await connect(
+			{},
+			{
+				liveView: true,
+				secrets: new Secrets({ "example.com": { password: "hunter22" } }),
+			},
+		);
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		fake.page.login = fake.loginForm();
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		fake.page.unmasks = true;
+		fake.page.keyMs = 250;
+		const typed = mcp.tool("type_secret", {
+			session_id,
+			ref: "pass",
+			name: "password",
+		});
+		const shown: LiveEvent[] = [];
+		await stream.until((event) => {
+			shown.push(event);
+			return event.event === "hidden" && event.data.includes("holds a secret");
+		});
+		expect((await typed).isError).toBe(false);
+		expect(shown.filter((event) => event.event === "frame")).toEqual([]);
+		stream.close();
+	});
+
+	it("keeps hiding a password when a longer one starts with it", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		// Changing a password to one that only adds to it.
+		for (const pass of ["Summer2025", "Summer2025!!"]) {
+			fake.page.login = { ...fake.loginForm(), pass };
+			await mcp.tool("snapshot", { session_id });
+		}
+		fake.page.login = undefined;
+		fake.page.tree = "- text: Summer2025 is now Summer2025!!";
+		expect((await mcp.tool("snapshot", { session_id })).json.snapshot).toBe(
+			"- text: <hidden password> is now <hidden password>",
+		);
 	});
 
 	it("forgets the part of a password it read while it was typed", async () => {

@@ -99,6 +99,10 @@ function options() {
 pick.oninput = () => { highlighted = -1; options(); };
 draw();
 </script>`,
+	// Loaded only once its font is, which the site holds back.
+	"/font": `<!doctype html><title>Font</title>
+<style>@font-face { font-family: held; src: url(/held.woff2) } h1 { font-family: held }</style>
+<h1>Set in a slow font</h1>`,
 	// One file input as itself, and one behind a button, as most sites style it.
 	"/upload": `<!doctype html><title>Upload</title>
 <nav><a href="#">Home</a><a href="#">Help</a></nav>
@@ -122,9 +126,15 @@ describe.runIf(
 	let url: string;
 	let client: Client;
 	let uploads: string;
+	/** Sends the font the site holds back. */
+	let sendFont = () => {};
 
 	beforeAll(async () => {
 		site = http.createServer((request, response) => {
+			if (request.url === "/held.woff2") {
+				sendFont = () => response.writeHead(404).end();
+				return;
+			}
 			const port = (site.address() as AddressInfo).port;
 			response.setHeader("Content-Type", "text/html");
 			response.end(
@@ -337,7 +347,7 @@ describe.runIf(
 		await stream.until(frame);
 		// Nothing while it goes in, key by key, to a field that shows it: the
 		// field holds only part of it until the last key.
-		const typed = tool("type_secret", {
+		await tool("type_secret", {
 			session_id,
 			ref: refOf(snapshot, 'textbox "Recovery phrase"'),
 			name: "password",
@@ -347,7 +357,6 @@ describe.runIf(
 			typing.push(event);
 			return secret(event);
 		});
-		await typed;
 		expect(typing.filter(frame)).toEqual([]);
 		// Saved: out of the field and into the page's text.
 		await tool("click", { session_id, ref: refOf(snapshot, 'button "Save"') });
@@ -376,15 +385,28 @@ describe.runIf(
 			ref: refOf(snapshot, 'textbox "Password"'),
 			name: "password",
 		});
+		// Shown as it went in: the next word is a frame, not that it is hidden.
+		const shown = await stream.until((event) =>
+			/frame|hidden/.test(event.event),
+		);
+		expect(shown.event).toBe("frame");
 		await tool("click", { session_id, ref: refOf(snapshot, 'button "Show"') });
-		const seen: LiveEvent[] = [];
-		await stream.until((event) => {
-			seen.push(event);
-			return event.event === "hidden";
-		});
-		// A frame as it went in, and hidden only once the page echoed it.
-		expect(seen.filter((event) => event.event === "frame")).not.toEqual([]);
-		expect(seen.at(-1)?.data).toContain("holds a secret");
+		const hidden = await stream.until((event) => event.event === "hidden");
+		expect(hidden.data).toContain("holds a secret");
+		await tool("session_close", { session_id });
+		stream.close();
+	});
+
+	it("shows a page live while a font it uses is still loading", async () => {
+		const { session_id, live_view } = await tool("session_open");
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		const loaded = tool("navigate", { session_id, url: `${url}font` });
+		// Named with a frame of it, before the site sends the font.
+		await stream.until((event) => event.data === `${url}font`);
+		await stream.until((event) => event.event === "frame");
+		sendFont();
+		await loaded;
 		await tool("session_close", { session_id });
 		stream.close();
 	});

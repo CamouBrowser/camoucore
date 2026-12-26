@@ -59,6 +59,12 @@ const POINTER_MS = 33;
 const BUSY_SHARE = 0.25;
 
 /**
+ * How long a page may give no look before its viewers are told: one that has
+ * crashed or hangs would otherwise stay shown as live.
+ */
+const STALL_MS = 5000;
+
+/**
  * How long a shutdown lets viewers take their last message. Then it cuts off
  * what would hold it open, on Node 20 and 22 even a connection a browser
  * opened ahead and never used.
@@ -233,16 +239,30 @@ export class LiveView {
 	/** Takes frames while anyone watches the session and it is still served. */
 	private async film(watched: Watched): Promise<void> {
 		watched.filming = true;
-		const capture = watched.source.start();
+		let capture = watched.source.start();
+		const stalled = setTimeout(() => {
+			this.show(watched, { frame: { hidden: "The page is not answering." } });
+			// A new run, whose first frame is sent even if the page looks the same.
+			capture = watched.source.start();
+		}, STALL_MS);
+		let last = 0;
 		while (this.watching(watched)) {
 			const started = Date.now();
 			// A capture fails while a navigation replaces the page; the next is of the new one.
 			const sight = await capture().catch(() => undefined);
 			if (watched.ended) break;
-			if (sight) this.show(watched, sight);
+			if (sight) {
+				stalled.refresh();
+				this.show(watched, sight);
+			}
 			const busy = Date.now() - started;
-			await sleep(Math.max(FRAME_MS, busy / BUSY_SHARE) - busy);
+			// By the quicker of the last two: one look alone may have been held up,
+			// by a page that blocked or a browser still starting.
+			const rest = Math.min(busy, last) * (1 / BUSY_SHARE - 1);
+			last = busy;
+			await sleep(Math.max(FRAME_MS - busy, rest));
 		}
+		clearTimeout(stalled);
 		watched.filming = false;
 		// The next run starts afresh: what a viewer then sees comes from it.
 		watched.frame = undefined;
@@ -340,24 +360,27 @@ body {
 	background: var(--bg); color: var(--fg);
 	font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-/* The URL in the middle of the header, whatever the state beside it says. */
+/*
+ * The URL in the middle of the header, whatever the state says. The state is
+ * by the title: a client that floats this page draws its own button over the
+ * right-hand corner.
+ */
 header {
 	display: grid; grid-template-columns: 1fr minmax(0, max-content) 1fr; align-items: center; gap: 12px;
 	flex: none; height: 36px; padding: 0 12px; border-bottom: 1px solid var(--line);
 }
-.title { font-weight: 600; white-space: nowrap; }
+.name { display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+.title { margin-right: 6px; color: var(--fg); font-weight: 600; }
 #url {
 	grid-column: 2; max-width: 720px;
 	padding: 2px 10px; border-radius: 6px; background: var(--field); color: var(--muted);
 	overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.state { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
 /* In a narrow panel the URL has the title's room: the tab names the page already. */
 @media (max-width: 480px) {
-	header { grid-template-columns: minmax(0, 1fr) auto; }
+	header { grid-template-columns: auto minmax(0, 1fr); }
 	.title { display: none; }
-	#url { grid-column: 1; justify-self: start; max-width: 100%; }
-	.state { grid-column: 2; }
+	#url { justify-self: start; max-width: 100%; }
 }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 body[data-state=live] .dot { background: var(--live); }
@@ -400,9 +423,8 @@ body[data-state=waiting] #pointer, body[data-state=closed] #pointer { visibility
 </head>
 <body data-state="waiting">
 <header>
-<span class="title">${title} live view</span>
+<div class="name"><span class="title">${title} live view</span><span class="dot"></span><span id="state">Connecting</span></div>
 <span id="url" hidden></span>
-<span class="state"><span class="dot"></span><span id="state">Connecting</span></span>
 </header>
 <main>
 <div class="screen">
@@ -448,7 +470,7 @@ events.addEventListener("frame", (event) => {
 	image.src = "data:image/jpeg;base64," + event.data;
 	show("live", "Live");
 });
-events.addEventListener("hidden", (event) => show("hidden", "Hidden", event.data));
+events.addEventListener("hidden", (event) => show("hidden", "Paused", event.data));
 events.addEventListener("pointer", (event) => {
 	at = event.data ? event.data.split(" ").map(Number) : null;
 	place();

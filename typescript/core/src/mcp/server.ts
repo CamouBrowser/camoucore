@@ -321,6 +321,11 @@ interface Session {
 	 * configured secret names them, so they are kept out of every result here.
 	 */
 	passwords: Set<string>;
+	/**
+	 * Those of them first read since a tool last started or ended: the live view
+	 * reads the fields as they are typed into, so each may be part of a password.
+	 */
+	unfinished: Set<string>;
 	/** A main-frame URL outside the allowed domains, not yet reported. */
 	blocked?: string;
 	/**
@@ -333,9 +338,10 @@ interface Session {
 	refsUrl: string;
 	/**
 	 * Secrets being typed or filled in now. A field holding part of one matches
-	 * no check, so the page is not shown as pixels until the entry is over.
+	 * no check, so the page is not shown as pixels until the entry is over; or,
+	 * for one going into a password field, `dots`, while it is not one.
 	 */
-	entering: number;
+	entering: Set<{ dots?: Locator | undefined }>;
 	/** How many entries have begun, so that a capture one overlapped is dropped. */
 	entered: number;
 }
@@ -654,11 +660,16 @@ export function createServer(
 	 * read while it was typed: kept, "pass" would hide that word everywhere.
 	 */
 	function learn(session: Session, values: string[]): void {
+		const { passwords, unfinished } = session;
 		for (const value of values) {
-			for (const seen of session.passwords) {
-				if (value.startsWith(seen)) session.passwords.delete(seen);
+			for (const part of unfinished) {
+				if (!value.startsWith(part)) continue;
+				unfinished.delete(part);
+				passwords.delete(part);
 			}
-			session.passwords.add(value);
+			if (passwords.has(value)) continue;
+			passwords.add(value);
+			unfinished.add(value);
 		}
 	}
 
@@ -672,6 +683,7 @@ export function createServer(
 				learn(session, await passwordsIn(frame).catch(() => []));
 			}
 		}
+		session.unfinished.clear();
 	}
 
 	/**
@@ -739,12 +751,13 @@ export function createServer(
 	 * have let a navigation's news arrive.
 	 */
 	async function check(session: Session, page: Page): Promise<Check> {
-		const dots = !session.entering && (await holdsPassword(session, page));
-		const held = session.entering
-			? undefined
-			: await readableValue(session, page);
+		const shows = await entryShows(session);
+		const dots = !shows && (await holdsPassword(session, page));
+		const held = shows ? undefined : await readableValue(session, page);
+		// Again, for an entry that began meanwhile.
+		const entering = shows || (await entryShows(session));
 		const url = page.url();
-		const hidden = session.entering
+		const hidden = entering
 			? "A secret is being entered, so the page cannot be shown as pixels."
 			: (held ??
 				(isAllowed(url)
@@ -772,14 +785,26 @@ export function createServer(
 	async function entering<R>(
 		session: Session,
 		enter: () => Promise<R>,
+		dots?: Locator,
 	): Promise<R> {
-		session.entering++;
+		const entry = { dots };
+		session.entering.add(entry);
 		session.entered++;
 		try {
 			return await enter();
 		} finally {
-			session.entering--;
+			session.entering.delete(entry);
 		}
+	}
+
+	/** Whether a secret is being entered where it shows. */
+	async function entryShows(session: Session): Promise<boolean> {
+		for (const { dots } of session.entering) {
+			// Gone from the page counts as showing: what replaced it is unknown.
+			if (!dots || !(await isPasswordField(dots, 250).catch(() => false)))
+				return true;
+		}
+		return false;
 	}
 
 	/** Whether `page`'s password fields hold any, each added to the session's passwords. */
@@ -923,14 +948,16 @@ export function createServer(
 		view?.press(session.id);
 	}
 
-	const isPasswordField = async (target: Locator) =>
-		(await target.getAttribute("type")) === "password";
+	const isPasswordField = async (target: Locator, timeout?: number) =>
+		(await target.getAttribute("type", timeout ? { timeout } : {})) ===
+		"password";
 
 	/**
 	 * Types `text` into `target` key by key, as a person does, and with `submit`
 	 * presses Enter. Text the server hides goes in with the page's pixels
 	 * withheld, since the field holds only part of it until the last key, which
-	 * no check finds; but not into a password field, which draws dots.
+	 * no check finds; but not while it goes into a password field, which draws
+	 * dots until the page turns it to text.
 	 */
 	async function typeInto(
 		session: Session,
@@ -943,11 +970,10 @@ export function createServer(
 			await target.pressSequentially(text);
 			if (submit) await target.press("Enter");
 		};
-		const readable =
-			withoutPasswords(session, secrets.redact(text)) !== text &&
-			!(await isPasswordField(target));
+		const hides = withoutPasswords(session, secrets.redact(text)) !== text;
+		const dots = hides && (await isPasswordField(target)) ? target : undefined;
 		await settled(session.page, () =>
-			readable ? entering(session, enter) : enter(),
+			hides ? entering(session, enter, dots) : enter(),
 		);
 	}
 
@@ -1106,9 +1132,10 @@ export function createServer(
 					visible,
 					profile: Boolean(copy),
 					passwords: new Set(),
+					unfinished: new Set(),
 					refs: new Map(),
 					refsUrl: "",
-					entering: 0,
+					entering: new Set(),
 					entered: 0,
 				};
 				watch(session, page);

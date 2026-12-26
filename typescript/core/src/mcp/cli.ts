@@ -117,6 +117,12 @@ export async function serve(
 		.map((pattern) => pattern.trim())
 		.filter(Boolean);
 
+	// Playwright's captures wait for the page's fonts, and a page that is slow to
+	// load would not be seen loading. It has no option for this, only the variable.
+	if (parsed.values["live-view"]) {
+		process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY = "1";
+	}
+
 	const { launcher, browserType } = await loadLauncher(specifier);
 	const { server, closeAll } = createServer(launcher, browserType, {
 		secrets,

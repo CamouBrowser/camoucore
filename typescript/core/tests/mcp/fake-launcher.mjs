@@ -74,6 +74,9 @@ export const page = {
 	 * text goes in at once.
 	 */
 	keyMs: 0,
+	// Whether a click turns the password field to text, as some pages do on focus.
+	unmasks: false,
+	unmasked: false,
 };
 
 /** A login form with these saved logins and nothing typed. */
@@ -213,7 +216,9 @@ function fakePage() {
 			},
 			inputValue: async () => page.login?.[field[selector]] ?? "",
 			getAttribute: async (name) =>
-				name === "type" && selector === "aria-ref=pass" ? "password" : null,
+				name === "type" && selector === "aria-ref=pass" && !page.unmasked
+					? "password"
+					: null,
 			elementHandle: async () => ({
 				ownerFrame: async () => mainFrame,
 				dispose: async () => {},
@@ -234,6 +239,7 @@ function fakePage() {
 			},
 			click: async (argument) => {
 				await act("click")(argument);
+				if (selector === "aria-ref=pass") page.unmasked = page.unmasks;
 				clicked();
 			},
 			hover: act("hover"),
@@ -241,7 +247,8 @@ function fakePage() {
 				await act("pressSequentially")(text);
 				for (let typed = 1; page.keyMs && typed <= text.length; typed++) {
 					const part = text.slice(0, typed);
-					if (page.login && field[selector]) page.login[field[selector]] = part;
+					if (page.login && field[selector] && !page.unmasked)
+						page.login[field[selector]] = part;
 					else page.fields = [part];
 					page.image = Buffer.from(`${typed} keys in`);
 					await new Promise((resolve) => setTimeout(resolve, page.keyMs));

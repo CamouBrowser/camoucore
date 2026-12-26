@@ -145,8 +145,9 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
   redacted from anything the server returns, and does not hide the page's
   pixels, since redacting it would mangle ordinary text ("developer",
   `dev.example.com`). The server notes each one on stderr at start. Keep
-  passwords longer than that. An empty value, or a TOTP seed under 4
-  characters, is refused.
+  passwords longer than that. A password that short, once read from a password
+  field, does hide the pixels while another field holds exactly it. An empty
+  value, or a TOTP seed under 4 characters, is refused.
 
 What this does not cover: the browser's own memory, and anything you paste into
 the chat yourself. A secret you have not configured, or a payment, is still a
@@ -253,16 +254,20 @@ left open says the session is closed.
   reveals nothing new, so it is not sent, and of the checks only the password
   fields are read, so that a password in one that does not show is hidden once
   the page shows it as text. Nothing is added to the page, and the agent's
-  refs are untouched.
+  refs are untouched. A page is shown as it loads, before its fonts have
+  arrived; with `--live-view`, `screenshot` does not wait for them either.
+  A page that gives no frame for five seconds, because it crashed or hangs, is
+  said not to be answering.
 - **The page's URL above them**, as the tools show it, secrets and passwords
   hidden. It changes with the first frame of the new page, not before it.
 - **Nothing new while a secret or a password could be read off the page**
   (under [Secrets](#secrets)), or while it is off the
   [allowed domains](#allowed-domains). A password in its own field is dots, as
-  in any browser, and hides nothing. A viewer that was watching fades the
-  last frame it showed, which was taken before, and says why; one that arrives
-  meanwhile is told only why, since that frame may show a value the session
-  has since learned is a password. An agent that can read the panel would
+  in any browser, and hides nothing, unless the page turns that field to text
+  while a secret goes in. A viewer that was watching fades the last frame it
+  showed, which was taken before, and says why; one that arrives meanwhile is
+  told only why, since that frame may show a value the session has since
+  learned is a password. An agent that can read the panel would
   otherwise see what `type_secret` hides.
 - **The agent's pointer and its clicks**, where a humanized session's pointer
   is, read about thirty times a second, with a ring where each click lands. It
@@ -270,7 +275,8 @@ left open says the session is closed.
   page. A session with `humanize: false` has no pointer to show.
 - **The checks run in the page's process**, so they take at most a quarter of
   the time: on a page that is slow to read, such as a long article with
-  secrets configured, frames come less often instead.
+  secrets configured, frames come less often instead. One slow look alone, as
+  while a page starts, delays only itself.
 - **It is served on 127.0.0.1, on a port the system picks, under a random
   token.** It answers only the session's page and its `/events` stream; any
   other path, or a `Host` other than `127.0.0.1` or `localhost` on that port,
