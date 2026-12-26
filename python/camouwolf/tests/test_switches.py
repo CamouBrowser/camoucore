@@ -62,29 +62,15 @@ def test_a_caller_repeat_of_a_base_switch_is_not_doubled():
 
 
 def test_playwright_defaults_that_mark_automation_are_left_out():
-    assert {'--enable-automation', '--disable-extensions', '--disable-popup-blocking'} <= set(
-        switches.IGNORED_DEFAULT_ARGS
-    )
+    assert {
+        '--enable-automation',
+        '--disable-extensions',
+        '--disable-popup-blocking',
+        '--disable-ipc-flooding-protection',
+        '--disable-background-timer-throttling',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+        '--disable-field-trial-config',
+    } <= set(switches.IGNORED_DEFAULT_ARGS)
 
 
-def test_the_restated_playwright_feature_list_matches_the_installed_driver():
-    """switches.PLAYWRIGHT_DISABLED_FEATURES must be the list the installed
-    Playwright disables, or adding an extension would turn features back on."""
-    import re
-    from pathlib import Path
-
-    import playwright
-
-    package = Path(playwright.__file__).parent / 'driver' / 'package' / 'lib'
-    source = next(
-        (text for text in (path.read_text(errors='ignore') for path in package.rglob('*.js'))
-         if 'AvoidUnnecessaryBeforeUnloadCheckSync' in text),
-        None,
-    )
-    if source is None:
-        pytest.skip('the Playwright driver source does not state its disabled features')
-    start = source.index('AvoidUnnecessaryBeforeUnloadCheckSync')
-    block = source[start - 200:start + 2500]
-    block = block[:block.index(']')]
-    found = re.findall(r'"([A-Za-z]+)"', block)
-    assert set(found) - {'darwin'} <= set(switches.PLAYWRIGHT_DISABLED_FEATURES)

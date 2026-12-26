@@ -160,6 +160,10 @@
     "type": "dict"
   },
   {
+    "property": "webauthn:capabilities",
+    "type": "dict"
+  },
+  {
     "property": "webGpu:preferredCanvasFormat",
     "type": "str"
   },
@@ -292,6 +296,10 @@
   },
   {
     "property": "proxy:socks5Credentials",
+    "type": "dict"
+  },
+  {
+    "property": "proxy:httpCredentials",
     "type": "dict"
   },
   {

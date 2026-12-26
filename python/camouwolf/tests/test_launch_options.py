@@ -21,6 +21,8 @@ from camoucore.camouwolf.exceptions import (
 from camoucore.camouwolf.fingerprints import Screen, chrome_viewport_width, chrome_window_reports
 from camoucore.camouwolf.webgl import chrome_gpus
 
+from conftest import make_bundle
+
 
 @pytest.fixture(autouse=True)
 def linux_host(monkeypatch):
@@ -211,7 +213,8 @@ def test_another_os_is_farbled_with_a_token_per_launch(options, monkeypatch):
 @pytest.mark.parametrize('canvas_noise', [True, False])
 def test_canvas_noise_forces_farbling_without_probing_the_host(options, monkeypatch, canvas_noise):
     monkeypatch.setattr(utils, 'host_gpu', lambda *args: pytest.fail('probed the host GPU'))
-    config = config_of(options(os='linux', canvas_noise=canvas_noise))
+    # Headed: a headless launch probes which renderer it runs on, not the canvas.
+    config = config_of(options(os='linux', headless=False, canvas_noise=canvas_noise))
     assert ('canvas:farblingToken' in config) is canvas_noise
 
 
@@ -547,16 +550,58 @@ def test_a_headless_launch_states_no_pointer_on_the_command_line(options):
     # each context's own (patch 0024).
     launch = options(os='windows', headless=True)
     assert not any(a.startswith('--blink-settings=') for a in launch['args'])
-    assert switches.PLAYWRIGHT_HEADLESS_BLINK_SETTINGS in launch['ignore_default_args']
+    assert switches.PLAYWRIGHT_HEADLESS_ARGS[0] in launch['ignore_default_args']
     # Playwright drops every argument equal to an ignored default, the
     # launcher's own included: a mouse alone was dropped, (pointer: none).
     assert not set(launch['args']) & set(launch['ignore_default_args'])
 
 
+def test_a_headless_launch_keeps_the_scrollbars(options):
+    # Stock headless Chrome draws scrollbars; a page measures their width.
+    assert '--hide-scrollbars' in options(headless=True)['ignore_default_args']
+    assert '--hide-scrollbars' not in options(headless=False)['ignore_default_args']
+
+
+def test_a_linux_headless_launch_renders_on_the_hosts_gpu(options, monkeypatch):
+    # Headless Chromium falls back to SwiftShader, where headed renders WebGL and
+    # canvas on the host's GPU through EGL. On a host without one, EGL leaves
+    # WebGL off, so the switch waits on a hardware renderer through it.
+    from camoucore.camouwolf import utils
+
+    monkeypatch.setattr(utils, 'OS_NAME', 'lin')
+    monkeypatch.setattr(utils, 'host_gpu', lambda path, headless, env, args: LINUX_GPU if args[0] == switches.HEADLESS_GPU_SWITCH else None)
+    assert switches.HEADLESS_GPU_SWITCH in options(headless=True)['args']
+    assert switches.HEADLESS_GPU_SWITCH not in options(headless=False)['args']
+    chosen = options(headless=True, args=['--use-angle=swiftshader'])['args']
+    assert switches.HEADLESS_GPU_SWITCH not in chosen and '--use-angle=swiftshader' in chosen
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: ('Google Inc. (Mesa)', 'ANGLE (Mesa, llvmpipe (LLVM 21.1.8 256 bits), OpenGL ES 3.2)'))
+    assert switches.HEADLESS_GPU_SWITCH not in options(headless=True)['args']
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: None)
+    assert switches.HEADLESS_GPU_SWITCH not in options(headless=True)['args']
+    monkeypatch.setattr(utils, 'OS_NAME', 'win')
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: LINUX_GPU)
+    assert switches.HEADLESS_GPU_SWITCH not in options(headless=True)['args']
+
+
+def test_a_headless_launch_gives_the_browser_the_identitys_screen(options):
+    # Headless Chrome's own screen is 800x600, which its window manager fills on
+    # fullscreen; the page's screen is the identity's (patch 0004).
+    config = {'screen.width': 1536, 'screen.height': 864, 'screen.availWidth': 1536, 'screen.availHeight': 816,
+              'screen.availLeft': 0, 'screen.availTop': 0, 'screen.colorDepth': 24, 'window.devicePixelRatio': 1.25}
+    launch = options(os='windows', headless=True, config=config, i_know_what_im_doing=True)
+    assert '--screen-info={1920x1080 devicePixelRatio=1.25 colorDepth=24 workAreaBottom=60}' in launch['args']
+    assert not any(a.startswith('--screen-info=') for a in options(os='windows', headless=False)['args'])
+    # 1707 x 1.25 is 2133.75 pixels; Chrome rounds 2134 up to a 1708-wide window.
+    from camoucore.camouwolf.utils import headless_screen_info
+
+    odd = {'screen.width': 1707, 'screen.height': 1067, 'window.devicePixelRatio': 1.25}
+    assert headless_screen_info(odd) == '--screen-info={2133x1333 devicePixelRatio=1.25 colorDepth=24}'
+
+
 def test_a_headed_launch_leaves_the_pointer_to_the_browser(options):
     launch = options(os='windows', headless=False)
     assert not any(a.startswith('--blink-settings=') for a in launch['args'])
-    assert switches.PLAYWRIGHT_HEADLESS_BLINK_SETTINGS not in launch['ignore_default_args']
+    assert switches.PLAYWRIGHT_HEADLESS_ARGS[0] not in launch['ignore_default_args']
 
 
 def test_the_block_options_and_the_cache(options):
@@ -612,7 +657,7 @@ def _extension(path):
     return str(path)
 
 
-def test_addons_load_unpacked_and_restate_playwrights_disabled_features(options, tmp_path):
+def test_addons_load_unpacked_and_disable_only_the_launchers_features(options, tmp_path):
     first, second = _extension(tmp_path / 'a'), _extension(tmp_path / 'b')
     launch = options(os='linux', addons=[first, second])
 
@@ -621,7 +666,8 @@ def test_addons_load_unpacked_and_restate_playwrights_disabled_features(options,
     assert len(disabled) == 1
     features = disabled[0].split('=', 1)[1].split(',')
     assert 'DisableLoadExtensionCommandLineSwitch' in features
-    assert set(switches.PLAYWRIGHT_DISABLED_FEATURES) <= set(features)
+    assert 'HttpsFirstBalancedModeAutoEnable' in features
+    assert 'ThirdPartyStoragePartitioning' not in features
     assert '--disable-extensions' in launch['ignore_default_args']
 
 
@@ -633,8 +679,8 @@ def test_every_launch_turns_off_https_first_auto_enable(options):
     disabled = [a for a in args if a.startswith('--disable-features=')]
     assert len(disabled) == 1
     features = disabled[0].split('=', 1)[1].split(',')
-    assert 'HttpsFirstBalancedModeAutoEnable' in features
-    assert set(switches.PLAYWRIGHT_DISABLED_FEATURES) <= set(features)
+    assert features == list(switches.LAUNCHER_DISABLED_FEATURES)
+    assert 'ThirdPartyStoragePartitioning' not in features
     assert 'DisableLoadExtensionCommandLineSwitch' not in features
 
 
@@ -694,6 +740,29 @@ def test_fetching_the_default_addon_verifies_and_unpacks_it(tmp_path, monkeypatc
     assert addons.is_installed(DefaultAddons.UBO)
 
 
+def test_an_installed_addon_adds_no_permissions_policy_to_pages(tmp_path):
+    # uBO Lite's generic rule turns idle-detection and others off on every
+    # page: a page reads "denied" where Chrome answers "prompt".
+    policy = {'header': 'permissions-policy', 'operation': 'append', 'value': 'idle-detection=()'}
+    other = {'header': 'x-other', 'operation': 'remove'}
+    block = {'id': 3, 'action': {'type': 'block'}, 'condition': {'urlFilter': 'ads'}}
+    ruleset = tmp_path / 'rulesets' / 'main' / 'filters.json'
+    ruleset.parent.mkdir(parents=True)
+    ruleset.write_text(json.dumps([
+        {'id': 1, 'action': {'type': 'modifyHeaders', 'responseHeaders': [policy]}, 'condition': {}},
+        {'id': 2, 'action': {'type': 'modifyHeaders', 'responseHeaders': [policy, other]}, 'condition': {}},
+        block,
+    ]))
+    details = tmp_path / 'rulesets' / 'ruleset-details.json'
+    details.write_text('{"id": "filters"}')
+    addons.drop_page_visible_rules(tmp_path)
+    assert json.loads(ruleset.read_text()) == [
+        {'id': 2, 'action': {'type': 'modifyHeaders', 'responseHeaders': [other]}, 'condition': {}},
+        block,
+    ]
+    assert details.read_text() == '{"id": "filters"}'
+
+
 # ---- options without a Chromium equivalent --------------------------------
 
 
@@ -734,15 +803,16 @@ def test_instant_animations_and_show_cursor_are_opt_in(options):
     assert config['instantAnimations'] is True and config['showcursor'] is True
 
 
-def test_debug_logs_to_stderr_and_masks_proxy_credentials(options, capsys):
-    proxy = {'server': 'socks5://127.0.0.1:1080', 'username': 'user', 'password': 'hunter2'}
-    launch = options(os='linux', debug=True, proxy=proxy)
+@pytest.mark.parametrize('scheme', ['socks5', 'http'])
+def test_debug_logs_to_stderr_and_masks_proxy_credentials(options, capsys, tmp_path, scheme):
+    proxy = {'server': f'{scheme}://127.0.0.1:1080', 'username': 'user', 'password': 'hunter2'}
+    launch = options(os='linux', debug=True, proxy=proxy, executable_path=make_bundle(tmp_path / 'b3', interface=3))
     assert '--enable-logging=stderr' in launch['args']
     printed = capsys.readouterr().out
     assert "'user'" in printed and 'hunter2' not in printed
 
 
-# ---- SOCKS5 credentials ----------------------------------------------------
+# ---- proxy credentials -----------------------------------------------------
 
 
 @pytest.mark.parametrize('server, key', [
@@ -758,10 +828,45 @@ def test_socks5_credentials_travel_in_the_config_not_argv(options, server, key):
     assert not any('p@ss word' in arg for arg in launch['args'])
 
 
-def test_http_proxy_credentials_stay_with_playwright(options):
-    proxy = {'server': 'http://127.0.0.1:3128', 'username': 'user', 'password': 'pass'}
+@pytest.mark.parametrize('server, key', [
+    ('http://Proxy.Example:3128', 'proxy.example:3128'),
+    ('127.0.0.1:8081', '127.0.0.1:8081'),
+    ('http://127.0.0.1', '127.0.0.1:80'),
+    ('https://[0:0::1]', '[::1]:443'),
+])
+def test_http_proxy_credentials_go_to_the_browser_not_playwright(options, tmp_path, server, key):
+    # Playwright answers an HTTP proxy's 407 by intercepting every request,
+    # which turns the cache off: a page sees that.
+    proxy = {'server': server, 'username': 'user', 'password': 'p@ss word'}
+    launch = options(os='linux', proxy=proxy, executable_path=make_bundle(tmp_path / 'b3', interface=3))
+    assert launch['proxy'] == {'server': server}
+    assert config_of(launch)['proxy:httpCredentials'] == {key: {'username': 'user', 'password': 'p@ss word'}}
+    assert 'proxy:socks5Credentials' not in config_of(launch)
+    assert not any('p@ss word' in arg for arg in launch['args'])
+
+
+@pytest.mark.parametrize('interface', [None, 1, 2])
+def test_a_browser_that_reads_no_http_credentials_leaves_them_with_playwright(options, tmp_path, interface):
+    # Released builds before interface 3 ignore proxy:httpCredentials: moved
+    # there, the credentials never reached the proxy and its 407 failed the page.
+    proxy = {'server': 'http://127.0.0.1:3128', 'username': 'user', 'password': 'p@ss word'}
+    launch = options(os='linux', proxy=proxy, executable_path=make_bundle(tmp_path / 'old', interface=interface))
+    assert launch['proxy'] == proxy
+    assert not {'proxy:httpCredentials', 'proxy:socks5Credentials'} & set(config_of(launch))
+
+
+def test_socks5_credentials_go_to_the_browser_of_every_interface(options, tmp_path):
+    proxy = {'server': 'socks5://127.0.0.1:1080', 'username': 'user', 'password': 'pw'}
+    launch = options(os='linux', proxy=proxy, executable_path=make_bundle(tmp_path / 'old', interface=1))
+    assert launch['proxy'] == {'server': 'socks5://127.0.0.1:1080'}
+    assert config_of(launch)['proxy:socks5Credentials']
+
+
+def test_a_proxy_without_credentials_is_left_alone(options):
+    proxy = {'server': 'http://127.0.0.1:3128'}
     launch = options(os='linux', proxy=proxy)
-    assert launch['proxy'] == proxy and 'proxy:socks5Credentials' not in config_of(launch)
+    assert launch['proxy'] == proxy
+    assert not {'proxy:httpCredentials', 'proxy:socks5Credentials'} & set(config_of(launch))
 
 
 def test_socks5_credentials_longer_than_rfc_1929_allows_are_refused(options):

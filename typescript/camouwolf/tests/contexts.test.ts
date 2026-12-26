@@ -19,6 +19,7 @@ import {
 	ValueError,
 } from "../src/exceptions.js";
 import { Screen } from "../src/fingerprints.js";
+import { HEADLESS_GPU_SWITCH } from "../src/switches.js";
 import { MODEL } from "./fpgen-setup.js";
 import {
 	BUNDLE_EXE,
@@ -150,7 +151,7 @@ describe.skipIf(!MODEL.ok)("NewBrowser", () => {
 		expect(third.reducedMotion).toBeNull();
 	});
 
-	it("grants the launch's geolocation to every context", async () => {
+	it("gives every context the launch's position, ungranted", async () => {
 		const type = new FakeBrowserType();
 		const browser = await NewBrowser(type as any, {
 			...base(),
@@ -163,7 +164,8 @@ describe.skipIf(!MODEL.ok)("NewBrowser", () => {
 			longitude: 13.4105,
 			accuracy: 25.5,
 		});
-		expect(options.permissions).toEqual(["notifications", "geolocation"]);
+		// Stock Chrome answers "prompt" until a site has asked; IPHey flags a grant.
+		expect(options.permissions).toEqual(["notifications"]);
 	});
 
 	it("puts the defaults in a persistent context's launch", async () => {
@@ -475,7 +477,7 @@ describe.skipIf(!MODEL.ok)("NewContext behind a proxy", () => {
 		for (const [, options] of browser.calls) {
 			expect(options.proxy).toEqual(proxy);
 			expect(options.geolocation).toEqual({ latitude: 35.7, longitude: 139.7 });
-			expect(options.permissions).toContain("geolocation");
+			expect(options.permissions ?? []).not.toContain("geolocation");
 		}
 	});
 
@@ -796,13 +798,52 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		).toBeUndefined();
 	});
 
+	it("a Linux headless launch renders on the host's GPU", async () => {
+		// Headless Chromium falls back to SwiftShader, where headed renders WebGL and
+		// canvas on the host's GPU through EGL. On a host without one, EGL leaves
+		// WebGL off, so the switch waits on a hardware renderer through it.
+		const hardware: [string, string] = [
+			"Google Inc. (AMD)",
+			"ANGLE (AMD, AMD Radeon Graphics, OpenGL ES 3.2)",
+		];
+		const software: [string, string] = [
+			"Google Inc. (Mesa)",
+			"ANGLE (Mesa, llvmpipe (LLVM 21.1.8 256 bits), OpenGL ES 3.2)",
+		];
+		const argsOf = async (opts: object) =>
+			(
+				(await quietly(() => utils.launchOptions({ ...base(), ...opts }))) as {
+					args: string[];
+				}
+			).args;
+		utils.utilsDeps.hostGpu = async (_path, _headless, _env, args) =>
+			args?.[0] === HEADLESS_GPU_SWITCH ? hardware : null;
+		expect(await argsOf({})).toContain(HEADLESS_GPU_SWITCH);
+		expect(await argsOf({ headless: false })).not.toContain(
+			HEADLESS_GPU_SWITCH,
+		);
+		const chosen = await argsOf({ args: ["--use-angle=swiftshader"] });
+		expect(chosen).not.toContain(HEADLESS_GPU_SWITCH);
+		expect(chosen).toContain("--use-angle=swiftshader");
+		utils.utilsDeps.hostGpu = async () => software;
+		expect(await argsOf({})).not.toContain(HEADLESS_GPU_SWITCH);
+		utils.utilsDeps.hostGpu = async () => null;
+		expect(await argsOf({})).not.toContain(HEADLESS_GPU_SWITCH);
+		stubHost("win");
+		utils.utilsDeps.hostGpu = async () => hardware;
+		expect(await argsOf({ os: "windows" })).not.toContain(HEADLESS_GPU_SWITCH);
+	});
+
 	it("canvas_noise forces farbling either way without a probe", async () => {
 		utils.utilsDeps.hostGpu = async () => {
 			throw new Error("probed the host GPU");
 		};
+		// Headed: a headless launch probes which renderer it runs on, not the canvas.
 		for (const canvas_noise of [true, false]) {
 			const config = configOf(
-				await quietly(() => utils.launchOptions({ ...base(), canvas_noise })),
+				await quietly(() =>
+					utils.launchOptions({ ...base(), headless: false, canvas_noise }),
+				),
 			);
 			expect("canvas:farblingToken" in config).toBe(canvas_noise);
 		}
@@ -1031,5 +1072,26 @@ describe.skipIf(!MODEL.ok)("drawFingerprint", () => {
 		expect(
 			await utils.drawFingerprint("windows", null, null, null, "ja-JP"),
 		).toBe(real);
+	});
+});
+
+describe("newContextOptions", () => {
+	it("grants a position the caller gives, and not the identity's", () => {
+		const identity = {
+			"geolocation:latitude": 35.7,
+			"geolocation:longitude": 139.7,
+		};
+		expect(utils.newContextOptions({}, identity)).toEqual({
+			geolocation: { latitude: 35.7, longitude: 139.7 },
+		});
+		expect(
+			utils.newContextOptions({}, identity, null, {
+				latitude: 1,
+				longitude: 2,
+			}),
+		).toEqual({
+			geolocation: { latitude: 1, longitude: 2 },
+			permissions: ["geolocation"],
+		});
 	});
 });

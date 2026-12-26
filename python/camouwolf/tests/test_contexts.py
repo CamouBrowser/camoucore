@@ -122,7 +122,8 @@ def test_a_context_reads_the_real_window_and_the_hosts_media_features(launch_kwa
     assert second['viewport'] == {'width': 800, 'height': 600} and 'no_viewport' not in second
 
 
-def test_the_launchs_geolocation_is_granted_to_every_context(launch_kwargs):
+def test_the_launchs_geolocation_is_every_contexts_position_but_not_granted(launch_kwargs):
+    # Stock Chrome answers "prompt" until a site has asked; IPHey flags a grant.
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         browser = sync_api.NewBrowser(
@@ -132,7 +133,7 @@ def test_the_launchs_geolocation_is_granted_to_every_context(launch_kwargs):
 
     (context,) = browser.contexts
     assert context['geolocation'] == {'latitude': 1.5, 'longitude': 2.5}
-    assert context['permissions'] == ['notifications', 'geolocation']
+    assert context['permissions'] == ['notifications']
 
 
 def test_a_persistent_context_gets_the_defaults_in_its_launch(launch_kwargs, tmp_path):
@@ -301,7 +302,7 @@ def test_a_proxied_context_is_placed_where_the_proxy_exits(browser, exit_lookup)
     for kwargs in (browser.contexts[-1], async_browser.contexts[-1]):
         assert kwargs['proxy'] == PROXY
         assert kwargs['geolocation'] == {'latitude': 35.7, 'longitude': 139.7}
-        assert 'geolocation' in kwargs['permissions']
+        assert 'geolocation' not in (kwargs.get('permissions') or [])
 
 
 def test_a_failed_exit_lookup_raises(browser, exit_lookup, monkeypatch):
@@ -401,3 +402,11 @@ def test_addons_on_a_non_persistent_launch_warn_that_they_will_not_run(options, 
         sync_api.NewBrowser(
             FakePlaywright(), from_options={**built, 'user_data_dir': str(tmp_path / 'p')}, persistent_context=True
         )
+
+
+def test_a_position_the_caller_gives_is_granted_and_the_identitys_is_not():
+    identity = {'geolocation:latitude': 35.7, 'geolocation:longitude': 139.7}
+    own = utils.new_context_options({}, identity)
+    given = utils.new_context_options({}, identity, geolocation={'latitude': 1.0, 'longitude': 2.0})
+    assert own == {'geolocation': {'latitude': 35.7, 'longitude': 139.7}}
+    assert given == {'geolocation': {'latitude': 1.0, 'longitude': 2.0}, 'permissions': ['geolocation']}
