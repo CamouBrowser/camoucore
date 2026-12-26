@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -249,12 +250,25 @@ def gh_headers() -> Dict[str, str]:
 
 
 def http_json(url: str, *, timeout: int = 30, headers: Optional[Dict[str, str]] = None) -> Any:
-    """GET a URL and parse JSON. Stdlib only so this works pre-pip."""
+    """GET a URL and parse JSON. Stdlib only so this works pre-pip.
+
+    Asks again while the server is busy or out of reach. Any other answer, and
+    the last failure, raises.
+    """
+    import urllib.error
     import urllib.request
 
     req = urllib.request.Request(url, headers={"User-Agent": f"{BROWSER.name}-ci", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-        return json.loads(resp.read().decode("utf-8"))
+    for wait in (5, 10, 20, 40, None):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+                return json.loads(resp.read().decode("utf-8"))
+        except (OSError, http.client.HTTPException) as exc:
+            answered = isinstance(exc, urllib.error.HTTPError)
+            if wait is None or (answered and exc.code != 429 and exc.code < 500):
+                raise
+            log(f"{url}: {exc}; asking again in {wait} s", level="WARN")
+            time.sleep(wait)
 
 
 # --------------------------------------------------------------------------

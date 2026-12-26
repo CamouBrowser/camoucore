@@ -29,6 +29,7 @@ import importlib.util
 import json
 import re
 import sys
+import urllib.error
 from importlib.machinery import PathFinder
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -79,10 +80,18 @@ def released_tags(limit: int = 40) -> List[str]:
 
 
 def engine_pinned_by(tag: str) -> Optional[str]:
-    """The engine's browserVersion a Playwright tag ships against."""
+    """The engine's browserVersion a Playwright tag ships against, None if it names none.
+
+    A fetch that fails raises. Read as "none", it dropped the suite this browser
+    should be tested with, and the run went on with another one.
+    """
     try:
         data = http_json(BROWSERS_JSON.format(ref=tag))
-    except Exception:
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise
+        # Some playwright-python releases have no Playwright tag of their number.
+        log(f"Playwright {tag} has no browsers.json; leaving it out", level="WARN")
         return None
     for browser in data.get("browsers", []):
         if browser.get("name") == ENGINE.name:
@@ -90,20 +99,25 @@ def engine_pinned_by(tag: str) -> Optional[str]:
     return None
 
 
-def pins(limit: int = 10) -> List[Tuple[str, str]]:
-    """[(playwright tag, engine version)], newest first, with a fallback."""
+def pins(below: Optional[Tuple[int, int, int]] = None, limit: int = 10) -> List[Tuple[str, str]]:
+    """[(playwright tag, engine version)] of the newest releases under `below`, newest first.
+
+    The ceiling applies before the limit. The other way around, newer releases
+    push every suite the launcher allows off the list.
+    """
+    def allowed(tag: str) -> bool:
+        return below is None or parse_version(tag.lstrip("v")) < below
+
     try:
-        out = []
-        for tag in released_tags()[:limit]:
-            pinned = engine_pinned_by(tag)
-            if pinned:
-                out.append((tag, pinned))
-        if out:
-            return out
-        log("no Playwright pins resolved from the network", level="WARN")
+        tags = released_tags()
     except Exception as exc:  # noqa: BLE001
         log(f"could not reach the Playwright tag list ({exc}); using the built-in table", level="WARN")
-    return list(FALLBACK_PINS)
+        return [(tag, pinned) for tag, pinned in FALLBACK_PINS if allowed(tag)]
+    dropped = [tag for tag in tags if not allowed(tag)]
+    if dropped:
+        log(f"ignoring {', '.join(dropped)}: at or above the launcher's playwright ceiling ({CEILING_FILE})")
+    found = ((tag, engine_pinned_by(tag)) for tag in [tag for tag in tags if allowed(tag)][:limit])
+    return [(tag, pinned) for tag, pinned in found if pinned]
 
 
 def client_ceiling() -> Optional[Tuple[int, int, int]]:
@@ -141,38 +155,22 @@ def resolve(
     if not browser_version:
         raise SystemExit("could not determine a browser version; upstream.sh has no `version`")
 
-    available = pins()
-
     if playwright_tag:
-        pinned = dict(available).get(playwright_tag) or engine_pinned_by(playwright_tag) or ""
+        pinned = engine_pinned_by(playwright_tag) or ""
         chosen = (playwright_tag, pinned)
         note = f"pinned explicitly to {playwright_tag}, which targets {ENGINE.title} {pinned or '?'}"
     else:
         ours = major(browser_version)
+        # Only suites under the client ceiling the launcher pins: a newer one
+        # installs a client the shipped package forbids, and whatever the driver
+        # changed in between reads as a browser bug.
+        ceiling = client_ceiling()
+        available = pins(below=ceiling)
+        if not available:
+            limit = f" below {'.'.join(map(str, ceiling))} ({CEILING_FILE})" if ceiling else ""
+            raise SystemExit(f"no Playwright release{limit} names a {ENGINE.title} to test with")
         # Newest suite that is not ahead of the browser we are testing.
         eligible = [(t, f) for t, f in available if major(f) <= ours]
-
-        # ... and not above the client ceiling the launcher pins. Dropping this
-        # filter does not fail loudly: the suite installs a client the shipped
-        # package forbids, and whatever the driver changed in between reads as a
-        # browser bug.
-        ceiling = client_ceiling()
-        if ceiling and eligible:
-            allowed = [(t, f) for t, f in eligible if parse_version(t.lstrip("v")) < ceiling]
-            if allowed and allowed != eligible:
-                dropped = sorted({t for t, _ in eligible} - {t for t, _ in allowed})
-                log(
-                    f"ignoring {', '.join(dropped)}: at or above the launcher's "
-                    f"playwright ceiling ({CEILING_FILE})"
-                )
-                eligible = allowed
-            elif not allowed:
-                log(
-                    f"every suite not ahead of {ENGINE.title} {ours} is at or above the launcher's "
-                    f"playwright ceiling; testing above it. Bump the ceiling in {CEILING_FILE} "
-                    "or expect protocol noise.",
-                    level="WARN",
-                )
 
         if eligible:
             chosen = max(eligible, key=lambda tf: parse_version(tf[1]))
