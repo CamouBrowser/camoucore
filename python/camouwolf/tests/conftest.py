@@ -19,6 +19,7 @@ import json
 import random
 import stat
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -27,13 +28,15 @@ FAKE_VERSION = '152.0.7977.42'
 FAKE_RELEASE = 'alpha.1'
 
 
-def make_bundle(directory: Path, version: str = FAKE_VERSION, release: str = FAKE_RELEASE) -> Path:
+def make_bundle(directory: Path, version: str = FAKE_VERSION, release: str = FAKE_RELEASE,
+                interface: Optional[int] = None) -> Path:
     """A browser bundle with no browser in it: the files launch_options reads
     beside the executable. Returns the executable's path."""
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / 'version.json').write_text(
-        json.dumps({'version': version, 'release': release, 'milestone': int(version.split('.')[0])})
-    )
+    metadata = {'version': version, 'release': release, 'milestone': int(version.split('.')[0])}
+    if interface is not None:
+        metadata['interface'] = interface
+    (directory / 'version.json').write_text(json.dumps(metadata))
     binary = directory / 'camouwolf'
     binary.write_text('#!/bin/sh\nexit 0\n')
     binary.chmod(binary.stat().st_mode | stat.S_IXUSR)

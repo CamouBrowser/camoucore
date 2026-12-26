@@ -38,55 +38,59 @@ export const AUTOMATION_SWITCHES: ReadonlySet<string> = new Set([
  * Playwright's own default arguments that are left out of the launch
  * (`ignoreDefaultArgs`). --enable-automation drives the "controlled by
  * automated test software" infobar and upstream's navigator.webdriver;
- * --disable-extensions would stop `addons` from loading; and
+ * --disable-extensions would stop `addons` from loading;
  * --disable-popup-blocking lets a page open a window without a user gesture,
- * which stock Chrome blocks and a page can test.
+ * which stock Chrome blocks and a page can test; --disable-ipc-flooding-protection
+ * lets a page call history.replaceState past the 200 in 10 s Chrome ignores the
+ * rest of; the three background switches keep a hidden page's timers at full
+ * rate, where Chrome throttles them; and --disable-field-trial-config turns off
+ * the field-trial config stock starts with, which takes away features a page
+ * sees (navigator.globalPrivacyControl among them).
  */
 export const IGNORED_DEFAULT_ARGS: readonly string[] = [
 	"--enable-automation",
 	"--disable-extensions",
 	"--disable-popup-blocking",
+	"--disable-ipc-flooding-protection",
+	"--disable-background-timer-throttling",
+	"--disable-backgrounding-occluded-windows",
+	"--disable-renderer-backgrounding",
+	"--disable-field-trial-config",
 ];
 
 /**
- * What Playwright's headless launch tells Blink about the pointer: a mouse
- * alone. The launcher drops it, because the browser states each context's
- * identity's pointer (patch 0024) and a command-line one would answer for all.
+ * Playwright turns on Chrome's software WebGL fallback, which a person's Chrome
+ * has off: on a host with no usable GPU, stock has no WebGL. It stays on only
+ * for an identity that claims a WebGL renderer, which must then have WebGL.
  */
-export const PLAYWRIGHT_HEADLESS_BLINK_SETTINGS =
-	"--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4";
+export const SOFTWARE_WEBGL_SWITCH = "--enable-unsafe-swiftshader";
 
 /**
- * The features Playwright's Chromium launch disables (playwright-core
- * chromiumSwitches.ts, 1.59-1.62). Chromium reads only the last
- * --disable-features on a command line, so when the launcher needs one of its
- * own (extensions), it restates this list with it rather than silently turning
- * Playwright's back on.
+ * What Playwright's headless launch adds that the launcher drops. Its Blink
+ * settings state a mouse alone, where the browser states each context's
+ * identity's pointer (patch 0024) and a command-line one would answer for all;
+ * --hide-scrollbars takes away the scrollbars stock headless Chrome draws, and
+ * a page measures their width.
  */
-export const PLAYWRIGHT_DISABLED_FEATURES: readonly string[] = [
-	"AvoidUnnecessaryBeforeUnloadCheckSync",
-	"BoundaryEventDispatchTracksNodeRemoval",
-	"DestroyProfileOnBrowserClose",
-	"DialMediaRouteProvider",
-	"GlobalMediaControls",
-	"HttpsUpgrades",
-	"LensOverlay",
-	"MediaRouter",
-	"PaintHolding",
-	"ThirdPartyStoragePartitioning",
-	"BlockOriginHeaderModificationOnRedirect",
-	"Translate",
-	"AutoDeElevate",
-	"OptimizationHints",
-	"msForceBrowserSignIn",
-	"msEdgeUpdateLaunchServicesPreferredVersion",
+export const PLAYWRIGHT_HEADLESS_ARGS: readonly string[] = [
+	"--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+	"--hide-scrollbars",
 ];
+
+/**
+ * Headless Chromium on Linux renders WebGL and canvas on SwiftShader, where
+ * headed renders on the host's GPU through EGL, so every render hash differed
+ * between the two. This puts headless on the same device and backend.
+ */
+export const HEADLESS_GPU_SWITCH = "--use-angle=gl-egl";
 
 /**
  * Disabled by Playwright after 1.62 (microsoft/playwright#43877). Chromium 158
  * auto-enables HTTPS-First balanced mode, which upgrades an http:// navigation
  * and fails it with ERR_BLOCKED_BY_CLIENT when the upgrade does not connect.
- * The launcher restates the list with these on every launch.
+ * Chromium reads only the last --disable-features, so passing this also drops
+ * Playwright's own default list (ThirdPartyStoragePartitioning and the rest),
+ * which stock Chrome has on; the launcher must not keep Playwright's residue.
  */
 export const LAUNCHER_DISABLED_FEATURES: readonly string[] = [
 	"HttpsFirstBalancedModeAutoEnable",

@@ -28,6 +28,7 @@ dpr 2, "Apple M1, or similar" -- the machine is an M4, and Firefox generalises
 the renderer string itself).
 """
 
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -96,6 +97,11 @@ MAX_PLAUSIBLE_TOUCH_POINTS = 10
 # Measured 2026-09-17 -- a drawn pair of outer 801 / inner 717 (chrome 84) left
 # the bottom 2 rows dead, which the boundary-sweep guard caught.
 BROWSER_CHROME_HEIGHT = 86
+
+# What the browser adds around the page for the claimed OS, (width, height) in CSS
+# pixels: outer less inner of a context's window, measured in 159.0. Windows and
+# GNOME draw a frame around a window that is not maximized.
+WINDOW_FRAME = {'win': (16, 92), 'mac': (0, 86), 'lin': (52, 137)}
 
 # GPU strings that are not possible on macOS. Firefox 152 renders WebGL on a Mac
 # through CGL, not ANGLE: its SanitizeRenderer has no ANGLE-on-Metal branch
@@ -367,6 +373,20 @@ def repair_device_pixel_ratio(config: Dict[str, Any], target_os: str,
             config[key] = int(round(value * scale))
 
 
+def claim_display_scale(config: Dict[str, Any], fingerprint: Dict[str, Any], target_os: str,
+                        target: Optional[float] = None) -> None:
+    """Claim the scale of the display the fingerprint was recorded on
+    (identity-dpr-is-drawn), with a browser zoom folded into it undone. fpgen.yml
+    leaves the ratio unmapped, and a config that has one keeps it."""
+    drawn = (fingerprint.get('window') or {}).get('devicePixelRatio')
+    if ('window.devicePixelRatio' in config or not isinstance(drawn, (int, float))
+            or isinstance(drawn, bool) or drawn <= 0):
+        return
+    config['window.devicePixelRatio'] = drawn
+    if is_zoomed_ratio(drawn, target_os):
+        repair_device_pixel_ratio(config, target_os, target)
+
+
 def _check_window_chrome(config: Dict[str, Any], target_os: str) -> Optional[str]:
     inner = config.get('window.innerHeight')
     outer = config.get('window.outerHeight')
@@ -612,6 +632,20 @@ def _check_arch_agreement(config: Dict[str, Any], target_os: str) -> Optional[st
     return None
 
 
+def _check_firefox_version(config: Dict[str, Any], target_os: str) -> Optional[str]:
+    major = firefox_major()
+    claimed = re.search(r'Firefox/(\d+)', str(config.get('navigator.userAgent') or ''))
+    if major is None or not claimed or int(claimed[1]) == major:
+        return None
+    return f'the user agent claims Firefox {claimed[1]}, and the browser behaves as Firefox {major}'
+
+
+def _repair_firefox_version(config: Dict[str, Any], target_os: str) -> None:
+    config['navigator.userAgent'] = re.sub(
+        r'(Firefox/|rv:)\d+\.', rf'\g<1>{firefox_major()}.', config['navigator.userAgent']
+    )
+
+
 RULES: List[Rule] = [
     Rule('apple-silicon-cores', _check_apple_silicon_cores, _repair_apple_silicon_cores),
     Rule('gpu-matches-os', _check_gpu_matches_os, None),
@@ -624,6 +658,7 @@ RULES: List[Rule] = [
     Rule('screen-shape', _check_screen_shape, None),
     Rule('avail-bounds', _check_avail_bounds, _repair_avail_bounds),
     Rule('arch-agreement', _check_arch_agreement, None),
+    Rule('firefox-version', _check_firefox_version, _repair_firefox_version),
     Rule('cpu-matches-hardware', _check_cpu, _repair_cpu),
 ]
 

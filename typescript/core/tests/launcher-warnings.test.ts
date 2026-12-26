@@ -2,11 +2,23 @@
  * Twin of python/core/tests/test_launcher_warnings.py: a launcher's messages
  * are camoucore's shared ones in its title, then its own.
  */
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserNotInstalled } from "../src/exceptions.js";
 import { FallbackWarning, LauncherWarnings } from "../src/launcher/warnings.js";
 import { CHROMIUM, FIREFOX, Product } from "../src/product.js";
 import { recordWarnings } from "../src/warnings.js";
+
+/** The installed wrapper's version (wrapperVersion). */
+const state = vi.hoisted(() => ({ wrapper: null as string | null }));
+
+vi.mock("../src/launcher/pkgman.js", async (load) => ({
+	...(await load<typeof import("../src/launcher/pkgman.js")>()),
+	wrapperVersion: () => state.wrapper,
+}));
+
+beforeEach(() => {
+	state.wrapper = null;
+});
 
 const OWN = {
 	fallback:
@@ -74,9 +86,28 @@ describe.each(PRODUCTS)("$name", (product) => {
 		expect(message).toMatch(
 			/^Drawing fonts failed, so this identity uses no fonts instead\.\nReport it with:\n/,
 		);
-		expect(message).toContain(`    ${product.name}: 9.9.9 (npm)\n`);
+		expect(message).not.toContain(`    ${product.name}: `);
+		expect(message).toContain("    camoucore: 9.9.9 (npm)\n");
 		expect(message).toContain(`    browser: ${reported}\n`);
 		expect(message).toContain("    error: Error: fonts.json missing\n");
 		expect(message.endsWith("    identity: seed 1")).toBe(true);
+	});
+
+	// The launcher's line is the package the user installed, not camoucore (#63).
+	it("names the installed package and camoucore apart in a fallback", async () => {
+		state.wrapper = "0.5.11";
+		class Fallback extends FallbackWarning {
+			static override messages = messages(product);
+		}
+		const { warnings } = await recordWarnings(() =>
+			Fallback.warn(
+				"Drawing fonts",
+				"no fonts",
+				new Error("fonts.json missing"),
+			),
+		);
+		expect(warnings[0].message).toContain(
+			`    ${product.name}: 0.5.11 (npm)\n    camoucore: 9.9.9 (npm)\n`,
+		);
 	});
 });

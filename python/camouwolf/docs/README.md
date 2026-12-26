@@ -41,7 +41,7 @@ per machine, whichever launcher fetched them.
 
 | Requirement | Value |
 |---|---|
-| Python | 3.11 to 3.14 |
+| Python | 3.11 to 3.15 |
 | Playwright | below 1.63 (installed as a dependency) |
 
 ## Use
@@ -71,11 +71,11 @@ instance you own, and `launch_options(...)` returns the options for
 | `cpu` | `{"arch": "x86" \| "arm", "manufacturer": "intel" \| "amd" \| "apple" \| "qualcomm"}`, either key optional. Narrows the drawn machine: the GPU it comes with, the OS, and `userAgentData`'s architecture; a CPU no machine has with the GPU raises `ValueError`. The drawn CPU also sets `cpu:identity`, so Skia and Opus compute as that CPU does (0048); an x86 identity on an ARM host can only be the host's arithmetic and warns. |
 | `config` | Config keys set directly; they win over drawn values. An unknown key raises `UnknownProperty`, and an unknown `timezone` raises `InvalidPropertyType`. |
 | `locale` | The UI and `Intl` locale (`--lang`), `navigator.languages`, and the `Accept-Language` header. One locale claims Chrome's default list for it (`de-DE` is `de-DE, de, en-US, en`); a non-persistent context serves that default for the first of a longer list, as Chrome does off the record. The identity is drawn from a machine set up in that language where fpgen records one, so its voices and fonts follow it; with `geoip`, the place's language does the same. |
-| `geoip`, `proxy` | `geoip=True` (or an IP) sets the timezone, locale and geolocation from the exit IP. A SOCKS5 proxy's `username` and `password` go to the browser in its config, not on the command line. Without a proxy, the browser behaves as on an IPv4-only network unless this host's IPv6 address geolocates to the same place, so a site reached over IPv6 cannot see an address elsewhere. |
-| `headless` | `True` (Chromium headless), `False`, `"virtual"` (headed on Xvfb), `"virtual-gpu"` (headed on a headless Xorg bound to `gpu`; `require_gpu`). |
+| `geoip`, `proxy` | `geoip=True` (or an IP) sets the timezone, locale and geolocation from the exit IP. The geolocation permission stays at `prompt`, as in Chrome before a site asks; grant it with `permissions=["geolocation"]` on a context. A proxy's `username` and `password` go to the browser in its config, not on the command line or to Playwright, and the browser answers the proxy's challenge itself; Playwright would answer an HTTP proxy's by intercepting every request, which turns the cache off. A context's own proxy is still Playwright's to authenticate. Without a proxy, the browser behaves as on an IPv4-only network unless this host's IPv6 address geolocates to the same place, so a site reached over IPv6 cannot see an address elsewhere. |
+| `headless` | `True` (Chromium headless), `False`, `"virtual"` (headed on Xvfb), `"virtual-gpu"` (headed on a headless Xorg bound to `gpu`; `require_gpu`). On Linux, `True` renders WebGL and canvas on the host's GPU through EGL (`--use-angle=gl-egl`), as headed does, when one launch through it reads a hardware renderer (once per binary and environment); on a host without one it keeps SwiftShader, as headed does there. A caller's own `--use-angle=` or `--use-gl=` wins. `True` also gives the browser the identity's screen (`--screen-info`), so fullscreen and maximize fill it. |
 | `humanize` | `True`, or a dict of [myuri](https://pypi.org/project/myuri/) engines per channel, plus an integer `seed` and myuri's `settings` (the seed draws one person around them; `{"variation": 0}` plays them as given). Runs in the driver, as in Camoucat. |
 | `fonts`, `custom_fonts_only` | Extra font families to report installed; or only those. |
-| `addons`, `exclude_addons` | Unpacked extension directories; `DefaultAddons.UBO` is uBlock Origin Lite. Extensions run only with `persistent_context=True`: Chromium runs none in the incognito-like contexts of a non-persistent launch (the launch warns). |
+| `addons`, `exclude_addons` | Unpacked extension directories; `DefaultAddons.UBO` is uBlock Origin Lite, installed without the rules that add a `Permissions-Policy` header to every page (a page would read features such as idle-detection as `denied`, where Chrome answers `prompt`). Extensions run only with `persistent_context=True`: Chromium runs none in the incognito-like contexts of a non-persistent launch (the launch warns). |
 | `block_images`, `block_webrtc`, `block_webgl`, `enable_cache` | As named. `enable_cache` is on by default; `False` leaves the browser with no usable HTTP cache, which a page can see. `block_webrtc` keeps WebRTC to TCP through the proxy. Without it, a proxied launch's WebRTC looks like a machine's at the proxy's exit: UDP goes through a SOCKS5 proxy's relay and through no other proxy, and with `geoip` its address is the exit's. |
 | `instant_animations`, `show_cursor` | Finish every finite animation at once (a page reads the zero duration back, so it warns); show a ripple where automation clicks, in the overlay a page cannot read. |
 | `disable_coop`, `allow_addon_new_tab` | Ignore `Cross-Origin-Opener-Policy` (warns); let extensions open tabs and windows of their own, which they cannot by default. |
@@ -102,7 +102,9 @@ geolocation.
 
 `camouwolf.switches` audits the command line: automation markers
 (`--enable-automation`) and switches a page can measure (`--disable-web-security`)
-are dropped, and a switch that would contradict the identity (`--user-agent`,
+are dropped, Playwright's software WebGL fallback (`--enable-unsafe-swiftshader`)
+is kept only for an identity that claims a WebGL renderer (a person's Chrome on a
+host with no GPU has no WebGL), and a switch that would contradict the identity (`--user-agent`,
 `--lang`, `--window-size`, ...) raises, naming the option to use instead.
 `camouwolf.clienthints` derives the user agent and every `Sec-CH-UA-*` value
 from one identity and refuses a launch where they disagree.

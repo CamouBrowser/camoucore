@@ -272,6 +272,20 @@ class TestRules:
         }
         assert [v.rule for v in coherence.validate(config, "lin")] == ["arch-agreement"]
 
+    def test_the_user_agent_names_the_firefox_it_runs_on(self):
+        ua = "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0"
+        config = {"navigator.userAgent": ua}
+        assert coherence.validate(config, "lin") == []  # no build is known
+        with coherence.firefox_release("161"):
+            assert coherence.validate(config, "lin") == []
+        with coherence.firefox_release("159"):
+            assert [v.rule for v in coherence.validate(config, "lin")] == ["firefox-version"]
+            (violation,) = coherence.apply(config, "lin", {"navigator.userAgent"})
+            assert violation.kept == ("navigator.userAgent",)
+            assert config["navigator.userAgent"] == ua
+            assert coherence.apply(config, "lin") == []
+        assert config["navigator.userAgent"] == ua.replace("161", "159")
+
     def test_the_real_machines_pass(self):
         """The three machines captured on 2026-09-17, as themselves."""
         real = [

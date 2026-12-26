@@ -15,11 +15,14 @@ import {
 import {
 	AvailableVersion,
 	formatAssetDate,
+	installedPackageVersion,
 	parseSemver,
 	resolvedPlaywrightVersion,
 	resolvedPlaywrightVersionStr,
 	Version,
+	wrapperVersion,
 } from "../src/launcher/pkgman.js";
+import { FIREFOX, Product } from "../src/product.js";
 import {
 	API,
 	bind,
@@ -60,6 +63,20 @@ describe("Version", () => {
 		const version = resolvedPlaywrightVersion();
 		expect(version).not.toBeNull();
 		expect(resolvedPlaywrightVersionStr()).toBe(version?.join("."));
+	});
+});
+
+describe("wrapperVersion", () => {
+	// Any installed package stands in for the browser repository's wrapper.
+	it("is the first of the launcher's names installed as a package", () => {
+		const installed = installedPackageVersion("playwright-core");
+		expect(installed).not.toBeNull();
+		const alias = new Product("camoutestfox", "Camoutestfox", FIREFOX, [
+			"playwright-core",
+		]);
+		expect(wrapperVersion(alias)).toBe(installed);
+		const none = new Product("camoutestfox", "Camoutestfox", FIREFOX);
+		expect(wrapperVersion(none)).toBeNull();
 	});
 });
 
@@ -590,6 +607,38 @@ describe.each(ENGINES)("%s", (name, engine) => {
 				path.join(l.root, "browsers/official/156.0.1-beta.33"),
 			);
 			expect(l.pkgman.installedVerStr()).toBe("156.0.1-beta.33");
+		});
+
+		it("the paired build leaves active_version to the launcher that reads it", () => {
+			// An old install of the launcher that has no pin shares this folder
+			// and launches whatever active_version names (camoucore#101).
+			const theirs = "browsers/official/156.0.1-beta.33";
+			const paired = "browsers/official/157.0-beta.34";
+			setup({
+				pin: {
+					...PIN,
+					version: "157.0",
+					build: "beta.34",
+					tag: "v157.0-beta.34",
+				},
+				installed: ["156.0.1-beta.33", "157.0-beta.34"],
+				config: { active_version: theirs },
+			});
+			const mv = l.multiversion;
+			const active = () =>
+				mv
+					.listInstalled()
+					.filter((v) => v.isActive)
+					.map((v) => v.relativePath);
+			expect(mv.getActivePath()).toBe(path.join(l.root, paired));
+			mv.setActive(paired); // what an install does
+			expect(mv.loadConfig()).toEqual({ active_version: theirs });
+			// The CLI still shows the build a launch uses.
+			expect(active()).toEqual([paired]);
+			// Without a pin deciding, active_version does.
+			mv.saveConfig({ channel: "official/stable" });
+			mv.setActive(theirs);
+			expect(active()).toEqual([theirs]);
 		});
 
 		it("a newer build is not used when the paired one is missing", () => {

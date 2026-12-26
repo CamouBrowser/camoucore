@@ -28,7 +28,7 @@ nothing has to change at once:
 | `import camoufox`, `Camoufox`, `AsyncCamoufox` | `import camoucat`, `Camoucat`, `AsyncCamoucat` | The same modules and classes. |
 | the `camoufox` command | the `camoucat` command | The same CLI. |
 | `CAMOUFOX_*` environment variables | `CAMOUCAT_*` | Both are read; when both are set, `CAMOUCAT_*` wins. Messages name the new one. |
-| `~/.cache/camoufox` and `~/.config/camoufox` on Linux | `~/.cache/camoucat` and `~/.config/camoucat` | A folder under the old name keeps being used, so the browser is not downloaded again and your defaults file is still read. A new install, or a folder under the new name once it exists, uses the new one. |
+| `~/.cache/camoufox` and `~/.config/camoufox` on Linux | `~/.cache/camoucat` and `~/.config/camoucat` | A folder under the old name keeps being used, so the browser is not downloaded again and your defaults file is still read. A new install, or a folder under the new name once it exists, uses the new one; for the browser's folder, the new name's counts once it holds an install, since the browser creates a cache folder under it on its first run. |
 | Browser builds released as `camoufox-<version>-<build>-<os>.<arch>.zip`, holding `camoufox-bin`, `camoufox.exe` or `Camoufox.app` | `camoucat-<version>-<build>-<os>.<arch>.zip`, holding `camoucat-bin`, `camoucat.exe` or `Camoucat.app` | A build released under either name is found, installed and launched. |
 
 The browser's repository and its release tags stay where they are,
@@ -50,7 +50,7 @@ browser camoucore's CI tested it with.
 
 | Requirement | Value |
 |---|---|
-| Python | 3.11 to 3.14 |
+| Python | 3.11 to 3.15 |
 | Playwright | below 1.63 (installed as a dependency) |
 | `pro` extra | needed for [Camoucat Pro](#camoucat-pro) profiles and `camoucat fetch pro`: `pip install -U "camoucat[geoip,pro]"` |
 | `geoip` extra | needed for `geoip=`; downloads the [GeoIP All-in-One](https://github.com/daijro/geoip-all-in-one) database, refreshed once it is a week old (a failed refresh keeps the local copy, with a warning), into `~/.cache/camoucore/geoip` on Linux (camoucore's cache, shared by every launcher built on it) |
@@ -124,6 +124,31 @@ with Camoucat(persistent_context=True, user_data_dir="profiles/alice") as contex
 
 With `persistent_context=True` the context manager yields a `BrowserContext`,
 not a `Browser`.
+
+### Keep a login between runs
+
+Playwright's `storage_state` holds a context's cookies and `localStorage`. Save
+it once logged in, and give it to a context of a later launch:
+
+```python
+from pathlib import Path
+
+from camoucat.sync_api import Camoucat, NewContext
+
+state = Path("alice.json")
+with Camoucat(headless=True) as browser:
+    context = NewContext(browser, storage_state=state if state.exists() else None)
+    page = context.new_page()
+    page.goto("https://example.com")
+    # log in here if the page asks for it
+    context.storage_state(path=state)
+```
+
+`browser.new_context(storage_state=...)` takes it too, and so does a browser
+from `connect()`: a [remote server](#remote-server) cannot serve a persistent
+profile, but it can serve this. The file logs in whoever has it, so keep it as
+you would a password. Each launch draws a new identity, and a site that ties a
+session to its device may ask for the login again.
 
 ### One browser, many identities
 
@@ -202,7 +227,11 @@ come from the real OS, driver and GPU, whatever the identity claims.
   readback return random data, as in LibreWolf, Tor Browser and Mullvad
   Browser. Stock Firefox does not do this, so the launch prints a
   `LeakWarning`; the browser reads as a privacy-hardened Firefox rather than a
-  stock one.
+  stock one. The WebGL limits are the claimed GPU's as well, but this machine's
+  driver enforces its own: where the claim is higher (`MAX_TEXTURE_SIZE` 32768
+  on a driver that stops at 16384), an allocation at the claimed limit fails.
+  The gap is widest on a server without a GPU. An identity on the host's OS that
+  names no GPU has no such gap.
 
 `canvas_noise=True` turns the protection on for any OS (and draws a GPU),
 `canvas_noise=False` never.
@@ -211,6 +240,33 @@ WebGPU: `navigator.gpu` exists only where Firefox on the claimed device has it
 (Windows and Apple Silicon Macs). An identity that claims a GPU gets no
 adapter: `requestAdapter()` returns `null`, as Firefox does for a blocked or
 software GPU. A native identity keeps the browser's own WebGPU, untouched.
+
+### Reading a page's own variables
+
+`page.evaluate()` runs in an isolated world: it shares the page's DOM, but the
+page cannot see it, and it cannot see the variables the page's scripts set.
+`grecaptcha`, `turnstile`, `jQuery` and a site's own globals read as `undefined`
+or raise "is not defined", on a page where they loaded and work. Some built-ins
+read differently there too: a new iframe's `Intl` has no properties, and reading
+an audio buffer raises an error about Xrays. A page's own scripts get neither.
+
+To read what the page sees, launch with `main_world_eval=True` and start the
+script with `mw:`:
+
+```python
+from camoucat import Camoucat
+
+with Camoucat(headless=True, main_world_eval=True) as browser:
+    page = browser.new_page()
+    page.goto("https://www.google.com/recaptcha/api2/demo")
+    page.evaluate("typeof grecaptcha")     # "undefined"
+    page.evaluate("mw:typeof grecaptcha")  # "object"
+```
+
+The page can notice what an `mw:` script does, as it would its own code, so keep
+the rest isolated. An `mw:` script returns values, not handles. A fingerprint
+probe run through a plain `page.evaluate()` reports the isolated world, not what
+a site reads: load it as a page script or run it with `mw:`.
 
 ### Turn off ad blocking
 
@@ -226,6 +282,30 @@ with Camoucat(exclude_addons=["UBO"]) as browser:
     page.goto("https://example.com")
 ```
 
+### Change uBlock Origin's settings
+
+The bundled uBlock Origin starts from the settings in its own files. To change
+them, edit a copy and load it instead:
+
+1. Copy the `addons/UBO` folder of your browser build to a folder of your own. It
+   is under `browsers` in the folder `camoucat path` prints.
+2. Delete `camoucat-seed` from the copy. It holds the filters already compiled,
+   and uBlock Origin does not read edited lists while it is there.
+3. Edit the copy: `userSettingsDefault` in `js/background.js` holds the
+   settings, and `assets/ublock/filters.min.txt` takes your own filters.
+
+```python
+from camoucat.sync_api import Camoucat
+
+with Camoucat(exclude_addons=["UBO"], addons=["/path/to/my-ubo"]) as browser:
+    page = browser.new_page()
+    page.goto("https://example.com")
+```
+
+The copy compiles its lists on every new profile, so its filters start a few
+seconds after the browser. It does not follow browser updates. To block only a
+few requests, Playwright's `page.route()` is simpler.
+
 ### Headless modes
 
 | `headless=` | What runs | Notes |
@@ -234,6 +314,9 @@ with Camoucat(exclude_addons=["UBO"]) as browser:
 | `True` | Firefox headless | Draws on the GPU, as a window does. macOS and Windows pick it. On Linux it is the host's only GPU or the one it booted on, with or without a display; `gpu=` or `CAMOUCAT_GPU` names another, and `gpu="software"` turns it off. With no GPU it draws in software, and so it does, with a `LeakWarning`, on a host with several where none is the one it booted on and none is named. |
 | `"virtual"` (deprecated) | A headed browser on a private Xvfb display | Linux only, needs `Xvfb` and `setpriv` (util-linux). Handled by `Camoucat`, `AsyncCamoucat`, `NewBrowser` and `launch_server`. The display is 1x1 (1920x1080 for a Camoucat Pro `profile`) unless `CAMOUCAT_VIRTUAL_DISPLAY_SIZE` (e.g. `1920x1080x24`) says otherwise. Xvfb has no GPU: canvas and WebGL render in software. |
 | `"virtual-gpu"` (deprecated) | A headed browser on a private, headless Xorg server bound to one GPU | Linux only, needs Xorg and the card's driver. Canvas and WebGL render on the card. Handled like `"virtual"`. See [The GPU display](#the-gpu-display). |
+
+On macOS a window comes to the front once, when the browser starts, and its pages and clicks
+then leave the app you are in alone. `ignore_default_args=["-foreground"]` keeps it in the background from the start.
 
 The two virtual displays still work, and warn on a browser build whose own headless
 mode renders natively: there `True` draws on the host's GPU, if it has one, and needs no Xvfb or Xorg. Older
@@ -539,8 +622,8 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 | `canvas_noise` | `bool` | on for another OS or GPU | Random canvas and WebGL readback, as in LibreWolf. Warns. See [The canvas on another OS](#the-canvas-on-another-os). |
 | `camera` | `bool` | none | Draw an identity of a machine that has a webcam. Otherwise some have one and some have none, as real machines do. Grants no page the camera. |
 | `disable_coop` | `bool` | `False` | Turn off Cross-Origin-Opener-Policy so elements in cross-origin iframes (such as the Turnstile checkbox) can be clicked. Warns. |
-| `main_world_eval` | `bool` | `False` | Allow `page.evaluate("mw:...")` and `mw:` init scripts to run in the page's own world. |
-| `allow_addon_new_tab` | `bool` | `False` | Let addons open tabs. |
+| `main_world_eval` | `bool` | `False` | Allow `page.evaluate("mw:...")` and `mw:` init scripts to run in the page's own world. See [Reading a page's own variables](#reading-a-pages-own-variables). |
+| `allow_addon_new_tab` | `bool` | `False` | Let addons open tabs. Without it an addon's calls to do so fail: MetaMask cannot show its setup page, and Containerise, which swaps a tab for one in a container, closes the page. |
 | `enable_cache` | `bool` | `False` | Keep Firefox's page and request caches. Uses more memory. |
 | `pin_cpu_cores` | `bool` | `None` | Linux and Windows: pin the browser to as many cores as `navigator.hardwareConcurrency` claims, so a page timing parallel workers measures the same number. `None` pins where the OS can, `False` turns it off. The count is the identity's drawn one either way; macOS cannot pin, so a page there can measure the host's parallelism. Costs CPU and serializes concurrent launches. A pin the OS refuses (a restricted container) is a `LeakWarning`. |
 | `fingerprint` | fpgen fingerprint `dict` | drawn | Use this fpgen fingerprint instead of drawing one. Warns. |
@@ -563,7 +646,8 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 | `pool_profile` | `str` | none | Camoucat Pro's own pool warmer only. |
 
 `NewBrowser` and `AsyncNewBrowser` also take `persistent_context` and
-`from_options` (a dict from `launch_options()` to use as is).
+`from_options` (a dict from `launch_options()` to use as is; pass
+`pin_cpu_cores=False` to `NewBrowser()` too, which does the pinning).
 
 ## CLI
 
@@ -577,7 +661,7 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 | `active` | | Print the active build. A build that is chosen but not downloaded is marked `(not fetched)`. |
 | `list [installed\|all]` | `--path` | List installed builds, or every available one, as a tree. |
 | `remove [VERSION]` | `--select`, `-y/--yes` | Remove one build, pick one interactively, or (with no argument) the whole data directory. |
-| `version` | | Package versions (Camoucat, fpgen, Playwright), the active build and whether it is the latest in its channel, the GeoIP database, and storage paths and sizes. |
+| `version` | | Package versions (the `camoucat` package, camoucore, BrowserForge, Playwright), the active build and whether it is the latest in its channel, the GeoIP database, and storage paths and sizes. |
 | `path` | | Print the data directory (`~/.cache/camoucat` on Linux). |
 | `defaults` | | Write your own copy of the [defaults file](#defaults-file), unless you have one, and print its path. |
 | `test [URL]` | `--executable-path PATH` | Open a headed browser with the Playwright inspector. |

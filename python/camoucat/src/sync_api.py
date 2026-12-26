@@ -15,6 +15,7 @@ from . import _humanize_playwright, driver_defaults, page_camera, pro, telemetry
 from .defaults import with_defaults
 from .fingerprints import generate_context_fingerprint
 from .gpudisplay import GpuDisplay
+from .ip import launch_proxy_auth, proxy_auth_init_script
 from .utils import (
     attach_context_defaults,
     attach_socks5_auth,
@@ -170,6 +171,9 @@ def _launch(
             context = playwright.firefox.launch_persistent_context(
                 **persistent_context_options(from_options, no_viewport_default)
             )
+            auth = launch_proxy_auth(from_options)
+            if auth:
+                context.add_init_script(script=proxy_auth_init_script(auth))
             driver_defaults.mark(context)
             page_camera.mark(context, from_options, launch_config(from_options))
             if lease:

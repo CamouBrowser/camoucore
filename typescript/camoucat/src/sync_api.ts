@@ -30,6 +30,7 @@ import { ValueError } from "./exceptions.js";
 import { generateContextFingerprint } from "./fingerprints.js";
 import { GpuDisplay } from "./gpudisplay.js";
 import { normalize } from "./humanize.js";
+import { launchProxyAuth, proxyAuthInitScript } from "./ip.js";
 import { mark as markCamera } from "./page_camera.js";
 import {
 	attachLease,
@@ -252,6 +253,8 @@ async function launchWith(
 			userDataDir ?? "",
 			options,
 		);
+		const auth = launchProxyAuth(fromOptions);
+		if (auth) await context.addInitScript(proxyAuthInitScript(auth));
 		attachDriverDefaults(context);
 		markCamera(context, fromOptions, launchConfig(fromOptions));
 		if (lease) attachLease(lease, context, "close");
@@ -383,6 +386,9 @@ export async function NewContext(
 		...fp.context_options,
 		...contextOptions,
 	};
+	// Playwright refuses a scale without a viewport: such a page has the browser's.
+	if (opts.viewport === null && !("deviceScaleFactor" in contextOptions))
+		delete opts.deviceScaleFactor;
 	if (proxy) opts.proxy = proxy;
 	if (position) {
 		opts.geolocation = position;

@@ -56,19 +56,19 @@ export const UA_PLATFORM_TOKEN: Readonly<Record<OsKey, string>> = {
  *        and 19.0.0 was measured on build 26200. 16-18 have not been seen on a
  *        shipping build, so they are absent.
  *   mac: macOS Sonoma and Sequoia point releases.
- *   lin: the kernel version.
+ *   lin: empty. Chromium's GetPlatformVersion() reports no version on Linux.
  */
 export const PLATFORM_VERSIONS: Readonly<Record<OsKey, readonly string[]>> = {
 	win: ["10.0.0", "13.0.0", "14.0.0", "15.0.0", "19.0.0"],
 	mac: ["14.5.0", "14.6.1", "15.1.0", "15.2.0", "15.3.1"],
-	lin: ["6.8.0", "6.11.0", "6.12.0"],
+	lin: [""],
 };
 
 /** The version a generated identity claims when nothing names one. */
 export const DEFAULT_PLATFORM_VERSION: Readonly<Record<OsKey, string>> = {
 	win: "15.0.0",
 	mac: "15.3.1",
-	lin: "6.12.0",
+	lin: "",
 };
 
 const CHROME_VERSION = /Chrome\/\d+(\.\d+)*/g;
@@ -127,7 +127,7 @@ export function clientHintConfig(
 		"navigator.platform": NAV_PLATFORM[identity.os],
 		"userAgentData.platform": CH_PLATFORM[identity.os],
 		"userAgentData.platformVersion":
-			identity.platformVersion || DEFAULT_PLATFORM_VERSION[identity.os],
+			identity.platformVersion ?? DEFAULT_PLATFORM_VERSION[identity.os],
 		"userAgentData.architecture":
 			identity.arch || (identity.os === "mac" ? "arm" : "x86"),
 		"userAgentData.bitness": identity.bitness ?? "64",
@@ -190,7 +190,7 @@ export function assertCoherent(config: Record<string, any>): string[] {
 	const platformVersion = config["userAgentData.platformVersion"];
 	if (
 		osKey &&
-		pyTruthy(platformVersion) &&
+		platformVersion != null &&
 		!PLATFORM_VERSIONS[osKey].includes(platformVersion)
 	) {
 		problems.push(

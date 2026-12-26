@@ -64,7 +64,7 @@ async function report(
 	const fallbacks = caught.filter((w) => w.category === "FallbackWarning");
 	expect(fallbacks).toHaveLength(1);
 	const text = fallbacks[0].message;
-	for (const part of [REPORT, "camoucat:", "node:", "os:", "error:"]) {
+	for (const part of [REPORT, "camoucore:", "node:", "os:", "error:"]) {
 		expect(text).toContain(part);
 	}
 	return { result, text };

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Secrets, totp, UrlPattern } from "../../src/mcp/secrets.js";
 
@@ -135,6 +135,46 @@ describe("Secrets", () => {
 		expect(secrets.contains("nothing here")).toBe(false);
 	});
 
+	it("finds a value in any case alike when it checks, searches and redacts", () => {
+		const cased = new Secrets({ "example.com": { password: "kiwi-island" } });
+		// The Kelvin sign is a k, and a page cased in Turkish has İ for i and ı
+		// for I, which no case folding joins to i.
+		for (const form of [
+			"KIWI-ISLAND",
+			"\u212Aiwi-island",
+			"KİWİ-İSLAND",
+			"kıwı-ısland",
+		]) {
+			expect(cased.contains(`a ${form} b`), form).toBe(true);
+			expect(cased.textPattern()?.test(`a ${form} b`), form).toBe(true);
+			expect(cased.redact(`a ${form} b`), form).toBe("a <secret:password> b");
+		}
+		expect(cased.contains("kiwi-isle")).toBe(false);
+	});
+
+	it("keeps a typed code out of text until no verifier takes it", () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			const codes = new Secrets({
+				"example.com": { otp: { totp: "GEZDGNBVGY3TQOJQ" } },
+			});
+			// Typed in the step from 30 s to 60 s.
+			vi.setSystemTime(59_000);
+			const code = codes.valueFor("otp", "https://example.com/");
+			expect(code).toBe(totp("GEZDGNBVGY3TQOJQ", 59_000));
+			expect(codes.redact(`code ${code}`)).toBe("code <secret:otp>");
+			// Taken at most one step late, from 60 s to 90 s, and kept a step more.
+			vi.setSystemTime(119_999);
+			expect(codes.contains(code)).toBe(true);
+			vi.setSystemTime(120_000);
+			expect(codes.contains(code)).toBe(false);
+			expect(codes.textPattern()?.test(code)).toBe(false);
+			expect(codes.redact(`code ${code}`)).toBe(`code ${code}`);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("types a value under 4 characters but leaves it in page text", () => {
 		const short = new Secrets({
 			"dev.example.com": { username: "dev", password: "hunter22" },
@@ -147,6 +187,10 @@ describe("Secrets", () => {
 		);
 		expect(short.contains("a developer")).toBe(false);
 		expect(short.unredacted()).toEqual(["dev.example.com username"]);
+		// Nothing to find: no text holds a secret, rather than every text.
+		const onlyShort = new Secrets({ "dev.example.com": { username: "dev" } });
+		expect(onlyShort.textPattern()).toBeUndefined();
+		expect(onlyShort.contains("a developer")).toBe(false);
 	});
 
 	it("refuses a secret without a domain, an empty one, or a bad seed", () => {

@@ -27,12 +27,54 @@ export const page = {
 	slowNavigation: false,
 	/** The page's title, which a test can have echo a field. */
 	title: "A page",
+	/** The page's text, as Playwright's hasText searches it. */
+	text: "Go",
+	/** A placeholder and an image's alt text the page shows. */
+	placeholder: "Your name",
+	alt: "A cat",
+	/** What the page's text fields hold, password fields aside. */
+	fields: [],
+	/** What a screenshot of the page returns. */
+	image: Buffer.from("not really a png"),
+	/**
+	 * What happens to the page while a screenshot is taken, given a function
+	 * that navigates its main frame as the browser would. The screenshot waits
+	 * for what it returns.
+	 */
+	duringScreenshot: undefined,
+	/** How long a search of the page's text takes, in ms. */
+	textDelay: 0,
+	/**
+	 * A URL the main frame has committed to before its listeners have heard,
+	 * as a navigation off the allowed domains is until framenavigated.
+	 */
+	unannounced: undefined,
 	/**
 	 * A login form: the username field is ref `user`, the password field ref
 	 * `pass`, and the browser's dropdown fills `saved[n - 1]` on Enter after
 	 * n ArrowDowns, as Firefox's does with its rows in order.
 	 */
 	login: undefined,
+	/** The URLs of the tabs a profile opens with. */
+	restored: ["about:blank"],
+	/**
+	 * The navigation a click starts, as a link's: the browser begins it a
+	 * moment after the click returns, and `after` ms later (20 by default) it
+	 * commits to `to`, or, with `fails`, ends without a page.
+	 */
+	clickNavigates: undefined,
+	/**
+	 * The page's other frames: each with its URL, its box on the page (or none
+	 * for one that is not laid out), and the text it draws, in no field.
+	 */
+	childFrames: [],
+	/** Where humanize last put the pointer, in CSS px of the viewport. */
+	cursor: undefined,
+	/**
+	 * How long each key of a key-by-key entry takes, in ms, the field and the
+	 * pixels showing each as it goes in; at 0 the text goes in at once.
+	 */
+	keyMs: 0,
 };
 
 /** A login form with these saved logins and nothing typed. */
@@ -67,8 +109,7 @@ export const PRODUCT = {
 	engine: { name: "firefox" },
 };
 
-function fakePage() {
-	let url = "about:blank";
+function fakePage(url = "about:blank", context) {
 	let pending;
 	const listeners = {};
 	const passwordField = {
@@ -77,14 +118,80 @@ function fakePage() {
 			note({ action: "fill", selector: "password field", argument: value });
 			page.login.pass = value;
 		},
+		// A sign-in that asks for the password on its next page hides the field.
+		isVisible: async () => !page.login.passwordHidden,
+		click: async () => note({ action: "click", selector: "password field" }),
+		pressSequentially: async (value) => {
+			note({
+				action: "pressSequentially",
+				selector: "password field",
+				argument: value,
+			});
+			page.login.pass += value;
+		},
+		press: async (key) =>
+			note({ action: "press", selector: "password field", argument: key }),
 	};
+	const fieldsFor = (selector) => {
+		note({ action: "frameLocator", css: selector });
+		if (selector === "input[type=password]") {
+			return page.login ? [passwordField] : [];
+		}
+		if (selector === "input:not([type=password]), textarea") {
+			return page.fields.map((value) => ({ inputValue: async () => value }));
+		}
+		throw new Error(`the fake page has nothing for ${selector}`);
+	};
+	/** A query that finds what `finds` finds, and with or() what another does too. */
+	const query = (finds) => ({
+		count: async () => ((await finds()) ? 1 : 0),
+		or: (other) =>
+			query(async () => (await finds()) || (await other.count()) > 0),
+	});
 	const mainFrame = {
-		url: () => url,
-		locator: () => ({
-			all: async () => (page.login ? [passwordField] : []),
+		url: () => page.unannounced ?? url,
+		locator: (selector, options) => ({
+			all: async () => fieldsFor(selector),
+			elementHandles: async () =>
+				fieldsFor(selector).map((field) => ({
+					...field,
+					dispose: async () => {},
+				})),
+			// The page's text, searched as Playwright's hasText searches it.
+			...query(async () => {
+				if (selector !== ":root" || !options?.hasText) {
+					throw new Error(`the fake page cannot count ${selector}`);
+				}
+				note({ action: "textSearch", pattern: String(options.hasText) });
+				await new Promise((resolve) => setTimeout(resolve, page.textDelay));
+				return options.hasText.test(page.text);
+			}),
 		}),
+		getByPlaceholder: (pattern) =>
+			query(async () => pattern.test(page.placeholder)),
+		getByAltText: (pattern) => query(async () => pattern.test(page.alt)),
 		// No element is found by role here, so every action keeps its aria ref.
 		getByRole: () => ({ count: async () => 0 }),
+	};
+	const navigate = (target) => {
+		url = target;
+		for (const listener of listeners.framenavigated ?? []) listener(mainFrame);
+	};
+	/** The navigation the browser has begun, until it commits or ends. */
+	let navigating;
+	const startNavigation = ({ to, fails, after = 20 }) => {
+		navigating = new Promise((resolve) =>
+			setTimeout(() => {
+				navigating = undefined;
+				if (!fails) navigate(to);
+				resolve();
+			}, after),
+		);
+	};
+	/** A click, by ref or at a point, which starts page.clickNavigates. */
+	const clicked = () => {
+		const navigation = page.clickNavigates;
+		if (navigation) setTimeout(() => startNavigation(navigation), 10);
 	};
 	const field = { "aria-ref=user": "user", "aria-ref=pass": "pass" };
 	const locator = (selector) => {
@@ -94,6 +201,23 @@ function fakePage() {
 			note({ action, selector, argument });
 		};
 		return {
+			// As Playwright's: nothing looks at the page while a navigation is
+			// under way, and the wait gives up at its timeout.
+			waitFor: async ({ timeout }) => {
+				let timer;
+				const late = new Promise((_, reject) => {
+					timer = setTimeout(
+						() =>
+							reject(
+								new Error(`locator.waitFor: Timeout ${timeout}ms exceeded.`),
+							),
+						timeout,
+					);
+				});
+				await Promise.race([navigating, late]).finally(() =>
+					clearTimeout(timer),
+				);
+			},
 			// "missing" is a ref the page no longer holds; "gone" one it loses mid-action.
 			count: async () => (selector === "aria-ref=missing" ? 0 : 1),
 			fill: async (value) => {
@@ -121,9 +245,20 @@ function fakePage() {
 					login.open = true;
 				}
 			},
-			click: act("click"),
+			click: async (argument) => {
+				await act("click")(argument);
+				clicked();
+			},
 			hover: act("hover"),
-			pressSequentially: act("pressSequentially"),
+			pressSequentially: async (text) => {
+				await act("pressSequentially")(text);
+				if (page.login && field[selector]) page.login[field[selector]] += text;
+				for (let typed = 1; page.keyMs && typed <= text.length; typed++) {
+					page.fields = [text.slice(0, typed)];
+					page.image = Buffer.from(`${typed} keys in`);
+					await new Promise((resolve) => setTimeout(resolve, page.keyMs));
+				}
+			},
 			press: act("press"),
 			scrollIntoViewIfNeeded: act("scrollIntoViewIfNeeded"),
 			ariaSnapshot: async (options) => {
@@ -138,7 +273,7 @@ function fakePage() {
 			},
 		};
 	};
-	return {
+	const opened = {
 		goto: async (target) => {
 			note({ action: "goto", url: target });
 			if (page.slowNavigation) {
@@ -154,7 +289,7 @@ function fakePage() {
 			url = target;
 			return { status: () => 200 };
 		},
-		url: () => url,
+		url: () => page.unannounced ?? url,
 		title: async () => page.title,
 		ariaSnapshot: async (options) => {
 			note({ action: "ariaSnapshot", options });
@@ -178,8 +313,22 @@ function fakePage() {
 		}),
 		locator,
 		bringToFront: async () => note({ action: "bringToFront" }),
-		screenshot: async () => Buffer.from("not really a png"),
-		mouse: { wheel: async (x, y) => note({ action: "wheel", x, y }) },
+		screenshot: async (options) => {
+			note({ action: "screenshot", options });
+			await page.duringScreenshot?.(navigate);
+			return page.image;
+		},
+		// The only thing the server evaluates on a page: the viewport's size.
+		evaluate: async () => ({ width: 1280, height: 720 }),
+		mouse: {
+			wheel: async (x, y) => note({ action: "wheel", x, y }),
+			// Humanize moves the pointer to the point before it presses.
+			click: async (x, y) => {
+				note({ action: "mouseClick", x, y });
+				page.cursor = { x, y };
+				clicked();
+			},
+		},
 		keyboard: {
 			press: async (key) => {
 				note({ action: "key", key });
@@ -202,14 +351,41 @@ function fakePage() {
 			},
 		},
 		waitForTimeout: async () => {},
+		waitForLoadState: async (state) =>
+			note({ action: "waitForLoadState", state }),
 		goBack: async () => note({ action: "goBack" }),
 		on: (event, listener) => {
 			listeners[event] = [...(listeners[event] ?? []), listener];
 		},
+		off: (event, listener) => {
+			listeners[event] = (listeners[event] ?? []).filter(
+				(added) => added !== listener,
+			);
+		},
+		// Where humanize's attach keeps the page's myuri actions.
+		get [Symbol.for("camoucore.humanize-actions")]() {
+			return page.cursor && { cursor: page.cursor };
+		},
 		mainFrame: () => mainFrame,
-		context: () => ({ on: () => {} }),
-		frames: () => [mainFrame],
+		context: () => context?.() ?? { pages: () => [opened], on: () => {} },
+		frames: () => [
+			mainFrame,
+			...page.childFrames.map((child) => ({
+				url: () => child.url,
+				locator: (_selector, options) => ({
+					elementHandles: async () => [],
+					...query(async () => options?.hasText?.test(child.text ?? "")),
+				}),
+				getByPlaceholder: () => query(async () => false),
+				getByAltText: () => query(async () => false),
+				frameElement: async () => ({
+					boundingBox: async () => child.box,
+					dispose: async () => {},
+				}),
+			})),
+		],
 	};
+	return opened;
 }
 
 export async function NewBrowser(browserType, options) {
@@ -224,11 +400,11 @@ export async function NewBrowser(browserType, options) {
 		end();
 	};
 	// As Playwright does: a persistent launch is the profile's context, open
-	// with one tab, and it ends with "close" rather than "disconnected".
+	// with its tabs, and it ends with "close" rather than "disconnected".
 	if (options.persistent_context) {
-		const page = fakePage();
-		return {
-			pages: () => [page],
+		const pages = page.restored.map((url) => fakePage(url, () => context));
+		const context = {
+			pages: () => pages,
 			newPage: async () => fakePage(),
 			on: (event, listener) => {
 				if (event === "close") listeners.push(listener);
@@ -242,6 +418,7 @@ export async function NewBrowser(browserType, options) {
 			},
 			crash: end,
 		};
+		return context;
 	}
 	return {
 		newPage: async () => fakePage(),

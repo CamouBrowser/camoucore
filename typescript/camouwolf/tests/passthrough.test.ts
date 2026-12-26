@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ValueError } from "../src/exceptions.js";
+import { SOFTWARE_WEBGL_SWITCH } from "../src/switches.js";
 import { MODEL } from "./fpgen-setup.js";
 import {
 	BUNDLE_EXE,
@@ -50,6 +51,22 @@ describe.skipIf(!MODEL.ok)("passthrough", () => {
 		expect(launch.proxy).toEqual(PROXY);
 		expect(launch.args).toContain(utils.WEBRTC_BLOCK_SWITCH);
 		expect(utils.launchIsPassthrough(launch)).toBe(true);
+	});
+
+	it("keeps the software WebGL fallback only for a claimed renderer", async () => {
+		// Stock has no WebGL on a host without a GPU; a claimed renderer must have it.
+		const drawn = await utils.launchOptions({
+			...base(),
+			passthrough: false,
+			os: "linux",
+		});
+		expect(configOf(drawn)).toHaveProperty(["webGl:renderer"]);
+		expect(drawn.ignoreDefaultArgs).not.toContain(SOFTWARE_WEBGL_SWITCH);
+		const host = await utils.launchOptions({
+			...base(),
+			i_know_what_im_doing: true,
+		});
+		expect(host.ignoreDefaultArgs).toContain(SOFTWARE_WEBGL_SWITCH);
 	});
 
 	it("is not what a drawn launch is", async () => {

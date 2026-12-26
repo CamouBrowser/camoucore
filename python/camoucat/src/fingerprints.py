@@ -11,7 +11,7 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from camoucore.compact_json import dumps
 from ._warnings import WARNINGS_DATA, FallbackWarning, _warn_from_caller
-from .coherence import firefox_release, hardware_cpu, intel_mac_cores
+from .coherence import WINDOW_FRAME, claim_display_scale, firefox_release, hardware_cpu, intel_mac_cores
 from camoucore.ip import valid_ipv4, validate_ip
 from camoucore.launcher.fingerprints import (  # noqa: F401 -- part of this module's API
     MODERN_SCREEN_FLOOR,
@@ -995,9 +995,24 @@ def _renderer_bucket(renderer: str) -> str:
     return core.removeprefix('NVIDIA ')
 
 
+# What Firefox reports under privacy.resistFingerprinting. A Camoucat identity
+# presents none of RFP's other changes (UTC, rounded windows), so "Mozilla"
+# beside them names a browser that does not exist.
+RFP_RENDERER = 'Mozilla'
+
+
 def is_software_renderer(renderer: Optional[str]) -> bool:
     """Whether `renderer` is a software rasterizer rather than real hardware."""
     return bool(renderer) and any(name in renderer for name in _SOFTWARE_RENDERERS)
+
+
+def _is_usable_gpu(gpu: Any) -> bool:
+    """Whether a BrowserForge `gpu` value is a hardware GPU, not a software
+    rasterizer or Firefox's resistFingerprinting mask."""
+    if not isinstance(gpu, dict):
+        return False
+    renderer = gpu.get('renderer')
+    return bool(renderer) and not is_software_renderer(renderer) and renderer != RFP_RENDERER
 
 
 def gpu_screen_is_plausible(
@@ -1404,6 +1419,7 @@ def _context_fingerprint(
         _salt = identity_salt()
 
         os_name = platform_to_os(config.get('navigator.platform', ''))
+        claim_display_scale(config, fp, OS_KEYS[os_name])
 
         # fpgen.yml maps neither fonts nor voices
         if 'fonts' not in config:
@@ -1459,7 +1475,7 @@ def _context_fingerprint(
             'width': config.get('screen.width'),
             'height': config.get('screen.height'),
             'colorDepth': config.get('screen.colorDepth'),
-            'devicePixelRatio': None,
+            'devicePixelRatio': config.get('window.devicePixelRatio'),
         }
         webgl = {
             'unmaskedVendor': config.get('webGl:vendor'),
@@ -1515,11 +1531,13 @@ def _context_fingerprint(
     sw = screen.get('width')
     sh = screen.get('height')
     if sw and sh:
+        # The window is the viewport plus its frame, and has to fit the available screen.
+        frame_width, frame_height = WINDOW_FRAME[OS_KEYS[platform_to_os(config.get('navigator.platform', ''))]]
         context_options['viewport'] = {
-            'width': sw,
-            'height': max(sh - 28, 600),
+            'width': (config.get('screen.availWidth') or sw) - frame_width,
+            'height': (config.get('screen.availHeight') or sh) - frame_height,
         }
-    dpr = screen.get('devicePixelRatio')
+    dpr = config.get('window.devicePixelRatio') or screen.get('devicePixelRatio')
     if dpr:
         context_options['device_scale_factor'] = dpr
     tz = config.get('timezone')
@@ -1595,6 +1613,19 @@ def from_fpgen(fingerprint: Dict[str, Any], ff_version: Optional[str] = None) ->
     return camoucat_data
 
 
+def _is_gpu_condition_key(key: Any) -> bool:
+    return key in ('gpu', 'videoCard') or (
+        isinstance(key, str) and key.startswith(('gpu.', 'videoCard.'))
+    )
+
+
+def _has_gpu_condition(conditions: Dict[str, Any]) -> bool:
+    if any(_is_gpu_condition_key(key) for key in conditions):
+        return True
+    nested = conditions.get('conditions')
+    return isinstance(nested, dict) and any(_is_gpu_condition_key(key) for key in nested)
+
+
 def generate_fingerprint(
     window: Optional[Tuple[int, int]] = None,
     screen: Optional[Screen] = None,
@@ -1616,6 +1647,11 @@ def generate_fingerprint(
             raise ValueError(f'Unknown OS for fingerprint generation: {exc.args[0]!r}') from None
         # BrowserForge takes a list of alternatives.
         conditions['os'] = resolved[0] if len(resolved) == 1 else resolved
+    # Reject software rasterizers and the resistFingerprinting "Mozilla" mask
+    # by default, matching webgl.sample_webgl_for_screen(), unless the caller
+    # explicitly constrains the GPU node.
+    if not _has_gpu_condition(conditions):
+        conditions['gpu'] = _is_usable_gpu
     screen_conditions = screen.as_conditions() if screen is not None else {}
     try:
         fingerprint = _generator().generate(browser='Firefox', **conditions, **screen_conditions)
