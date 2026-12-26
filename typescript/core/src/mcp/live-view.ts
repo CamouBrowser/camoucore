@@ -9,9 +9,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import zlib from "node:zlib";
 
 /** A JPEG of the page, or why it cannot be shown. */
 export type LiveFrame = { jpeg: Buffer } | { hidden: string };
@@ -60,9 +58,17 @@ const POINTER_MS = 33;
  */
 const BUSY_SHARE = 0.25;
 
+/**
+ * How long a shutdown lets viewers take their last message. Then it cuts off
+ * what would hold it open, on Node 20 and 22 even a connection a browser
+ * opened ahead and never used.
+ */
+const CLOSE_MS = 1000;
+
 interface Watched {
 	source: Source;
-	viewers: Set<Viewer>;
+	/** Each viewer's event stream. */
+	viewers: Set<http.ServerResponse>;
 	/** Taking frames, and reading the pointer: each only while anyone watches. */
 	filming: boolean;
 	tracking: boolean;
@@ -80,64 +86,10 @@ interface Watched {
 	pointer?: string | undefined;
 }
 
-/** Whether a request's Accept-Encoding takes gzip, by name or `*`, with q above 0. */
-function takesGzip(request: http.IncomingMessage): boolean {
-	const weights = new Map(
-		(request.headers["accept-encoding"] ?? "").split(",").map((entry) => {
-			const [name = "", ...params] = entry.toLowerCase().split(";");
-			const q = params
-				.map((param) => param.trim())
-				.find((param) => param.startsWith("q="));
-			return [name.trim(), q === undefined ? 1 : Number(q.slice(2))];
-		}),
-	);
-	return (weights.get("gzip") ?? weights.get("*") ?? 0) > 0;
-}
-
-/** One viewer's event stream, gzipped when its browser takes that. */
-class Viewer {
-	private readonly out: Writable;
-	private readonly gzip?: zlib.Gzip;
-
-	constructor(request: http.IncomingMessage, response: http.ServerResponse) {
-		const gzip = takesGzip(request);
-		response.writeHead(200, {
-			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-store",
-			// The stream is the connection's last response, so a close lets it finish.
-			Connection: "close",
-			...(gzip ? { "Content-Encoding": "gzip" } : {}),
-		});
-		// Connected now, not at the first frame, which a hidden page may not send.
-		response.flushHeaders();
-		if (gzip) {
-			// The fastest level: a frame is a JPEG in base64, whose only slack is the base64.
-			this.gzip = zlib.createGzip({ level: 1 });
-			this.gzip.pipe(response);
-		}
-		this.out = this.gzip ?? response;
-	}
-
-	/** Still taking an earlier message. */
-	get behind(): boolean {
-		return this.out.writableNeedDrain;
-	}
-
-	send(message: string): void {
-		this.out.write(message);
-		// Each event reaches the viewer as it is sent, not when the buffer fills.
-		this.gzip?.flush();
-	}
-
-	end(message: string): void {
-		this.out.end(message);
-	}
-}
-
 export class LiveView {
 	private readonly sessions = new Map<string, Watched>();
 	private readonly hosts: Set<string>;
-	private readonly page: { plain: string; gzip: Buffer };
+	private readonly page: string;
 
 	private constructor(
 		private readonly server: http.Server,
@@ -147,8 +99,7 @@ export class LiveView {
 		const { port } = server.address() as AddressInfo;
 		// A page that rebinds its own host name to 127.0.0.1 still sends that name.
 		this.hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-		const plain = viewer(title);
-		this.page = { plain, gzip: zlib.gzipSync(plain) };
+		this.page = viewerPage(title);
 	}
 
 	/** Listens on 127.0.0.1, on a port the system picks. */
@@ -191,7 +142,7 @@ export class LiveView {
 		this.point(watched);
 		if (!watched.pointer) return;
 		for (const viewer of watched.viewers)
-			viewer.send("event: press\ndata:\n\n");
+			viewer.write("event: press\ndata:\n\n");
 	}
 
 	/** Tells every viewer of session `id` it has closed, and stops serving it. */
@@ -205,10 +156,16 @@ export class LiveView {
 		}
 	}
 
-	/** Ends every session's viewers, and closes once their streams have finished. */
+	/** Ends every session's viewers, and stops listening. */
 	async close(): Promise<void> {
 		for (const id of [...this.sessions.keys()]) this.end(id);
-		await new Promise((resolve) => this.server.close(resolve));
+		const closed = new Promise((resolve) => this.server.close(resolve));
+		const cutOff = setTimeout(
+			() => this.server.closeAllConnections(),
+			CLOSE_MS,
+		);
+		await closed;
+		clearTimeout(cutOff);
 	}
 
 	private serve(
@@ -230,7 +187,6 @@ export class LiveView {
 			return;
 		}
 		if (events === undefined) {
-			const gzip = takesGzip(request);
 			response
 				.writeHead(200, {
 					"Content-Type": "text/html; charset=utf-8",
@@ -240,18 +196,26 @@ export class LiveView {
 					"Content-Security-Policy":
 						"default-src 'none'; img-src data:; style-src 'unsafe-inline'; " +
 						"script-src 'unsafe-inline'; connect-src 'self'",
-					...(gzip ? { "Content-Encoding": "gzip" } : {}),
 				})
-				.end(gzip ? this.page.gzip : this.page.plain);
+				.end(this.page);
 			return;
 		}
-		const viewer = new Viewer(request, response);
-		watched.viewers.add(viewer);
-		request.on("close", () => watched.viewers.delete(viewer));
-		if (watched.url !== undefined) viewer.send(urlEvent(watched.url));
-		if (watched.frame) viewer.send(watched.frame);
-		if (watched.hidden) viewer.send(hiddenEvent(watched.hidden));
-		if (watched.pointer) viewer.send(pointerEvent(watched.pointer));
+		// Not compressed: it never leaves this machine, and compressing a frame
+		// takes far longer than sending it.
+		response.writeHead(200, {
+			"Content-Type": "text/event-stream",
+			"Cache-Control": "no-store",
+			// The stream is the connection's last response, so a close lets it finish.
+			Connection: "close",
+		});
+		// Connected now, not at the first frame, which a hidden page may not send.
+		response.flushHeaders();
+		watched.viewers.add(response);
+		response.on("close", () => watched.viewers.delete(response));
+		if (watched.url !== undefined) response.write(urlEvent(watched.url));
+		if (watched.frame) response.write(watched.frame);
+		if (watched.hidden) response.write(hiddenEvent(watched.hidden));
+		if (watched.pointer) response.write(pointerEvent(watched.pointer));
 		if (!watched.filming) void this.film(watched);
 		if (!watched.tracking) void this.track(watched);
 	}
@@ -290,21 +254,21 @@ export class LiveView {
 		if (url !== undefined && url !== watched.url) {
 			watched.url = url;
 			// Small, so never skipped: a viewer that missed it would name the last page.
-			for (const viewer of watched.viewers) viewer.send(urlEvent(url));
+			for (const viewer of watched.viewers) viewer.write(urlEvent(url));
 		}
 		if (frame && "jpeg" in frame) {
 			watched.hidden = undefined;
 			watched.frame = `event: frame\ndata: ${frame.jpeg.toString("base64")}\n\n`;
 			// A viewer still taking the last frame skips this one; the next replaces it.
 			for (const viewer of watched.viewers) {
-				if (!viewer.behind) viewer.send(watched.frame);
+				if (!viewer.writableNeedDrain) viewer.write(watched.frame);
 			}
 		} else if (frame && frame.hidden !== watched.hidden) {
 			// Told once, so never skipped: a viewer that missed it would keep the last frame.
 			watched.hidden = frame.hidden;
 			watched.frame = undefined;
 			for (const viewer of watched.viewers) {
-				viewer.send(hiddenEvent(frame.hidden));
+				viewer.write(hiddenEvent(frame.hidden));
 			}
 		}
 	}
@@ -330,7 +294,7 @@ export class LiveView {
 		if (pointer === (watched.pointer ?? "")) return;
 		watched.pointer = pointer;
 		// Small, so never skipped: a viewer that missed the last would show it elsewhere.
-		for (const viewer of watched.viewers) viewer.send(pointerEvent(pointer));
+		for (const viewer of watched.viewers) viewer.write(pointerEvent(pointer));
 	}
 }
 
@@ -350,7 +314,7 @@ function pointerEvent(pointer: string): string {
  * The viewer: the latest frame, fitted to the window at the page's own shape,
  * its URL, the agent's pointer and presses, and the session's state.
  */
-function viewer(title: string): string {
+function viewerPage(title: string): string {
 	return `<!doctype html>
 <html lang="en">
 <head>

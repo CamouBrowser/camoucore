@@ -268,8 +268,6 @@ left open says the session is closed.
 - **The checks run in the page's process**, so they take at most a quarter of
   the time: on a page that is slow to read, such as a long article with
   secrets configured, frames come less often instead.
-- **Gzipped** for a browser that takes it: a frame is a JPEG in base64, and
-  gzip takes the base64 back off.
 - **It is served on 127.0.0.1, on a port the system picks, under a random
   token.** It answers only the session's page and its `/events` stream; any
   other path, or a `Host` other than `127.0.0.1` or `localhost` on that port,

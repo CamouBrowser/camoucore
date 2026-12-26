@@ -1,6 +1,9 @@
 /** The tools over the protocol, in process, against a launcher with no browser. */
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -1055,29 +1058,9 @@ describe("camoucore-mcp tools", () => {
 		// A page that rebinds its own host name to 127.0.0.1 still sends that name.
 		expect(await statusAs(live_view, `attacker.example:${port}`)).toBe(404);
 		expect(await statusAs(live_view, `localhost:${port}`)).toBe(200);
-	});
-
-	it("sends the viewer and its stream gzipped to a browser that takes it", async () => {
-		const mcp = await connect({}, { liveView: true });
-		const { live_view } = (await mcp.tool("session_open")).json;
-		const viewer = await fetch(live_view, {
-			headers: { "Accept-Encoding": "gzip" },
-		});
-		expect(viewer.headers.get("content-encoding")).toBe("gzip");
-		expect(await viewer.text()).toContain("<title>Camoutest live view</title>");
-		const stream = await events(`${live_view}/events`);
-		expect(stream.headers.get("content-encoding")).toBe("gzip");
-		// Flushed with each event, not held until gzip's buffer fills.
-		expect(await stream.next()).toEqual(BLANK);
-		stream.close();
-		// Plain to one that does not take it, q=0 being a refusal.
-		for (const url of [live_view, `${live_view}/events`]) {
-			expect(await encodingFor(url, undefined)).toBeUndefined();
-			expect(await encodingFor(url, "gzip;q=0")).toBeUndefined();
-			expect(await encodingFor(url, "br, *;q=0")).toBeUndefined();
-			expect(await encodingFor(url, "deflate, gzip;q=0.5")).toBe("gzip");
-			expect(await encodingFor(url, "br, *")).toBe("gzip");
-		}
+		expect(await (await fetch(live_view)).text()).toContain(
+			"<title>Camoutest live view</title>",
+		);
 	});
 
 	it("takes frames only while watched, without an aria snapshot", async () => {
@@ -1294,6 +1277,31 @@ describe("camoucore-mcp tools", () => {
 		await closeAll?.();
 		await stream.until((event) => event.event === "closed");
 		await expect(stream.next()).rejects.toThrow("ended");
+	});
+
+	it("shuts down though a viewer stopped reading, or never asked for anything", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		// Frames far larger than the socket's buffers, which nothing compresses.
+		fake.page.duringScreenshot = () => {
+			fake.page.image = randomBytes(4 * 1024 * 1024);
+		};
+		const { close } = await pausedEvents(`${live_view}/events`);
+		// A connection a browser opens ahead of a request it may never make.
+		const spare = net.connect(Number(new URL(live_view).port), "127.0.0.1");
+		await once(spare, "connect");
+		spare.on("error", () => {});
+		await until(() => pageCalls("screenshot").length >= 4);
+		let down = false;
+		void closeAll?.().then(() => {
+			down = true;
+		});
+		try {
+			await until(() => down);
+		} finally {
+			close();
+			spare.destroy();
+		}
 	});
 
 	it("sends a frame only when the page changed, and the last one to a viewer that arrives", async () => {
@@ -1705,7 +1713,9 @@ function pausedEvents(
 	url: string,
 ): Promise<{ response: http.IncomingMessage; close(): void }> {
 	return new Promise((resolve, reject) => {
-		const request = http.get(url, (response) => {
+		// Asked for as a browser asks, whose streams may be sent some other way.
+		const headers = { "accept-encoding": "gzip, deflate, br, zstd" };
+		const request = http.get(url, { headers }, (response) => {
 			response.pause();
 			resolve({ response, close: () => request.destroy() });
 		});
@@ -1720,24 +1730,6 @@ async function until(done: () => boolean): Promise<void> {
 		if (Date.now() > deadline) throw new Error(`still not ${done}`);
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
-}
-
-/** The encoding a live view answers with to `accept`, an Accept-Encoding header. */
-function encodingFor(
-	url: string,
-	accept: string | undefined,
-): Promise<string | undefined> {
-	return new Promise((resolve, reject) => {
-		const request = http.get(
-			url,
-			{ headers: accept === undefined ? {} : { "accept-encoding": accept } },
-			(response) => {
-				resolve(response.headers["content-encoding"]);
-				request.destroy();
-			},
-		);
-		request.on("error", reject);
-	});
 }
 
 /** The status a live view answers with when the request names `host`. */

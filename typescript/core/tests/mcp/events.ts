@@ -5,8 +5,6 @@ export interface LiveEvent {
 }
 
 export interface EventStream {
-	/** The response's headers. */
-	headers: Headers;
 	/**
 	 * The next event, failing if none comes within `ms`, or with "ended" once
 	 * the server has ended the stream.
@@ -22,11 +20,7 @@ export interface EventStream {
 
 export async function events(url: string): Promise<EventStream> {
 	const abort = new AbortController();
-	// As a browser's EventSource asks: gzip if the server sends it.
-	const response = await fetch(url, {
-		signal: abort.signal,
-		headers: { "Accept-Encoding": "gzip" },
-	});
+	const response = await fetch(url, { signal: abort.signal });
 	if (response.status !== 200 || !response.body) {
 		throw new Error(`${url} answered ${response.status}`);
 	}
@@ -76,7 +70,6 @@ export async function events(url: string): Promise<EventStream> {
 	}
 
 	return {
-		headers: response.headers,
 		next,
 		async until(matches, ms = 10_000) {
 			const deadline = Date.now() + ms;
