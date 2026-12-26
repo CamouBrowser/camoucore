@@ -352,6 +352,13 @@ header {
 	overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .state { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+/* In a narrow panel the URL has the title's room: the tab names the page already. */
+@media (max-width: 480px) {
+	header { grid-template-columns: minmax(0, 1fr) auto; }
+	.title { display: none; }
+	#url { grid-column: 1; justify-self: start; max-width: 100%; }
+	.state { grid-column: 2; }
+}
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 body[data-state=live] .dot { background: var(--live); }
 body[data-state=hidden] .dot { background: var(--hidden); }
@@ -455,14 +462,15 @@ events.addEventListener("press", () => {
 	ring.addEventListener("animationend", () => ring.remove());
 	pointer.before(ring);
 });
-events.addEventListener("closed", () => {
+function closed() {
 	events.close();
 	show("closed", "Closed", "The session is closed.");
-});
+}
+events.addEventListener("closed", closed);
 events.addEventListener("error", () => {
-	if (events.readyState !== EventSource.CLOSED) {
-		show("waiting", "Reconnecting", "The server is not answering.");
-	}
+	// Refused, not cut off: the session ended while this page was reconnecting.
+	if (events.readyState === EventSource.CLOSED) closed();
+	else show("waiting", "Reconnecting", "The server is not answering.");
 });
 </script>
 </body>
