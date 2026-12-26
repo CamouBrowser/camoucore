@@ -17,11 +17,12 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { prerequisite } from "../prereq.js";
+import { events, type LiveEvent } from "./events.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LAUNCHER = process.env.CAMOUCORE_MCP_LAUNCHER ?? "";
 
-const PASSWORD = "correct-horse-battery";
+const PASSWORD = "correct-horse-battery-iris";
 
 /** The pages by path; `{other}` is this server's origin under another host name. */
 const PAGES: Record<string, string> = {
@@ -37,6 +38,35 @@ const PAGES: Record<string, string> = {
 <iframe src="{other}/frame"></iframe>
 <a href="{other}/">Elsewhere</a>`,
 	"/frame": `<!doctype html><label>Card password <input type="password"></label>`,
+	"/links": `<!doctype html><title>Links</title><h1>Links</h1><p>Done here? <a href="/">Back to the form</a></p>`,
+	// A widget as Turnstile's: a frame in a closed shadow root, whose button is
+	// in another. Firefox's snapshot reaches neither (Chromium's reaches both).
+	// A press tells the page.
+	"/widget": `<!doctype html><title>Widget</title><h1>Widget</h1><div id="host"></div>
+<script>
+const frame = document.createElement("iframe");
+frame.src = "/widget-frame";
+frame.style.cssText = "width: 300px; height: 65px; border: 0";
+document.getElementById("host").attachShadow({ mode: "closed" }).append(frame);
+addEventListener("message", (event) => { if (event.data === "pressed") document.title = "Pressed"; });
+</script>`,
+	"/widget-frame": `<!doctype html><body style="margin: 0"><div id="box"></div>
+<script>
+const root = document.getElementById("box").attachShadow({ mode: "closed" });
+root.innerHTML = '<button style="width: 300px; height: 65px">Verify</button>';
+root.querySelector("button").addEventListener("click", () => parent.postMessage("pressed", "*"));
+</script>`,
+	// The secret uppercased as a page under a Turkish identity does, i as İ.
+	"/turkish": `<!doctype html><meta charset="utf-8"><title>Kod</title><p>${PASSWORD.toLocaleUpperCase("tr")}</p>`,
+	// A secret in a plain field, then in the page's text once saved.
+	"/account": `<!doctype html><title>Account</title>
+<label>Recovery phrase <input id="phrase"></label>
+<button onclick="const field = document.getElementById('phrase'); document.querySelector('p').textContent = 'Saved ' + field.value; field.value = ''">Save</button>
+<button onclick="document.querySelector('p').textContent = 'Nothing saved'">Forget</button>
+<p>Nothing saved</p>`,
+	// A button whose name changes when clicked, so its next aria snapshot gives it a new ref.
+	"/toggle": `<!doctype html><title>Toggle</title>
+<button onclick="this.textContent = this.textContent === 'Show' ? 'Hide' : 'Show'">Show</button>`,
 	// A dashboard in a frame, drawn as React draws: a re-render swaps every node
 	// for an identical new one, and the bucket picker's list redraws its options
 	// whenever the pointer moves onto one, as Downshift-style lists do.
@@ -136,6 +166,7 @@ describe.runIf(
 					origin,
 					"--uploads",
 					uploads,
+					"--live-view",
 				],
 				env: process.env as Record<string, string>,
 				stderr: "inherit",
@@ -205,6 +236,157 @@ describe.runIf(
 		expect(await tool("session_close", { session_id })).toEqual({
 			closed: true,
 		});
+	});
+
+	it("answers a click with the page its link led to", async () => {
+		const { session_id } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}links` });
+		const { snapshot } = await tool("snapshot", { session_id });
+		expect(
+			await tool("click", {
+				session_id,
+				ref: refOf(snapshot, 'link "Back to the form"'),
+			}),
+		).toMatchObject({ url });
+		expect((await tool("snapshot", { session_id })).title).toBe("Form");
+		await tool("session_close", { session_id });
+	});
+
+	it("clicks a point inside a frame in a closed shadow root, as the snapshot lists it", async () => {
+		const { session_id } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}widget` });
+		const { frames } = await tool("snapshot", { session_id });
+		const widget = frames.find(
+			(frame: { url: string }) => frame.url === `${url}widget-frame`,
+		);
+		expect(widget.box.width).toBe(300);
+		await tool("click_at", {
+			session_id,
+			x: widget.box.x + widget.box.width / 2,
+			y: widget.box.y + widget.box.height / 2,
+		});
+		expect((await tool("snapshot", { session_id })).title).toBe("Pressed");
+		await tool("session_close", { session_id });
+	});
+
+	it("keeps the agent's refs when it shows the page as pixels", async () => {
+		const { session_id } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}toggle` });
+		const { snapshot } = await tool("snapshot", { session_id });
+		const toggle = refOf(snapshot, 'button "Show"');
+		await tool("click", { session_id, ref: toggle });
+		await tool("screenshot", { session_id });
+		await tool("click", { session_id, ref: toggle });
+		expect(
+			(await tool("snapshot", { session_id, find: "button" })).snapshot,
+		).toContain('button "Show"');
+		await tool("session_close", { session_id });
+	});
+
+	it("finds a secret the page cases as Turkish does", async () => {
+		const { session_id } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}turkish` });
+		expect(await refusal("screenshot", { session_id })).toContain(
+			"holds a secret",
+		);
+		await tool("session_close", { session_id });
+	});
+
+	it("shows the session live, and nothing while it holds a secret", async () => {
+		const { session_id, live_view } = await tool("session_open");
+		const viewer = await fetch(live_view);
+		expect(viewer.status).toBe(200);
+		await tool("navigate", { session_id, url: `${url}toggle` });
+		const toggle = refOf(
+			(await tool("snapshot", { session_id })).snapshot,
+			'button "Show"',
+		);
+
+		// Watched from here: the page is still, so a frame after the first is
+		// one the click changed.
+		const stream = await events(`${live_view}/events`);
+		const frame = (event: LiveEvent) => event.event === "frame";
+		const secret = (event: LiveEvent) =>
+			event.event === "hidden" && event.data.includes("holds a secret");
+		expect(await stream.next()).toEqual({ event: "url", data: `${url}toggle` });
+		const jpeg = Buffer.from((await stream.until(frame)).data, "base64");
+		expect(jpeg.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+		// Watching takes no aria snapshot, so a ref the page has renamed since
+		// the agent's snapshot still works once a frame of it has been checked.
+		await tool("click", { session_id, ref: toggle });
+		// The frame the click changed, and the humanized pointer, which moved
+		// and then pressed.
+		const seen: LiveEvent[] = [];
+		await stream.until((event) => {
+			seen.push(event);
+			return seen.some(frame) && seen.some(({ event }) => event === "press");
+		});
+		const moved = seen.findIndex(({ event }) => event === "pointer");
+		expect(seen[moved]?.data).toMatch(/^\d+(\.\d+)? \d+(\.\d+)?$/);
+		expect(seen.findIndex(({ event }) => event === "press")).toBeGreaterThan(
+			moved,
+		);
+		await tool("click", { session_id, ref: toggle });
+
+		await tool("navigate", { session_id, url: `${url}account` });
+		const { snapshot } = await tool("snapshot", { session_id });
+		// The account page's first frame: frames of the toggle may still be queued.
+		await stream.until(
+			(event) => event.event === "url" && event.data === `${url}account`,
+		);
+		await stream.until(frame);
+		// Nothing while it goes in, key by key, to a field that shows it: the
+		// field holds only part of it until the last key.
+		const typed = tool("type_secret", {
+			session_id,
+			ref: refOf(snapshot, 'textbox "Recovery phrase"'),
+			name: "password",
+		});
+		const typing: LiveEvent[] = [];
+		await stream.until((event) => {
+			typing.push(event);
+			return secret(event);
+		});
+		await typed;
+		expect(typing.filter(frame)).toEqual([]);
+		// Saved: out of the field and into the page's text.
+		await tool("click", { session_id, ref: refOf(snapshot, 'button "Save"') });
+		expect(await refusal("screenshot", { session_id })).toContain(
+			"holds a secret",
+		);
+		await tool("click", {
+			session_id,
+			ref: refOf(snapshot, 'button "Forget"'),
+		});
+		await stream.until(frame);
+
+		await tool("session_close", { session_id });
+		await stream.until((event) => event.event === "closed");
+		stream.close();
+	});
+
+	it("shows a login while its password goes in as dots, until the page shows it as text", async () => {
+		const { session_id, live_view } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}login` });
+		const { snapshot } = await tool("snapshot", { session_id });
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		await tool("type_secret", {
+			session_id,
+			ref: refOf(snapshot, 'textbox "Password"'),
+			name: "password",
+		});
+		await tool("click", { session_id, ref: refOf(snapshot, 'button "Show"') });
+		const seen: LiveEvent[] = [];
+		await stream.until((event) => {
+			seen.push(event);
+			return event.event === "hidden";
+		});
+		// A frame as it went in, and hidden only once the page echoed it.
+		expect(seen.filter((event) => event.event === "frame")).not.toEqual([]);
+		expect(seen.at(-1)?.data).toContain("holds a secret");
+		await tool("session_close", { session_id });
+		stream.close();
 	});
 
 	it("reads one part of the page, and acts on the refs it gives", async () => {
