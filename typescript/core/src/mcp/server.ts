@@ -27,12 +27,7 @@ import type {
 import { z } from "zod";
 
 import { cursorOf } from "../launcher/_humanize_playwright.js";
-import {
-	type Capture,
-	type LiveFrame,
-	LiveView,
-	type Sight,
-} from "./live-view.js";
+import { type Capture, LiveView, type Sight } from "./live-view.js";
 import {
 	anyOf,
 	MIN_LENGTH,
@@ -848,19 +843,21 @@ export function createServer(
 	function liveFrames(session: Session): Capture {
 		let last: Check | undefined;
 		let shown: Buffer | undefined;
-		const sight = (url: string, frame?: LiveFrame): Sight => ({
+		const read = async (page: Page): Promise<Check> => {
+			last = await check(session, page);
+			// Once it can be shown again, its first frame is sent, whatever it was.
+			if (last.hidden) shown = undefined;
+			return last;
+		};
+		const sight = ({ url, hidden }: Check, jpeg?: Buffer): Sight => ({
 			url: withoutPasswords(session, secrets.redact(url)),
-			frame,
+			frame: hidden ? { hidden } : jpeg && { jpeg },
 		});
 		return async () => {
 			const page = session.page;
-			const before = last?.page === page ? last : await check(session, page);
-			if (before.hidden) {
-				shown = undefined;
-				last = await check(session, page);
-				// Shown again: the next frame brings its URL.
-				return last.hidden ? sight(last.url, { hidden: last.hidden }) : {};
-			}
+			const before =
+				last?.page === page && !last.hidden ? last : await read(page);
+			if (before.hidden) return sight(before);
 			const navigated = navigations.get(page);
 			const image = await page.screenshot({
 				type: "jpeg",
@@ -868,30 +865,23 @@ export function createServer(
 				scale: "css",
 				timeout: 5000,
 			});
-			if (shown?.equals(image)) {
+			const same = shown?.equals(image);
+			if (
+				same &&
+				(navigations.get(page) !== navigated || page.url() === before.url)
+			) {
 				// No new pixels to check, but a password put in a field that does
 				// not show is learned, to hide it once the page shows it as text.
-				// A new URL is named only once the page is read: a password its
-				// script put there is then one the session knows to hide.
-				if (navigations.get(page) !== navigated || page.url() === before.url) {
-					await holdsPassword(session, page);
-					return {};
-				}
-				last = await check(session, page);
-				if (last.hidden) {
-					shown = undefined;
-					return sight(last.url, { hidden: last.hidden });
-				}
-				return sight(last.url);
+				await holdsPassword(session, page);
+				return {};
 			}
-			last = await check(session, page);
-			if (last.hidden) {
-				shown = undefined;
-				return sight(last.url, { hidden: last.hidden });
-			}
-			if (!unbroken(before, last)) return {};
+			// A new URL is named only once the page is read, even over the same
+			// pixels: a password its script put there is then one to hide.
+			const after = await read(page);
+			if (after.hidden || same) return sight(after);
+			if (!unbroken(before, after)) return {};
 			shown = image;
-			return sight(last.url, { jpeg: image });
+			return sight(after, image);
 		};
 	}
 
