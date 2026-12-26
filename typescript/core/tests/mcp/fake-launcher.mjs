@@ -33,6 +33,12 @@ export const page = {
 	 * n ArrowDowns, as Firefox's does with its rows in order.
 	 */
 	login: undefined,
+	/**
+	 * The navigation a click starts, as a link's: the browser begins it a
+	 * moment after the click returns, and `after` ms later (20 by default) it
+	 * commits to `to`, or, with `fails`, ends without a page.
+	 */
+	clickNavigates: undefined,
 };
 
 /** A login form with these saved logins and nothing typed. */
@@ -86,6 +92,23 @@ function fakePage() {
 		// No element is found by role here, so every action keeps its aria ref.
 		getByRole: () => ({ count: async () => 0 }),
 	};
+	const emit = (event, value) => {
+		for (const listener of listeners[event] ?? []) listener(value);
+	};
+	/** The navigation the browser has begun, until it commits or ends. */
+	let navigating;
+	const startNavigation = ({ to, fails, after = 20 }) => {
+		navigating = new Promise((resolve) =>
+			setTimeout(() => {
+				navigating = undefined;
+				if (!fails) {
+					url = to;
+					emit("framenavigated", mainFrame);
+				}
+				resolve();
+			}, after),
+		);
+	};
 	const field = { "aria-ref=user": "user", "aria-ref=pass": "pass" };
 	const locator = (selector) => {
 		const act = (action) => async (argument) => {
@@ -94,6 +117,23 @@ function fakePage() {
 			note({ action, selector, argument });
 		};
 		return {
+			// As Playwright's: nothing looks at the page while a navigation is
+			// under way, and the wait gives up at its timeout.
+			waitFor: async ({ timeout }) => {
+				let timer;
+				const late = new Promise((_, reject) => {
+					timer = setTimeout(
+						() =>
+							reject(
+								new Error(`locator.waitFor: Timeout ${timeout}ms exceeded.`),
+							),
+						timeout,
+					);
+				});
+				await Promise.race([navigating, late]).finally(() =>
+					clearTimeout(timer),
+				);
+			},
 			// "missing" is a ref the page no longer holds; "gone" one it loses mid-action.
 			count: async () => (selector === "aria-ref=missing" ? 0 : 1),
 			fill: async (value) => {
@@ -121,7 +161,11 @@ function fakePage() {
 					login.open = true;
 				}
 			},
-			click: act("click"),
+			click: async (argument) => {
+				await act("click")(argument);
+				const navigation = page.clickNavigates;
+				if (navigation) setTimeout(() => startNavigation(navigation), 10);
+			},
 			hover: act("hover"),
 			pressSequentially: act("pressSequentially"),
 			press: act("press"),
@@ -202,9 +246,16 @@ function fakePage() {
 			},
 		},
 		waitForTimeout: async () => {},
+		waitForLoadState: async (state) =>
+			note({ action: "waitForLoadState", state }),
 		goBack: async () => note({ action: "goBack" }),
 		on: (event, listener) => {
 			listeners[event] = [...(listeners[event] ?? []), listener];
+		},
+		off: (event, listener) => {
+			listeners[event] = (listeners[event] ?? []).filter(
+				(added) => added !== listener,
+			);
 		},
 		mainFrame: () => mainFrame,
 		context: () => ({ on: () => {} }),
