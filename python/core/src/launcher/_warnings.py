@@ -8,7 +8,6 @@ one dict, so a launcher looks every message up the same way.
 """
 
 import platform
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Callable, ClassVar, Dict, Optional
 
@@ -18,6 +17,7 @@ from .._warnings import _warn_from_caller
 from .._yaml import Loader
 from ..exceptions import BrowserNotInstalled
 from ..product import Product
+from .pkgman import installed_version, wrapper_version
 
 SHARED_MESSAGES: Path = Path(__file__).parent / 'warnings.yml'
 
@@ -52,12 +52,10 @@ class LauncherWarnings:
     def fallback(self, what: str, instead: str, error: Exception, identity: Optional[str] = None) -> str:
         """The FallbackWarning message: what failed, and a block of versions and
         the error for the user to paste into an issue."""
-        try:
-            library_version = version('camoucore')
-        except PackageNotFoundError:
-            library_version = 'source checkout'
+        wrapper = wrapper_version(self.product)
         lines = [
-            f'{self.product.name}: {library_version}',
+            *([f'{self.product.name}: {wrapper}'] if wrapper else []),
+            f'camoucore: {installed_version("camoucore") or "source checkout"}',
             f'browser: {self.browser_version()}',
             f'os: {platform.platform()}',
             f'python: {platform.python_version()}',

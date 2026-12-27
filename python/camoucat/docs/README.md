@@ -577,7 +577,7 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 | `active` | | Print the active build. A build that is chosen but not downloaded is marked `(not fetched)`. |
 | `list [installed\|all]` | `--path` | List installed builds, or every available one, as a tree. |
 | `remove [VERSION]` | `--select`, `-y/--yes` | Remove one build, pick one interactively, or (with no argument) the whole data directory. |
-| `version` | | Package versions (Camoucat, fpgen, Playwright), the active build and whether it is the latest in its channel, the GeoIP database, and storage paths and sizes. |
+| `version` | | Package versions (the `camoucat` package, camoucore, BrowserForge, Playwright), the active build and whether it is the latest in its channel, the GeoIP database, and storage paths and sizes. |
 | `path` | | Print the data directory (`~/.cache/camoucat` on Linux). |
 | `defaults` | | Write your own copy of the [defaults file](#defaults-file), unless you have one, and print its path. |
 | `test [URL]` | `--executable-path PATH` | Open a headed browser with the Playwright inspector. |

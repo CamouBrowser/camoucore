@@ -552,7 +552,7 @@ and `from_options` (an object from `launchOptions()` to use as is).
 | `active` | | Print the active build. A build that is chosen but not downloaded is marked `(not fetched)`. |
 | `list [installed\|all]` | `--path` | List installed builds, or every available one. |
 | `remove [version]` | `--select`, `-y/--yes` | Remove one build, pick one interactively, or (with no argument) everything. |
-| `version` | | Package versions, the active build, the GeoIP database, and storage paths and sizes. |
+| `version` | | Package versions (the `camoucat` package, camoucore, BrowserForge, Playwright), the active build, the GeoIP database, and storage paths and sizes. |
 | `path` | | Print the data directory (`~/.cache/camoucat` on Linux). |
 | `test [url]` | `--executable-path <path>` | Open a headed browser with the Playwright inspector. |
 | `server` | | Start a Playwright server and print its websocket endpoint. |

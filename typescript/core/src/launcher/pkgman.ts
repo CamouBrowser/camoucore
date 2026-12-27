@@ -161,6 +161,19 @@ export function installedPackageVersion(name: string): string | null {
 	}
 }
 
+/**
+ * The version of the package the launcher was installed with: the browser
+ * repository's wrapper (RELEASING.md, "The wrapper packages"), under the
+ * launcher's name or an alias. Null when camoucore is used on its own.
+ */
+export function wrapperVersion(product: Product): string | null {
+	for (const name of product.names) {
+		const version = installedPackageVersion(name);
+		if (version) return version;
+	}
+	return null;
+}
+
 /** The installed Playwright version, or null if it cannot be determined. */
 export function resolvedPlaywrightVersion(): number[] | null {
 	const raw = resolvedPlaywrightVersionRaw();
