@@ -28,6 +28,7 @@ dpr 2, "Apple M1, or similar" -- the machine is an M4, and Firefox generalises
 the renderer string itself).
 """
 
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -612,6 +613,20 @@ def _check_arch_agreement(config: Dict[str, Any], target_os: str) -> Optional[st
     return None
 
 
+def _check_firefox_version(config: Dict[str, Any], target_os: str) -> Optional[str]:
+    major = firefox_major()
+    claimed = re.search(r'Firefox/(\d+)', str(config.get('navigator.userAgent') or ''))
+    if major is None or not claimed or int(claimed[1]) == major:
+        return None
+    return f'the user agent claims Firefox {claimed[1]}, and the browser behaves as Firefox {major}'
+
+
+def _repair_firefox_version(config: Dict[str, Any], target_os: str) -> None:
+    config['navigator.userAgent'] = re.sub(
+        r'(Firefox/|rv:)\d+\.', rf'\g<1>{firefox_major()}.', config['navigator.userAgent']
+    )
+
+
 RULES: List[Rule] = [
     Rule('apple-silicon-cores', _check_apple_silicon_cores, _repair_apple_silicon_cores),
     Rule('gpu-matches-os', _check_gpu_matches_os, None),
@@ -624,6 +639,7 @@ RULES: List[Rule] = [
     Rule('screen-shape', _check_screen_shape, None),
     Rule('avail-bounds', _check_avail_bounds, _repair_avail_bounds),
     Rule('arch-agreement', _check_arch_agreement, None),
+    Rule('firefox-version', _check_firefox_version, _repair_firefox_version),
     Rule('cpu-matches-hardware', _check_cpu, _repair_cpu),
 ]
 
