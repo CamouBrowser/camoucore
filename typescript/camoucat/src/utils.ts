@@ -2685,6 +2685,12 @@ async function buildLaunchOptions(
 			? utilsDeps.getScreenCons(headless)
 			: null;
 
+	// The window.* keys the caller sized: their own, and on a caller's screen or
+	// window the ones window= gives the drawn fingerprint.
+	const callerWindowKeys = new Set(
+		[...callerKeys].filter((key) => key.startsWith("window.")),
+	);
+
 	if (hostHardware) {
 		// A host profile presents this machine: its platform, user agent, cores,
 		// screen, GPU and media devices are the browser's own, and none is drawn.
@@ -2700,6 +2706,11 @@ async function buildLaunchOptions(
 			window,
 			os: targetOsOption,
 		});
+		if (window && userSetScreenWindow) {
+			for (const box of ["outer", "inner"])
+				for (const axis of ["Width", "Height"])
+					callerWindowKeys.add(`window.${box}${axis}`);
+		}
 	}
 
 	if (!usedPreset && fingerprint != null) {
@@ -2862,9 +2873,21 @@ async function buildLaunchOptions(
 					Math.trunc(screenCons.maxHeight / fit)) as number,
 			);
 		}
+	}
+	if (!hostHardware) {
+		// The page reads the available screen and touch points baseline
+		// protection reports for the claimed OS, whatever the config says, so a
+		// caller's screen claims them too (daijro/camoucat#1131). Drawn window
+		// values are then fitted inside it; the caller's own are kept.
 		utilsDeps.followBaselineProtection(config, targetOs);
+		const callerWindow = Object.fromEntries(
+			[...callerWindowKeys]
+				.filter((key) => key in config)
+				.map((key) => [key, config[key]]),
+		);
 		utilsDeps.clampWindowDimensions(config);
-		utilsDeps.clampWindowPosition(config);
+		Object.assign(config, callerWindow);
+		if (!userSetScreenWindow) utilsDeps.clampWindowPosition(config);
 	}
 
 	// Deliberately NOT setting window.history.length: browser/settings/camoucat.cfg runs

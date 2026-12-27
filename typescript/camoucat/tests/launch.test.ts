@@ -1462,6 +1462,57 @@ describe.skipIf(!MODEL.ok)(
 			expect(config["screen.width"]).toBe(Math.round(1760 * drawn));
 		});
 
+		it.each([
+			["windows", 48],
+			["macos", 76],
+			["linux", 0],
+		])("a caller-set screen claims the avail the browser reports (%s)", async (target, taskbar) => {
+			const window = {
+				"window.outerWidth": 1900,
+				"window.outerHeight": 1070,
+				"window.innerWidth": 1900,
+				"window.innerHeight": 980,
+			};
+			const config = await launchConfig({
+				headless: true,
+				os: target,
+				config: {
+					"screen.width": 1920,
+					"screen.height": 1080,
+					"screen.availWidth": 1900,
+					"screen.availHeight": 1000,
+					...window,
+				},
+			});
+			expect(config["screen.availWidth"]).toBe(1920);
+			expect(config["screen.availHeight"]).toBe(1080 - taskbar);
+			expect(config).toMatchObject(window);
+		});
+
+		it("the window option is kept on a caller's screen", async () => {
+			// It reaches the config through the drawn fingerprint, not as a caller's key.
+			const config = await launchConfig({
+				headless: true,
+				os: "windows",
+				window: [1900, 1070],
+				config: { "screen.width": 1920, "screen.height": 1080 },
+			});
+			expect(config["screen.availHeight"]).toBe(1080 - 48);
+			expect(config["window.outerWidth"]).toBe(1900);
+			expect(config["window.outerHeight"]).toBe(1070);
+		});
+
+		it("a drawn window fits the caller's screen", async () => {
+			const config = await launchConfig({
+				headless: true,
+				os: "windows",
+				config: { "screen.width": 1280, "screen.height": 720 },
+			});
+			expect(config["screen.availHeight"]).toBe(720 - 48);
+			expect(config["window.outerWidth"]).toBeLessThanOrEqual(1280);
+			expect(config["window.outerHeight"]).toBeLessThanOrEqual(720 - 48);
+		});
+
 		it("a real display scale is the identity's", async () => {
 			// 1.25 is a scale Windows offers: the page reports it and renders at
 			// it, whatever this host's scale is (test_launch_geometry.py).
