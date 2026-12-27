@@ -127,7 +127,9 @@ launcher keeps its env vars, cache directory and `Product` name. A renamed
 launcher lists its old names in `Product.aliases` (camoucat: `camoufox`), and
 everything named after it still answers to them, the new name first:
 `Product.getenv`, `cache_dir`, `config_dir` and the build's binary and app
-bundle (`Pkgman.build_product`). Core code reads those through the Product,
+bundle (`Pkgman.build_product`). For `cache_dir`, a folder holding an install
+(`INSTALL_FLAG`) comes first, since the browser creates a cache folder under
+its own, new name. Core code reads those through the Product,
 never by spelling a name. `python/<alias>/src/` is the old name's package, its
 `__init__` calling `camoucore.launcher.alias` and its `__main__` the
 launcher's CLI; npm exports `camoucore/<alias>/*.js` from the launcher's

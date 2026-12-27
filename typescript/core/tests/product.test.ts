@@ -111,3 +111,34 @@ it.runIf(process.platform === "linux").each([
 		}
 	},
 );
+
+/**
+ * The browser, named after the launcher, creates its own cache folder under the
+ * new name on its first run. An install under the old name (marked by the
+ * versioned layout's flag) stays the install: switching to the browser's folder
+ * deleted it as pre-versioned data and downloaded the browser again.
+ */
+it.runIf(process.platform === "linux")(
+	"keeps an install when the browser creates its own cache folder",
+	() => {
+		const base = fs.mkdtempSync(path.join(os.tmpdir(), "camoucore-dirs-"));
+		const saved = process.env.XDG_CACHE_HOME;
+		process.env.XDG_CACHE_HOME = base;
+		try {
+			const old = path.join(base, "camoufox");
+			fs.mkdirSync(old);
+			fs.writeFileSync(path.join(old, ".0.5_FLAG"), "");
+			fs.mkdirSync(path.join(base, "camoucat", "startupCache"), {
+				recursive: true,
+			});
+			expect(CAT.cacheDir).toBe(old);
+			// An install under the new name wins once it is one.
+			fs.writeFileSync(path.join(base, "camoucat", ".0.5_FLAG"), "");
+			expect(CAT.cacheDir).toBe(path.join(base, "camoucat"));
+		} finally {
+			if (saved === undefined) delete process.env.XDG_CACHE_HOME;
+			else process.env.XDG_CACHE_HOME = saved;
+			fs.rmSync(base, { recursive: true, force: true });
+		}
+	},
+);
