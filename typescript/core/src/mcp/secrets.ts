@@ -113,12 +113,15 @@ export const MIN_LENGTH = 4;
 /**
  * `value` as a pattern matching it in any case under the i and u flags: by
  * Unicode's case folding, in which the Kelvin sign is a k, and with the İ and
- * ı of Turkish casing, which that folding does not join to i.
+ * ı of Turkish casing, which that folding does not join to i. Quotes and > are
+ * escaped for Playwright, which puts a pattern with the u flag into a selector
+ * as it is, where they would end the pattern.
  */
 function anyCase(value: string): string {
 	return value
 		.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-		.replace(/[iIİı]/g, "[iİı]");
+		.replace(/[iIİı]/g, "[iİı]")
+		.replace(/["'`>]/g, (c) => `\\x${c.charCodeAt(0).toString(16)}`);
 }
 
 /**

@@ -5,7 +5,17 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { Secrets, totp, UrlPattern } from "../../src/mcp/secrets.js";
+import { anyOf, Secrets, totp, UrlPattern } from "../../src/mcp/secrets.js";
+
+describe("anyOf", () => {
+	it("holds no quote or >, which would end the pattern in a selector", () => {
+		const value = `say "it's 5>>4\``;
+		const pattern = anyOf([value, "other"]) as RegExp;
+		expect(pattern.source).not.toMatch(/["'`>]/);
+		expect(pattern.test(`We ${value.toUpperCase()} here`)).toBe(true);
+		expect(pattern.test("say its 5>4")).toBe(false);
+	});
+});
 
 describe("UrlPattern", () => {
 	const matches = (pattern: string, url: string) =>

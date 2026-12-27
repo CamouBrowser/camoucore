@@ -504,7 +504,7 @@ describe.runIf(
 		const { session_id } = await tool("session_open");
 		await tool("navigate", { session_id, url: `${url}login` });
 		const login = await tool("snapshot", { session_id });
-		expect(login.secrets_here).toEqual(["password"]);
+		expect(login.secrets_here).toEqual(["password", "quoted"]);
 		let snapshot: string = login.snapshot;
 
 		// The iframe is another origin: the page's URL matches, its frame's does not.
