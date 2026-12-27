@@ -21,8 +21,8 @@ import rich_click as click
 
 from camoucore.compact_json import dumps
 from ..download import flatten_single_root, rprint, unzip, verify_sha256
-from .browser_pin import matches
 from ..product import INSTALL_FLAG
+from .browser_pin import matches
 
 if TYPE_CHECKING:
     from .pkgman import AvailableVersion, BrowserFetcher, Pkgman, Version

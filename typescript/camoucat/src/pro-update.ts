@@ -13,11 +13,7 @@ import * as path from "node:path";
 import type { Writable } from "node:stream";
 import { LIBRARY_VERSION } from "./__version__.js";
 import { UnsupportedArchitecture, UpdateRefused } from "./exceptions.js";
-import {
-	type InstalledVersion,
-	listInstalled,
-	setActive,
-} from "./multiversion.js";
+import { type InstalledVersion, listInstalled } from "./multiversion.js";
 import { ARCH_MAP, LOCAL_DATA, rprint } from "./paths.js";
 import {
 	AvailableVersion,
@@ -182,8 +178,8 @@ class ProFetcher extends CamoucatFetcher {
 }
 
 /**
- * Install the newest published release for this machine, or `version`, and
- * make it the active build.
+ * Install the newest published release for this machine, or `version`. The
+ * caller makes it the chosen build.
  *
  * `build` is the Pro build already active on this machine, if one is: its API
  * is the one asked. The answer is checked against that API's public keys
@@ -225,9 +221,7 @@ export async function fetchRelease(
 		);
 	}
 	await new ProFetcher(artifact, named[1], named[2]).install();
-	const installed = listInstalled().find(
+	return listInstalled().find(
 		(iv) => iv.repoName === REPO && iv.sha256 === artifact.sha256,
 	) as InstalledVersion;
-	setActive(installed.relativePath);
-	return installed;
 }

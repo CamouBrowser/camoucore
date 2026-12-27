@@ -80,13 +80,16 @@ def _fetch_pro(version: Optional[str]) -> None:
 
     try:
         pro.require_key("`camoucat fetch pro`")
-        pro_update.fetch(version, _active_pro_build())
+        installed = pro_update.fetch(version, _active_pro_build())
     except (ProError, ProNotLaunched, CorruptedDownload, ImportError, requests.RequestException) as error:
         _core.fail(str(error))
     config = load_config()
     config.pop("pinned_sha", None)
     config.pop("pinned", None)
+    # In one save: until the channel is chosen, a published launcher's pin decides
+    # what launches, and set_active() writes nothing.
     config["channel"] = PRO_CHANNEL
+    config["active_version"] = installed.relative_path
     if version:
         config["pinned"] = version
     save_config(config)
