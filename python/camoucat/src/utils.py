@@ -1108,6 +1108,9 @@ def new_context_options(
     # The identity's no_viewport is a default: a viewport the caller asks for wins.
     if context_kwargs.get('viewport') and 'no_viewport' not in context_kwargs:
         opts.pop('no_viewport', None)
+    # Playwright refuses a scale without a viewport: such a page has the browser's.
+    if opts.get('no_viewport') and 'device_scale_factor' not in context_kwargs:
+        opts.pop('device_scale_factor', None)
     if proxy:
         opts['proxy'] = proxy
     if geolocation:
@@ -2115,16 +2118,11 @@ def launch_options(
     # page reports one devicePixelRatio and matches another in
     # matchMedia('(resolution)').
     if not _used_preset and isinstance(fingerprint, dict) and not _user_set_screen_window:
-        drawn_dpr = (fingerprint.get('window') or {}).get('devicePixelRatio')
-        if ('window.devicePixelRatio' not in config and isinstance(drawn_dpr, (int, float))
-                and not isinstance(drawn_dpr, bool) and drawn_dpr > 0):
-            config['window.devicePixelRatio'] = drawn_dpr
-            if coherence.is_zoomed_ratio(drawn_dpr, target_os):
-                try:
-                    caller_scale = float(firefox_user_prefs.get('layout.css.devPixelsPerPx') or -1)
-                except (TypeError, ValueError):
-                    caller_scale = -1.0
-                coherence.repair_device_pixel_ratio(config, target_os, caller_scale if caller_scale > 0 else None)
+        try:
+            caller_scale = float(firefox_user_prefs.get('layout.css.devPixelsPerPx') or -1)
+        except (TypeError, ValueError):
+            caller_scale = -1.0
+        coherence.claim_display_scale(config, fingerprint, target_os, caller_scale if caller_scale > 0 else None)
 
     if leased and _HELD.lease is None:
         _choose_rendering(target_os, farm_gpu, pro_request, firefox_user_prefs, i_know_what_im_doing)
