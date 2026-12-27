@@ -37,7 +37,7 @@ import requests
 
 from . import pro
 from .exceptions import ProUnavailable, UnsupportedArchitecture, UpdateRefused
-from .multiversion import InstalledVersion, list_installed, set_active
+from .multiversion import InstalledVersion, list_installed
 from .product import PRODUCT
 from .pkgman import (
     ARCH_MAP,
@@ -320,7 +320,7 @@ class ProFetcher(CamoucatFetcher):
 
 def fetch(version: Optional[str] = None, build: Optional[pro.ProBuild] = None) -> InstalledVersion:
     """
-    Install the newest published release for this machine, or `version`, and make it the active build.
+    Install the newest published release for this machine, or `version`. The caller makes it the chosen build.
 
     `build` is the Pro build already active on this machine, if one is: its API is the one asked.
     The answer is checked against that API's public keys before anything is downloaded.
@@ -348,6 +348,4 @@ def fetch(version: Optional[str] = None, build: Optional[pro.ProBuild] = None) -
     if not _launcher_drives(artifact):
         raise UpdateRefused(_update_launcher(artifact))
     ProFetcher(artifact, *named.groups()).install()
-    installed = next(iv for iv in list_installed() if (iv.repo_name, iv.sha256) == (REPO, artifact["sha256"]))
-    set_active(installed.relative_path)
-    return installed
+    return next(iv for iv in list_installed() if (iv.repo_name, iv.sha256) == (REPO, artifact["sha256"]))
