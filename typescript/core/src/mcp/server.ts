@@ -903,10 +903,12 @@ export function createServer(
 			url: withoutPasswords(session, secrets.redact(url)),
 			frame: hidden ? { hidden } : jpeg && { jpeg },
 		});
-		return async () => {
+		return async (signal) => {
 			const page = session.page;
 			const before =
 				last?.page === page && !last.hidden ? last : await read(page);
+			// Given up while the page hung: once it answers, it owes no captures.
+			signal.throwIfAborted();
 			if (before.hidden) return sight(before);
 			const navigated = navigations.get(page);
 			const image = await page.screenshot({

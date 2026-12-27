@@ -106,6 +106,7 @@ describe("camoucore-mcp tools", () => {
 		fake.page.fields = [];
 		fake.page.image = Buffer.from("not really a png");
 		fake.page.duringScreenshot = undefined;
+		fake.page.duringRead = undefined;
 		fake.page.textDelay = 0;
 		fake.page.unannounced = undefined;
 		fake.page.cursor = undefined;
@@ -1547,6 +1548,106 @@ describe("camoucore-mcp tools", () => {
 		answer();
 		await stream.until((event) => event.event === "frame");
 		stream.close();
+	});
+
+	it("looks again after a look the page never answered, which takes no capture if it does", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const gate = () => {
+			let open = () => {};
+			const opened = new Promise<void>((resolve) => {
+				open = resolve;
+			});
+			return { opened, open };
+		};
+		// As a read of a tab that hangs, once the agent has turned to another.
+		const read = gate();
+		fake.page.duringRead = () => read.opened;
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "hidden");
+		// The next look's capture, held while the first look's read is answered.
+		const capture = gate();
+		fake.page.duringScreenshot = () => capture.opened;
+		fake.page.duringRead = undefined;
+		await until(() => pageCalls("screenshot").length === 1);
+		read.open();
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(pageCalls("screenshot")).toHaveLength(1);
+		capture.open();
+		await stream.until((event) => event.event === "frame");
+		stream.close();
+	});
+
+	it("shows a page soon after it answers again, however long it did not", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		// Two looks in a row that each end as Playwright's timeout ends them.
+		let ended = 0;
+		fake.page.duringScreenshot = async () => {
+			await new Promise((resolve) => setTimeout(resolve, 3000));
+			ended++;
+			throw new Error("page.screenshot: Timeout 3000ms exceeded.");
+		};
+		await until(() => ended === 2);
+		fake.page.duringScreenshot = undefined;
+		// At most the look under way, not a rest three times as long as one.
+		await stream.until((event) => event.event === "frame", 5000);
+		stream.close();
+	});
+
+	it("does not call a page that is slow to read one that does not answer", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		// Every frame new, so every one is read; the rests between them are long.
+		let changes = 0;
+		fake.page.duringScreenshot = () => {
+			fake.page.image = Buffer.from(`frame ${++changes}`);
+		};
+		fake.page.duringRead = () =>
+			new Promise((resolve) => setTimeout(resolve, 1500));
+		const stream = await events(`${live_view}/events`);
+		const seen: string[] = [];
+		await stream.until((event) => {
+			seen.push(event.event);
+			return seen.filter((name) => name === "frame").length === 3;
+		}, 20_000);
+		expect(seen).not.toContain("hidden");
+		stream.close();
+	});
+
+	it("sends a viewer that was behind the last frame once it reads again", async () => {
+		const mcp = await connect({}, { liveView: true });
+		const { live_view } = (await mcp.tool("session_open")).json;
+		// Frames far larger than the socket's buffers, to a viewer that reads none.
+		let changes = 0;
+		fake.page.duringScreenshot = () => {
+			fake.page.image = Buffer.alloc(4 * 1024 * 1024, ++changes);
+		};
+		const { response, close } = await pausedEvents(`${live_view}/events`);
+		await until(() => pageCalls("screenshot").length >= 4);
+		// Hidden, then shown again and still: its one frame comes while the
+		// viewer is behind.
+		showPassword();
+		const reads = () => pageCalls("frameLocator").length;
+		const hiddenFrom = reads();
+		await until(() => reads() >= hiddenFrom + 8);
+		fake.page.duringScreenshot = undefined;
+		fake.page.fields = [];
+		fake.page.image = Buffer.from("shown again");
+		const taken = pageCalls("screenshot").length;
+		await until(() => pageCalls("screenshot").length >= taken + 3);
+
+		let text = "";
+		response.on("data", (chunk) => {
+			text += chunk;
+		});
+		response.resume();
+		const last = `event: frame\ndata: ${Buffer.from("shown again").toString("base64")}\n\n`;
+		await until(() => text.endsWith(last));
+		expect(text).toContain("event: hidden");
+		close();
 	});
 
 	it("refuses a screenshot of a page that holds a secret, without an aria snapshot", async () => {

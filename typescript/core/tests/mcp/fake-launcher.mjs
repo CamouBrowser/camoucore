@@ -42,6 +42,8 @@ export const page = {
 	 * for what it returns.
 	 */
 	duringScreenshot: undefined,
+	/** What happens while the page's fields are read; the read waits for what it returns. */
+	duringRead: undefined,
 	/** How long a search of the page's text takes, in ms. */
 	textDelay: 0,
 	/**
@@ -142,11 +144,13 @@ function fakePage() {
 		url: () => page.unannounced ?? url,
 		locator: (selector, options) => ({
 			all: async () => fieldsFor(selector),
-			elementHandles: async () =>
-				fieldsFor(selector).map((field) => ({
+			elementHandles: async () => {
+				await page.duringRead?.();
+				return fieldsFor(selector).map((field) => ({
 					...field,
 					dispose: async () => {},
-				})),
+				}));
+			},
 			// The page's text, searched as Playwright's hasText searches it.
 			...query(async () => {
 				if (selector !== ":root" || !options?.hasText) {

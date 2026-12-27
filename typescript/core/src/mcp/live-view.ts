@@ -7,6 +7,7 @@
  * machine's own host names.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { once } from "node:events";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -25,8 +26,8 @@ export interface Sight {
 	frame?: LiveFrame | undefined;
 }
 
-/** Looks at a session's page. */
-export type Capture = () => Promise<Sight>;
+/** Looks at a session's page. Once `signal` aborts, nobody waits for the look. */
+export type Capture = (signal: AbortSignal) => Promise<Sight>;
 
 /** A point on the page, in the CSS pixels of its frames. */
 export interface Point {
@@ -59,8 +60,9 @@ const POINTER_MS = 33;
 const BUSY_SHARE = 0.25;
 
 /**
- * How long a page may give no look before its viewers are told: one that has
- * crashed or hangs would otherwise stay shown as live.
+ * How long a page may answer no look before its viewers are told, and the look
+ * under way is given up: one that has crashed or hangs would otherwise stay
+ * shown as live.
  */
 const STALL_MS = 5000;
 
@@ -75,6 +77,8 @@ interface Watched {
 	source: Source;
 	/** Each viewer's event stream. */
 	viewers: Set<http.ServerResponse>;
+	/** Those still taking an earlier frame when the last one was shown. */
+	behind: Set<http.ServerResponse>;
 	/** Taking frames, and reading the pointer: each only while anyone watches. */
 	filming: boolean;
 	tracking: boolean;
@@ -135,6 +139,7 @@ export class LiveView {
 		this.sessions.set(id, {
 			source,
 			viewers: new Set(),
+			behind: new Set(),
 			filming: false,
 			tracking: false,
 			ended: false,
@@ -217,7 +222,15 @@ export class LiveView {
 		// Connected now, not at the first frame, which a hidden page may not send.
 		response.flushHeaders();
 		watched.viewers.add(response);
-		response.on("close", () => watched.viewers.delete(response));
+		response.on("close", () => {
+			watched.viewers.delete(response);
+			watched.behind.delete(response);
+		});
+		// The page may not change again, so no later frame would make up for it.
+		response.on("drain", () => {
+			if (!watched.behind.delete(response) || watched.ended) return;
+			if (watched.frame) response.write(watched.frame);
+		});
 		if (watched.url !== undefined) response.write(urlEvent(watched.url));
 		if (watched.frame) response.write(watched.frame);
 		if (watched.hidden) response.write(hiddenEvent(watched.hidden));
@@ -240,29 +253,47 @@ export class LiveView {
 	private async film(watched: Watched): Promise<void> {
 		watched.filming = true;
 		let capture = watched.source.start();
-		const stalled = setTimeout(() => {
+		let look = new AbortController();
+		/** Runs from the start of the first look not answered until one is. */
+		let stalled: NodeJS.Timeout | undefined;
+		const giveUp = () => {
+			// It may never end: a read of a tab that hangs, with the agent on another.
+			look.abort();
+			if (watched.ended) return;
 			this.show(watched, { frame: { hidden: "The page is not answering." } });
 			// A new run, whose first frame is sent even if the page looks the same.
 			capture = watched.source.start();
-		}, STALL_MS);
+		};
 		let last = 0;
 		while (this.watching(watched)) {
 			const started = Date.now();
+			stalled ??= setInterval(giveUp, STALL_MS);
+			look = new AbortController();
 			// A capture fails while a navigation replaces the page; the next is of the new one.
-			const sight = await capture().catch(() => undefined);
+			const sight = await Promise.race([
+				capture(look.signal).catch(() => undefined),
+				once(look.signal, "abort").then(() => undefined),
+			]);
 			if (watched.ended) break;
+			let rest = FRAME_MS;
+			// Only an answer says how long a look takes: one the page did not
+			// answer would put off the look that shows it does again.
 			if (sight) {
-				stalled.refresh();
+				clearInterval(stalled);
+				stalled = undefined;
 				this.show(watched, sight);
+				const busy = Date.now() - started;
+				// By the quicker of the last two: one look alone may have been held up,
+				// by a page that blocked or a browser still starting.
+				rest = Math.max(
+					FRAME_MS - busy,
+					Math.min(busy, last) * (1 / BUSY_SHARE - 1),
+				);
+				last = busy;
 			}
-			const busy = Date.now() - started;
-			// By the quicker of the last two: one look alone may have been held up,
-			// by a page that blocked or a browser still starting.
-			const rest = Math.min(busy, last) * (1 / BUSY_SHARE - 1);
-			last = busy;
-			await sleep(Math.max(FRAME_MS - busy, rest));
+			await sleep(rest);
 		}
-		clearTimeout(stalled);
+		clearInterval(stalled);
 		watched.filming = false;
 		// The next run starts afresh: what a viewer then sees comes from it.
 		watched.frame = undefined;
@@ -279,9 +310,11 @@ export class LiveView {
 		if (frame && "jpeg" in frame) {
 			watched.hidden = undefined;
 			watched.frame = `event: frame\ndata: ${frame.jpeg.toString("base64")}\n\n`;
-			// A viewer still taking the last frame skips this one; the next replaces it.
+			// A viewer still taking an earlier frame skips this one, and gets the
+			// last there is once it has that.
 			for (const viewer of watched.viewers) {
-				if (!viewer.writableNeedDrain) viewer.write(watched.frame);
+				if (viewer.writableNeedDrain) watched.behind.add(viewer);
+				else viewer.write(watched.frame);
 			}
 		} else if (frame && frame.hidden !== watched.hidden) {
 			// Told once, so never skipped: a viewer that missed it would keep the last frame.

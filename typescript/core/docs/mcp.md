@@ -256,8 +256,8 @@ left open says the session is closed.
   the page shows it as text. Nothing is added to the page, and the agent's
   refs are untouched. A page is shown as it loads, before its fonts have
   arrived; with `--live-view`, `screenshot` does not wait for them either.
-  A page that gives no frame for five seconds, because it crashed or hangs, is
-  said not to be answering.
+  A page that does not respond for five seconds, because it crashed or hangs, is
+  said not to be answering; one that only stays the same is not.
 - **The page's URL above them**, as the tools show it, secrets and passwords
   hidden. It changes with the first frame of the new page, not before it.
 - **Nothing new while a secret or a password could be read off the page**

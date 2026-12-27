@@ -126,13 +126,16 @@ describe.runIf(
 	let url: string;
 	let client: Client;
 	let uploads: string;
-	/** Sends the font the site holds back. */
-	let sendFont = () => {};
+	/** The answer to the request for the font, which the site holds back, once it is made. */
+	let holdFont: (response: http.ServerResponse) => void;
+	const heldFont = new Promise<http.ServerResponse>((resolve) => {
+		holdFont = resolve;
+	});
 
 	beforeAll(async () => {
 		site = http.createServer((request, response) => {
 			if (request.url === "/held.woff2") {
-				sendFont = () => response.writeHead(404).end();
+				holdFont(response);
 				return;
 			}
 			const port = (site.address() as AddressInfo).port;
@@ -405,7 +408,7 @@ describe.runIf(
 		// Named with a frame of it, before the site sends the font.
 		await stream.until((event) => event.data === `${url}font`);
 		await stream.until((event) => event.event === "frame");
-		sendFont();
+		(await heldFont).writeHead(404).end();
 		await loaded;
 		await tool("session_close", { session_id });
 		stream.close();
