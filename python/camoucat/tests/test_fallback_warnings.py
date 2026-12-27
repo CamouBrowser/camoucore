@@ -30,7 +30,7 @@ def _preset():
 def _report(record):
     (warning,) = [w for w in record if w.category is FallbackWarning]
     text = str(warning.message)
-    assert "camoucat:" in text and "python:" in text and "os:" in text
+    assert "camoucore:" in text and "python:" in text and "os:" in text
     return text
 
 

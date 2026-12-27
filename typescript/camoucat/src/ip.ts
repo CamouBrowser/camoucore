@@ -70,6 +70,20 @@ export function proxyAuthEnv(auth: ProxyAuth): Record<string, string> {
 }
 
 /**
+ * The credentials proxyAuthEnv put in a launch's environment, or null.
+ *
+ * Playwright gives a persistent context the launch proxy as the context's
+ * own, and Juggler sends only a context's own credentials with it, so that
+ * context needs them in an init script as well.
+ */
+export function launchProxyAuth(launchOptions: {
+	env?: Record<string, string | undefined>;
+}): ProxyAuth | null {
+	const value = launchOptions.env?.[PROXY_AUTH_ENV];
+	return value ? JSON.parse(value) : null;
+}
+
+/**
  * The init script that hands a context's SOCKS5 credentials to Juggler.
  *
  * Juggler takes it out of the context's init scripts (TargetRegistry.js), so

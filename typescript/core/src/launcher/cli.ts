@@ -51,6 +51,7 @@ import {
 	type Pkgman,
 	type RepoConfig,
 	resolvedPlaywrightVersionRaw,
+	wrapperVersion,
 } from "./pkgman.js";
 
 // --------------------------------------------------------------------------
@@ -308,7 +309,7 @@ export function BrowserUpdate<T extends Constructor<BrowserFetcher>>(
 
 /** What a launcher's CLI needs from the launcher itself. */
 export interface CliHooks {
-	/** The launcher's package version, for `--version` and `version`. */
+	/** camoucore's version (LIBRARY_VERSION), for `version` and, without a wrapper, `--version`. */
 	libraryVersion: string;
 	/** The launcher's <Title>Update: BrowserUpdate(<Title>Fetcher). */
 	update: new (
@@ -1310,7 +1311,10 @@ export class Cli {
 		const hooks = this.hooks;
 		const program = new Command();
 		// The usage names the command as it was run: a launcher's alias runs its CLI.
-		program.name(invokedAs() ?? name).version(hooks.libraryVersion);
+		// --version is the package the user installed, camoucore's without a wrapper.
+		program
+			.name(invokedAs() ?? name)
+			.version(wrapperVersion(this.product) ?? hooks.libraryVersion);
 
 		program
 			.command("sync")
@@ -1551,7 +1555,8 @@ export class VersionInfo {
 
 	packages(): void {
 		this.header("Packages");
-		this.pkg(this.cli.product.title, this.cli.hooks.libraryVersion);
+		this.pkg(this.cli.product.title, wrapperVersion(this.cli.product));
+		this.pkg("camoucore", this.cli.hooks.libraryVersion);
 		this.pkg("BrowserForge", installedPackageVersion("browserforge-js"));
 		this.pkg("Playwright", resolvedPlaywrightVersionRaw());
 	}

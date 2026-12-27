@@ -166,9 +166,9 @@ class TestAnotherOs:
             warnings.simplefilter("always")
             launch(os="windows", i_know_what_im_doing=False)
 
-        assert any(
-            issubclass(w.category, LeakWarning) and "canvas_noise=False" in str(w.message) for w in caught
-        )
+        said = [str(w.message) for w in caught if issubclass(w.category, LeakWarning)]
+        # The claimed WebGL limits are not backed by the host either (camoucore#12).
+        assert any("canvas_noise=False" in text and "WebGL limits" in text for text in said)
 
     def test_it_can_be_turned_off(self):
         with on_host():

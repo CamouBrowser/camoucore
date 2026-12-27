@@ -164,3 +164,36 @@ describe("attachSocks5Auth", () => {
 		expect(scripts).toEqual([]);
 	});
 });
+
+describe("a persistent context", () => {
+	async function launchPersistent(fromOptions: Record<string, any>) {
+		const { NewBrowser } = await import("../src/sync_api.js");
+		const scripts: string[] = [];
+		const context = {
+			async addInitScript(script: string) {
+				scripts.push(script);
+			},
+		};
+		const launchPersistentContext = async () => context;
+		await NewBrowser({ launchPersistentContext } as any, {
+			from_options: fromOptions,
+			persistent_context: true,
+		});
+		return scripts;
+	}
+
+	// Playwright sets the launch proxy on the persistent context too, and that
+	// context's proxy is used without the launch-level credentials (camoucore#23).
+	it("gets the launch credentials in an init script", async () => {
+		const scripts = await launchPersistent({
+			proxy: { server: "socks5://127.0.0.1:1080" },
+			env: ip.proxyAuthEnv(AUTH),
+			headless: true,
+		});
+		expect(scripts.map(jugglerReads)).toEqual([AUTH]);
+	});
+
+	it("gets no script without SOCKS5 credentials", async () => {
+		expect(await launchPersistent({ headless: true })).toEqual([]);
+	});
+});

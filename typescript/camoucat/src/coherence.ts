@@ -71,6 +71,14 @@ export const MAX_PLAUSIBLE_TOUCH_POINTS = 10;
 export const BROWSER_CHROME_HEIGHT = 86;
 
 /**
+ * What the browser adds around the page for the claimed OS, [width, height] in
+ * CSS pixels: outer less inner of a context's window, measured in 159.0. Windows
+ * and GNOME draw a frame around a window that is not maximized.
+ */
+export const WINDOW_FRAME: Readonly<Record<string, readonly [number, number]>> =
+	{ win: [16, 92], mac: [0, 86], lin: [52, 137] };
+
+/**
  * GPU strings that are not possible on macOS: Firefox 152 has no ANGLE on a
  * Mac. "Intel(R) HD Graphics 400" and "Radeon R9 200 Series" are the buckets
  * an Intel Mac's UHD 630 and Radeon Pro 5300M report.
@@ -387,6 +395,29 @@ export function repairDevicePixelRatio(
 	}
 }
 
+/**
+ * Claim the scale of the display the fingerprint was recorded on
+ * (identity-dpr-is-drawn), with a browser zoom folded into it undone. fpgen.yml
+ * leaves the ratio unmapped, and a config that has one keeps it.
+ */
+export function claimDisplayScale(
+	config: Config,
+	fingerprint: Record<string, any>,
+	targetOs: string,
+	target?: number,
+): void {
+	const drawn = fingerprint.window?.devicePixelRatio;
+	if (
+		"window.devicePixelRatio" in config ||
+		typeof drawn !== "number" ||
+		!(drawn > 0)
+	)
+		return;
+	config["window.devicePixelRatio"] = drawn;
+	if (isZoomedRatio(drawn, targetOs))
+		repairDevicePixelRatio(config, targetOs, target);
+}
+
 function checkWindowChrome(config: Config, _targetOs: string): string | null {
 	const inner = config["window.innerHeight"];
 	const outer = config["window.outerHeight"];
@@ -418,6 +449,24 @@ function repairWindowChrome(config: Config, _targetOs: string): void {
 	config["window.innerHeight"] = Math.max(
 		num(outer) - BROWSER_CHROME_HEIGHT,
 		1,
+	);
+}
+
+function checkFirefoxVersion(config: Config, _targetOs: string): string | null {
+	const major = firefoxMajor();
+	const claimed = /Firefox\/(\d+)/.exec(
+		pyTruthy(config["navigator.userAgent"])
+			? pyStr(config["navigator.userAgent"])
+			: "",
+	);
+	if (major === null || !claimed || Number(claimed[1]) === major) return null;
+	return `the user agent claims Firefox ${claimed[1]}, and the browser behaves as Firefox ${major}`;
+}
+
+function repairFirefoxVersion(config: Config, _targetOs: string): void {
+	config["navigator.userAgent"] = config["navigator.userAgent"].replace(
+		/(Firefox\/|rv:)\d+\./g,
+		`$1${firefoxMajor()}.`,
 	);
 }
 
@@ -735,6 +784,11 @@ export const RULES: readonly Rule[] = [
 	{ name: "screen-shape", check: checkScreenShape, repair: null },
 	{ name: "avail-bounds", check: checkAvailBounds, repair: repairAvailBounds },
 	{ name: "arch-agreement", check: checkArchAgreement, repair: null },
+	{
+		name: "firefox-version",
+		check: checkFirefoxVersion,
+		repair: repairFirefoxVersion,
+	},
 	{ name: "cpu-matches-hardware", check: checkCpu, repair: repairCpu },
 ];
 

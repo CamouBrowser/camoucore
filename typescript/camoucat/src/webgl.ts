@@ -20,6 +20,7 @@ import {
 	FPGEN_OS,
 	gpuScreenIsPlausible,
 	isSoftwareRenderer,
+	RFP_RENDERER,
 } from "./fingerprints.js";
 import {
 	comparePyStr,
@@ -98,10 +99,6 @@ const TEXTURE_MIRROR_CLAMP_TO_EDGE = "EXT_texture_mirror_clamp_to_edge";
 // fpgen recorded the drivers' own limit, up to 4 GiB.
 const MAX_UNIFORM_BLOCK_SIZE = "35376";
 const MAX_UNIFORM_BLOCK_SIZE_CAP = 64 * 1024;
-
-// What Firefox reports under privacy.resistFingerprinting, which a Camoucat
-// identity otherwise does not present.
-const RFP_RENDERER = "Mozilla";
 
 function filteredExtensions(targetOs: string): ReadonlySet<string> {
 	if (targetOs === "win") return NEVER_EXPOSED_EXTENSIONS;

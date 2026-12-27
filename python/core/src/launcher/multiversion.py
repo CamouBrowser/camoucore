@@ -21,6 +21,7 @@ import rich_click as click
 
 from camoucore.compact_json import dumps
 from ..download import flatten_single_root, rprint, unzip, verify_sha256
+from ..product import INSTALL_FLAG
 
 if TYPE_CHECKING:
     from .pkgman import AvailableVersion, BrowserFetcher, Pkgman, Version
@@ -175,7 +176,7 @@ class Multiversion:
     @property
     def compat_flag(self) -> Path:
         """Marks an install directory written in the versioned layout."""
-        return self.install_dir / ".0.5_FLAG"
+        return self.install_dir / INSTALL_FLAG
 
     def remove_incompatible_data(self) -> None:
         """Delete a cache directory written before the versioned layout (no compat flag)."""

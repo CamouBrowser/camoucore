@@ -15,6 +15,11 @@ from platformdirs import user_cache_dir, user_config_dir
 
 from ._warnings import register_internal
 
+# The file a launcher writes into its install directory once it holds builds in
+# the versioned layout (Multiversion.compat_flag). It tells an install apart
+# from a folder of the same name the browser creates for its own cache.
+INSTALL_FLAG = '.0.5_FLAG'
+
 
 @dataclass(frozen=True)
 class Engine:
@@ -84,19 +89,27 @@ class Product:
         is named after (its binary, its app bundle)."""
         return tuple(replace(self, name=alias, title=alias.title(), aliases=()) for alias in self.aliases)
 
-    def _user_dir(self, base: Callable[[str], str]) -> Path:
+    def _user_dir(self, base: Callable[[str], str], marker: Optional[str] = None) -> Path:
         """The launcher's folder under `base`: its own name's, unless that does
         not exist and an alias's does, so an install made before a rename is
-        still found and used."""
-        for name in self.names:
-            if Path(base(name)).exists():
-                return Path(base(name))
-        return Path(base(self.name))
+        still found and used. With `marker`, a folder holding that file wins
+        first: an existing folder without it may not be the launcher's."""
+        folders = [Path(base(name)) for name in self.names]
+        if marker:
+            for folder in folders:
+                if (folder / marker).exists():
+                    return folder
+        for folder in folders:
+            if folder.exists():
+                return folder
+        return folders[0]
 
     @property
     def cache_dir(self) -> Path:
-        """Where the browser is installed (_user_dir)."""
-        return self._user_dir(user_cache_dir)
+        """Where the browser is installed (_user_dir). The browser, named after
+        the launcher, creates a cache folder under the new name on its first
+        run, so the folder holding an install (INSTALL_FLAG) wins over it."""
+        return self._user_dir(user_cache_dir, INSTALL_FLAG)
 
     @property
     def config_dir(self) -> Path:

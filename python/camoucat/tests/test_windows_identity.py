@@ -120,6 +120,15 @@ def test_wheel_override_follows_the_identity(launch, ua, enabled):
     assert prefs["mousewheel.system_scroll_override.enabled"] is enabled
 
 
+@pytest.mark.parametrize("host_os", ["lin", "win", "mac"])
+@pytest.mark.parametrize("ua, enabled", [(WIN_UA, False), (LIN_UA, False), (MAC_UA, True)])
+def test_osx_font_smoothing_follows_the_identity(launch, monkeypatch, host_os, ua, enabled):
+    # daijro/camoucat#1301
+    monkeypatch.setattr(utils, "_host_os_key", lambda: host_os)
+    _, prefs = launch(ua)
+    assert prefs["layout.css.osx-font-smoothing.enabled"] is enabled
+
+
 # Scrollbars are drawn by the host build's theme: GTK's are 12 px where stock
 # Windows measures 17 (classic, ui.useOverlayScrollbars 0), so a Windows 10
 # identity on a Linux host showed a 12 px gutter.
