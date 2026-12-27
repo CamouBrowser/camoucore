@@ -1574,7 +1574,8 @@ def draw_identity(
     )
     if identity_cpu:
         config.setdefault('cpu:identity', identity_cpu)
-    if config.get('cpu:identity') in ('intel', 'amd') and platform.machine().lower() in ('arm64', 'aarch64'):
+    # The architecture, not cpu:identity: that is unset where any x86 maker fits.
+    if config.get('userAgentData.architecture') == 'x86' and platform.machine().lower() in ('arm64', 'aarch64'):
         LeakWarning.warn(WARNINGS_DATA['x86_identity_on_arm'], i_know_what_im_doing)
 
     validate_config(config, path=browser_binary)

@@ -18,6 +18,7 @@ there.
 
 from __future__ import annotations
 
+import http.client
 import io
 import os
 import re
@@ -25,6 +26,7 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 from pathlib import Path, PurePosixPath
 
@@ -75,6 +77,21 @@ def extract(data: bytes, dest: Path) -> None:
         raise RuntimeError(f"the camoucore tarball has no browser-ci/src/{PACKAGE}/")
 
 
+def download(url: str) -> bytes:
+    """GET a URL. Every job starts here, so a busy or unreachable GitHub is asked again."""
+    for wait in (5, 10, 20, 40, None):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as resp:  # noqa: S310 - a fixed GitHub URL
+                return resp.read()
+        except (OSError, http.client.HTTPException) as exc:
+            code = getattr(exc, "code", None)  # an HTTP answer's; a network error has none
+            if wait is None or (code is not None and code != 429 and code < 500):
+                raise
+            print(f"{url}: {exc}; asking again in {wait} s", file=sys.stderr, flush=True)
+            time.sleep(wait)
+    raise AssertionError("the last attempt returns or raises")
+
+
 def fetch(commit: str) -> Path:
     """browser-ci/src at `commit`, from the cache or GitHub."""
     final = cache_root() / commit
@@ -83,8 +100,7 @@ def fetch(commit: str) -> Path:
     final.parent.mkdir(parents=True, exist_ok=True)
     url = TARBALL.format(ref=commit)
     print(f"fetching camoucore browser-ci at {commit}", file=sys.stderr, flush=True)
-    with urllib.request.urlopen(url, timeout=120) as resp:  # noqa: S310 - a fixed GitHub URL
-        data = resp.read()
+    data = download(url)
     staging = Path(tempfile.mkdtemp(prefix=f".{commit}-", dir=final.parent))
     try:
         extract(data, staging)

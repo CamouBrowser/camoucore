@@ -2331,6 +2331,12 @@ async function buildLaunchOptions(
 	if (headless === true && utilsDeps.hostOsKey() === "lin") {
 		drawHeadlessOnGpu(env, resolvedExecutable);
 	}
+	// Juggler focuses the window before each action, and on macOS Gecko takes the
+	// focus from the user's app for it, at every page and click (daijro/camoucat#739).
+	// The page stays focused without it (tribal rule driven-pages-stay-focused).
+	if (!headless && utilsDeps.hostOsKey() === "mac") {
+		setInto(firefox_user_prefs, "mozilla.widget.raise-on-setfocus", false);
+	}
 
 	// A Pro build does not start without a lease. The caller's own lease file,
 	// if they hold one, wins, as every other variable in the environment does.
@@ -2679,6 +2685,12 @@ async function buildLaunchOptions(
 			? utilsDeps.getScreenCons(headless)
 			: null;
 
+	// The window.* keys the caller sized: their own, and on a caller's screen or
+	// window the ones window= gives the drawn fingerprint.
+	const callerWindowKeys = new Set(
+		[...callerKeys].filter((key) => key.startsWith("window.")),
+	);
+
 	if (hostHardware) {
 		// A host profile presents this machine: its platform, user agent, cores,
 		// screen, GPU and media devices are the browser's own, and none is drawn.
@@ -2694,6 +2706,11 @@ async function buildLaunchOptions(
 			window,
 			os: targetOsOption,
 		});
+		if (window && userSetScreenWindow) {
+			for (const box of ["outer", "inner"])
+				for (const axis of ["Width", "Height"])
+					callerWindowKeys.add(`window.${box}${axis}`);
+		}
 	}
 
 	if (!usedPreset && fingerprint != null) {
@@ -2720,28 +2737,18 @@ async function buildLaunchOptions(
 		typeof fingerprint === "object" &&
 		!userSetScreenWindow
 	) {
-		const drawnDpr = (fingerprint as Record<string, any>).window
-			?.devicePixelRatio;
-		if (
-			!("window.devicePixelRatio" in config) &&
-			typeof drawnDpr === "number" &&
-			drawnDpr > 0
-		) {
-			config["window.devicePixelRatio"] = drawnDpr;
-			if (coherence.isZoomedRatio(drawnDpr, targetOs)) {
-				// A caller's layout.css.devPixelsPerPx is the scale the page renders
-				// at, so a zoomed ratio moves to that: otherwise the page reports one
-				// devicePixelRatio and matches another in matchMedia('(resolution)').
-				const callerScale = Number(
-					firefox_user_prefs["layout.css.devPixelsPerPx"] ?? -1,
-				);
-				coherence.repairDevicePixelRatio(
-					config,
-					targetOs,
-					callerScale > 0 ? callerScale : undefined,
-				);
-			}
-		}
+		// A caller's layout.css.devPixelsPerPx is the scale the page renders
+		// at, so a zoomed ratio moves to that: otherwise the page reports one
+		// devicePixelRatio and matches another in matchMedia('(resolution)').
+		const callerScale = Number(
+			firefox_user_prefs["layout.css.devPixelsPerPx"] ?? -1,
+		);
+		coherence.claimDisplayScale(
+			config,
+			fingerprint as Record<string, any>,
+			targetOs,
+			callerScale > 0 ? callerScale : undefined,
+		);
 	}
 
 	if (leased && !held.lease) {
@@ -2866,9 +2873,21 @@ async function buildLaunchOptions(
 					Math.trunc(screenCons.maxHeight / fit)) as number,
 			);
 		}
+	}
+	if (!hostHardware) {
+		// The page reads the available screen and touch points baseline
+		// protection reports for the claimed OS, whatever the config says, so a
+		// caller's screen claims them too (daijro/camoucat#1131). Drawn window
+		// values are then fitted inside it; the caller's own are kept.
 		utilsDeps.followBaselineProtection(config, targetOs);
+		const callerWindow = Object.fromEntries(
+			[...callerWindowKeys]
+				.filter((key) => key in config)
+				.map((key) => [key, config[key]]),
+		);
 		utilsDeps.clampWindowDimensions(config);
-		utilsDeps.clampWindowPosition(config);
+		Object.assign(config, callerWindow);
+		if (!userSetScreenWindow) utilsDeps.clampWindowPosition(config);
 	}
 
 	// Deliberately NOT setting window.history.length: browser/settings/camoucat.cfg runs
@@ -2966,6 +2985,14 @@ async function buildLaunchOptions(
 		firefox_user_prefs,
 		"mousewheel.system_scroll_override.enabled",
 		targetOs !== "mac",
+	);
+
+	// Only macOS Firefox has -moz-osx-font-smoothing (and its -webkit- alias);
+	// the host build decides, and a page that lists a style's properties sees it.
+	setInto(
+		firefox_user_prefs,
+		"layout.css.osx-font-smoothing.enabled",
+		targetOs === "mac",
 	);
 
 	// A Windows identity on another host: answers that come from the host

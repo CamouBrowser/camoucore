@@ -16,8 +16,9 @@ browsers:
           min: "0.1.0"
           max: "1"
         browser:
-          # Stable channel
+          # Stable channel: betas, then builds numbered 1, 2, 3 and so on.
+          # Keep the bound at __version__.py's MAX_VERSION.
           stable:
             min: "beta.1"
-            max: "1"
+            max: "1000"
           # Prerelease channel (including "alpha.*" builds) matches all versions

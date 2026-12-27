@@ -25,6 +25,20 @@ vi.mock("../../core/src/ip.js", async (importOriginal) => ({
 	},
 }));
 
+// What the fingerprint pool draws, changed by a test that needs an odd display.
+const drawn = vi.hoisted(() => ({ change: (_: any): void => {} }));
+vi.mock("../../core/src/browserforge-model.js", async (importOriginal) => {
+	const original = await importOriginal<any>();
+	return {
+		...original,
+		generate: (...args: unknown[]) => {
+			const fingerprint = original.generate(...args);
+			drawn.change(fingerprint);
+			return fingerprint;
+		},
+	};
+});
+
 const { NewContext } = await import("../src/sync_api.js");
 const { InvalidIP } = await import("../src/exceptions.js");
 const { getRandomPreset } = await import("../src/fingerprints.js");
@@ -178,5 +192,41 @@ describe("NewContext identity", () => {
 			expect(key, "a key Playwright does not know").not.toMatch(
 				/^(useragent|devicescalefactor|timezoneid)$/,
 			);
+	});
+
+	it("renders at the drawn display scale, only with a viewport", async () => {
+		// The context path dropped the ratio, so Playwright rendered every
+		// context at 1, beside MacBook screens recorded only at 2.
+		const { browser, calls } = fakeBrowser();
+		await NewContext(browser, { os: "macos" });
+		expect([1, 2]).toContain(calls.options.deviceScaleFactor);
+		// Playwright refuses a scale on a context without a viewport.
+		await NewContext(browser, { os: "macos", viewport: null } as any);
+		expect(calls.options).not.toHaveProperty("deviceScaleFactor");
+		await NewContext(browser, { os: "macos", deviceScaleFactor: 1 } as any);
+		expect(calls.options.deviceScaleFactor).toBe(1);
+	});
+
+	it("undoes a browser zoom recorded in the scale", async () => {
+		// 1760x990 at 1.0909 is a 1920x1080 monitor at 110%, as on the launch path.
+		drawn.change = (fingerprint) => {
+			Object.assign(fingerprint.screen, {
+				width: 1760,
+				height: 990,
+				availWidth: 1760,
+				availHeight: 946,
+			});
+			fingerprint.window.devicePixelRatio = 1.0909090909090908;
+		};
+		const { browser, calls } = fakeBrowser();
+		try {
+			await NewContext(browser, { os: "windows" });
+		} finally {
+			drawn.change = () => {};
+		}
+		expect(calls.options.deviceScaleFactor).toBe(1);
+		expect(calls.script).toContain("setScreenDimensions(1920, 1080)");
+		// The window, the viewport plus the Windows frame, fits the available screen.
+		expect(calls.options.viewport).toEqual({ width: 1904, height: 940 });
 	});
 });

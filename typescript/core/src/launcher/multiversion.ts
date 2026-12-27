@@ -12,7 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { finished } from "node:stream/promises";
 import { flattenSingleRoot, rprint, unzip, verifySha256 } from "../download.js";
-import type { Product } from "../product.js";
+import { INSTALL_FLAG, type Product } from "../product.js";
 import { comparePyStr } from "../pycompat.js";
 import { pinMatches } from "./browser-pin.js";
 // pkgman.ts constructs this module's Multiversion and this module reads
@@ -229,7 +229,7 @@ export class Multiversion {
 
 	/** Marks an install directory written in the versioned layout. */
 	get compatFlag(): string {
-		return path.join(this.installDir, ".0.5_FLAG");
+		return path.join(this.installDir, INSTALL_FLAG);
 	}
 
 	/** Delete a cache directory written before the versioned layout (no compat flag). */

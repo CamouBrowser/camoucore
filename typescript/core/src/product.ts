@@ -5,7 +5,15 @@
  * choice in the core reads these; core code never names a launcher.
  */
 import fs from "node:fs";
+import path from "node:path";
 import { userCacheDir, userConfigDir } from "./host.js";
+
+/**
+ * The file a launcher writes into its install directory once it holds builds
+ * in the versioned layout (Multiversion.compatFlag). It tells an install apart
+ * from a folder of the same name the browser creates for its own cache.
+ */
+export const INSTALL_FLAG = ".0.5_FLAG";
 
 export interface Engine {
 	readonly name: "firefox" | "chromium";
@@ -86,13 +94,18 @@ export class Product {
 	/**
 	 * The launcher's folder under `base`: its own name's, unless that does not
 	 * exist and an alias's does, so an install made before a rename is still
-	 * found and used.
+	 * found and used. With `marker`, a folder holding that file wins first:
+	 * an existing folder without it may not be the launcher's.
 	 */
-	private userDir(base: (name: string) => string): string {
-		for (const name of this.names) {
-			if (fs.existsSync(base(name))) return base(name);
+	private userDir(base: (name: string) => string, marker?: string): string {
+		const folders = this.names.map(base);
+		if (marker) {
+			const marked = folders.find((folder) =>
+				fs.existsSync(path.join(folder, marker)),
+			);
+			if (marked) return marked;
 		}
-		return base(this.name);
+		return folders.find((folder) => fs.existsSync(folder)) ?? folders[0];
 	}
 
 	/**
@@ -113,9 +126,13 @@ export class Product {
 		return `${this.title}.app`;
 	}
 
-	/** Where the browser is installed (userDir). */
+	/**
+	 * Where the browser is installed (userDir). The browser, named after the
+	 * launcher, creates a cache folder under the new name on its first run, so
+	 * the folder holding an install (INSTALL_FLAG) wins over it.
+	 */
 	get cacheDir(): string {
-		return this.userDir(userCacheDir);
+		return this.userDir(userCacheDir, INSTALL_FLAG);
 	}
 
 	/** Where the user's defaults file is (userDir). */

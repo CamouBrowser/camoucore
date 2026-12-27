@@ -76,6 +76,15 @@ describe("RepoConfig", () => {
 		expect(RepoConfig.getDefault().name).toBe("Official");
 	});
 
+	it("lists every stable build of the official source", () => {
+		// repos.yml's range ended at build 1, which hid every later one.
+		for (const build of ["beta.2", "1", "2"]) {
+			expect(
+				RepoConfig.getDefault().isVersionSupported(new Version(build)),
+			).toBe(true);
+		}
+	});
+
 	it("builds an asset regex that captures name/version/build", () => {
 		const config = RepoConfig.getDefault();
 		const pattern = config.buildPattern("lin", "x86_64");

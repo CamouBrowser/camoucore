@@ -30,6 +30,7 @@ import {
 	getRandomPreset,
 	identitySalt,
 	identitySeed,
+	isSoftwareRenderer,
 	normalizePresetVoices,
 	PLAUSIBLE_CORE_COUNTS,
 	type Preset,
@@ -969,6 +970,99 @@ describe.skipIf(!MODEL.ok)("fpgen generation (needs the model)", () => {
 
 	it("rejects an unknown OS", () => {
 		expect(() => generateFingerprint({ os: "plan9" })).toThrow(/Unknown OS/);
+	});
+
+	it("filters out software renderers and the RFP Mozilla mask by default", () => {
+		const real = Generator.prototype.generate;
+		const seen: Array<Record<string, any>> = [];
+		const spy = vi
+			.spyOn(Generator.prototype, "generate")
+			.mockImplementation(function (this: Generator, ...args: any[]) {
+				seen.push((args[0] ?? {}) as Record<string, any>);
+				return (real as any).apply(this, args);
+			});
+		try {
+			generateFingerprint({ os: "windows" });
+			expect(seen).toHaveLength(1);
+			const pred = seen[0].gpu as (gpu: unknown) => boolean;
+			expect(typeof pred).toBe("function");
+			expect(
+				pred({
+					vendor: "Google Inc. (Microsoft)",
+					renderer:
+						"ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0), or similar",
+				}),
+			).toBe(false);
+			expect(pred({ vendor: "Mesa", renderer: "llvmpipe, or similar" })).toBe(
+				false,
+			);
+			expect(
+				pred({ vendor: "Google Inc.", renderer: "Google SwiftShader" }),
+			).toBe(false);
+			expect(pred({ vendor: "Mozilla", renderer: "Mozilla" })).toBe(false);
+			expect(pred(null)).toBe(false);
+			expect(pred({})).toBe(false);
+			expect(
+				pred({
+					vendor: "Google Inc. (NVIDIA)",
+					renderer:
+						"ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar",
+				}),
+			).toBe(true);
+
+			seen.length = 0;
+			generateFingerprint({
+				os: "windows",
+				screen: new Screen({ maxWidth: 1 }),
+			});
+			expect(seen).toHaveLength(2);
+			expect(seen.every((opts) => typeof opts.gpu === "function")).toBe(true);
+
+			seen.length = 0;
+			const custom = (g: any) => Boolean(g?.renderer);
+			generateFingerprint({ os: "windows", gpu: custom });
+			expect(seen[0].gpu).toBe(custom);
+
+			seen.length = 0;
+			generateFingerprint({ os: "windows", conditions: { gpu: custom } });
+			expect(seen[0].gpu).toBeUndefined();
+			expect(seen[0].conditions?.gpu).toBe(custom);
+
+			const softwareRenderer =
+				"ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0), or similar";
+			seen.length = 0;
+			generateFingerprint({
+				os: "windows",
+				"gpu.renderer": softwareRenderer,
+			});
+			expect(seen[0].gpu).toBeUndefined();
+			expect(seen[0]["gpu.renderer"]).toBe(softwareRenderer);
+
+			seen.length = 0;
+			generateFingerprint({
+				os: "windows",
+				conditions: { "videoCard.renderer": softwareRenderer },
+			});
+			expect(seen[0].gpu).toBeUndefined();
+			expect(seen[0].conditions?.["videoCard.renderer"]).toBe(softwareRenderer);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("draws hardware GPUs across OSes", () => {
+		for (const os of ["windows", "linux", "macos"]) {
+			for (let i = 0; i < 30; i++) {
+				const f = generateFingerprint({ os });
+				for (const renderer of [f.gpu?.renderer, f.webgl?.renderer]) {
+					expect(renderer).toBeTruthy();
+					expect(isSoftwareRenderer(renderer), `${os}: ${renderer}`).toBe(
+						false,
+					);
+					expect(renderer, os).not.toBe("Mozilla");
+				}
+			}
+		}
 	});
 
 	it("builds a context fingerprint from fpgen and from a preset", () => {

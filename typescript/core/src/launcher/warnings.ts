@@ -13,6 +13,7 @@ import { loadDataFile } from "../data.js";
 import { BrowserNotInstalled } from "../exceptions.js";
 import type { Product } from "../product.js";
 import { warn } from "../warnings.js";
+import { wrapperVersion } from "./pkgman.js";
 
 /** What a launcher's messages come from, beyond its Product. */
 export interface LauncherWarningsDeps {
@@ -20,7 +21,7 @@ export interface LauncherWarningsDeps {
 	loadOwn: () => Record<string, string>;
 	/** The launcher's pkgman.installedVerStr. */
 	installedVersion: () => string;
-	/** The npm package's version (LIBRARY_VERSION). */
+	/** camoucore's version (LIBRARY_VERSION). */
 	libraryVersion: string;
 }
 
@@ -76,8 +77,10 @@ export class LauncherWarnings {
 		error: unknown,
 		identity?: string | null,
 	): string => {
+		const wrapper = wrapperVersion(this.product);
 		const lines = [
-			`${this.product.name}: ${this.deps.libraryVersion} (npm)`,
+			...(wrapper ? [`${this.product.name}: ${wrapper} (npm)`] : []),
+			`camoucore: ${this.deps.libraryVersion} (npm)`,
 			`browser: ${this.browserVersion()}`,
 			`os: ${os.type()}-${os.release()}-${os.arch()}`,
 			`node: ${process.versions.node}`,

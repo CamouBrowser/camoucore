@@ -77,6 +77,25 @@ def library_version() -> str:
         return '0.0.0'
 
 
+def installed_version(name: str) -> Optional[str]:
+    """An installed distribution's version, or None."""
+    from importlib import metadata
+
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def wrapper_version(product: Product) -> Optional[str]:
+    """
+    The version of the package the launcher was installed with: the browser
+    repository's wrapper (RELEASING.md, "The wrapper packages"), under the
+    launcher's name or an alias. None when camoucore is used on its own.
+    """
+    return next(filter(None, map(installed_version, product.names)), None)
+
+
 def find_version_constraints(versions: List[Dict], library_version: str) -> Optional[Dict]:
     """
     Find the browser build constraint for the current library version

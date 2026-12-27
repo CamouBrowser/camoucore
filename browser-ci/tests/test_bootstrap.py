@@ -4,6 +4,8 @@ import importlib.util
 import io
 import sys
 import tarfile
+import types
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -87,6 +89,34 @@ def test_it_fetches_the_commits_package_once_and_puts_it_on_the_path(bootstrap, 
     assert sorted(p.name for p in root.rglob("*") if p.is_file()) == ["__init__.py", "util.py"]
     # A commit never changes, so the second load is the cache.
     assert bootstrap.load() == root and len(seen) == 1
+
+
+@pytest.mark.parametrize("failures, asked", [
+    ([503, 429, TimeoutError("slow"), ConnectionResetError("reset")], 5),
+    ([503] * 5, 5),
+    ([404], 1),
+])
+def test_a_busy_github_is_asked_again_and_a_refusal_is_not(bootstrap, monkeypatch, failures, asked):
+    answers, seen = [*failures, _tarball(GOOD)], []
+
+    def urlopen(url, timeout):
+        seen.append(url)
+        answer = answers.pop(0)
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(url, answer, "no", {}, None)
+        if isinstance(answer, Exception):
+            raise answer
+        return _Response(answer)
+
+    monkeypatch.setattr(bootstrap.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(bootstrap, "time", types.SimpleNamespace(sleep=lambda seconds: None), raising=False)
+    if len(failures) == 4:
+        assert (bootstrap.load() / "camou_browser_ci" / "__init__.py").is_file()
+    else:
+        with pytest.raises(urllib.error.HTTPError):
+            bootstrap.load()
+        assert not (bootstrap.cache_root() / COMMIT).exists()
+    assert len(seen) == asked
 
 
 def test_an_entry_that_could_write_elsewhere_is_refused(bootstrap, monkeypatch):

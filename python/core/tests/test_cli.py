@@ -61,6 +61,40 @@ def test_messages_name_the_launcher(launcher):
     assert f"{launcher.name} fetch official/156.0.1-beta.33  # install specific version" in result.output
 
 
+def installed(monkeypatch, versions):
+    """Only `versions`, {distribution: version}, are installed."""
+    from importlib import metadata
+
+    def version(name):
+        if name not in versions:
+            raise metadata.PackageNotFoundError(name)
+        return versions[name]
+
+    monkeypatch.setattr(metadata, "version", version)
+
+
+@pytest.mark.parametrize("alias", [False, True])
+def test_version_shows_the_installed_package_and_camoucore_apart(launcher, monkeypatch, alias):
+    """The launcher's row is the package the user installed, the browser
+    repository's wrapper under the launcher's name or an alias's, not camoucore (#63)."""
+    wrapper = launcher.product.aliases[0] if alias else launcher.name
+    installed(monkeypatch, {wrapper: "0.5.11", "camoucore": "0.8.1"})
+    result = invoke(launcher, "version")
+    assert result.exit_code == 0, result.output
+    rows = [line.split() for line in result.output.splitlines()]
+    assert [launcher.product.title, "v0.5.11"] in rows
+    assert ["camoucore", "v0.8.1"] in rows
+
+
+def test_version_without_a_wrapper_shows_camoucore_alone(launcher, monkeypatch):
+    installed(monkeypatch, {"camoucore": "0.8.1"})
+    result = invoke(launcher, "version")
+    assert result.exit_code == 0, result.output
+    rows = [line.split() for line in result.output.splitlines()]
+    assert [launcher.product.title, "?"] in rows
+    assert ["camoucore", "v0.8.1"] in rows
+
+
 # --------------------------------------------------------------------------
 # GeoIP: an explicit source that is gone from the list
 # --------------------------------------------------------------------------
