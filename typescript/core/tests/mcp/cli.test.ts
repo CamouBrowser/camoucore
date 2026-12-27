@@ -55,6 +55,24 @@ describe("camoucore-mcp", () => {
 		expect(launch.engine).toBe("firefox");
 	});
 
+	it("serves each session as a page to watch it on with --live-view", async () => {
+		client = new Client({ name: "test", version: "1.0.0" });
+		await client.connect(
+			new StdioClientTransport({
+				command: process.execPath,
+				args: [CLI, path.join(HERE, "fake-launcher.mjs"), "--live-view"],
+				env: { PATH: process.env.PATH ?? "" },
+				stderr: "ignore",
+			}),
+		);
+		const opened: any = await client.callTool({
+			name: "session_open",
+			arguments: {},
+		});
+		const { live_view } = JSON.parse(opened.content[0].text);
+		expect((await fetch(live_view)).status).toBe(200);
+	});
+
 	it("refuses a package that is not a launcher, a missing profile, and no package at all", () => {
 		const notLauncher = spawnSync(process.execPath, [CLI, "zod"], {
 			encoding: "utf8",

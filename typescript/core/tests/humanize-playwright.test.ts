@@ -18,7 +18,7 @@ import {
 } from "@jwriter20/myuri";
 import { errors } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { clock } from "../src/launcher/_humanize_playwright.js";
+import { clock, cursorOf } from "../src/launcher/_humanize_playwright.js";
 import {
 	CHANNELS,
 	Humanizer,
@@ -282,6 +282,15 @@ describe("myuri", () => {
 			/^Timeout 300ms exceeded: click <div> intercepts pointer events$/,
 		);
 		expect(names(browser)).not.toContain("mouse.down");
+	});
+
+	it("says where it left the pointer", async () => {
+		const { browser, page } = await attachedPage({ mouse: myuri() });
+		expect(cursorOf(page)).toBeNull();
+		await page.locator("#near").hover();
+		const [, x, y] = moves(browser).at(-1) as [string, number, number];
+		expect(cursorOf(page)).toEqual({ x, y });
+		expect(cursorOf(await fakeBrowser().newPage())).toBeNull();
 	});
 
 	it("hovers with the move alone", async () => {
