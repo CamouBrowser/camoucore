@@ -23,6 +23,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LAUNCHER = process.env.CAMOUCORE_MCP_LAUNCHER ?? "";
 
 const PASSWORD = "correct-horse-battery-iris";
+/** Never typed or shown: every look at a page searches for it too, in a selector its quotes and >> must not break. */
+const QUOTED = `say "it's 5>>4\``;
 
 /** The pages by path; `{other}` is this server's origin under another host name. */
 const PAGES: Record<string, string> = {
@@ -158,7 +160,7 @@ describe.runIf(
 		);
 		fs.writeFileSync(
 			secrets,
-			JSON.stringify({ [origin]: { password: PASSWORD } }),
+			JSON.stringify({ [origin]: { password: PASSWORD, quoted: QUOTED } }),
 			{
 				mode: 0o600,
 			},

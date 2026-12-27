@@ -1109,7 +1109,7 @@ export function createServer(
 					...(passthrough ? { passthrough: true } : {}),
 					...(copy ? { persistent_context: true, user_data_dir: copy } : {}),
 				});
-				// A persistent launch is its profile's context, and opens with a tab.
+				// A persistent launch is its profile's context, and opens with its tabs.
 				const context: BrowserContext | undefined = copy
 					? (launched as BrowserContext)
 					: undefined;
@@ -1140,9 +1140,14 @@ export function createServer(
 					entering: new Set(),
 					entered: 0,
 				};
-				watch(session, page);
-				// A link or script that opens a tab adds it; switch_tab moves to it.
+				// A profile that restores its tabs can open with several. One that a
+				// link or script opens later is added too; switch_tab moves to any.
+				for (const open of page.context().pages()) watch(session, open);
 				page.context().on("page", (opened) => watch(session, opened));
+				// These loaded before the guard was listening.
+				await Promise.all(
+					session.pages.filter((open) => !isAllowed(open.url())).map(sendBack),
+				);
 				sessions.set(session.id, session);
 				view?.watch(session.id, {
 					start: () => liveFrames(session),

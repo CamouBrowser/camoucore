@@ -1108,6 +1108,9 @@ def new_context_options(
     # The identity's no_viewport is a default: a viewport the caller asks for wins.
     if context_kwargs.get('viewport') and 'no_viewport' not in context_kwargs:
         opts.pop('no_viewport', None)
+    # Playwright refuses a scale without a viewport: such a page has the browser's.
+    if opts.get('no_viewport') and 'device_scale_factor' not in context_kwargs:
+        opts.pop('device_scale_factor', None)
     if proxy:
         opts['proxy'] = proxy
     if geolocation:
@@ -1822,6 +1825,11 @@ def launch_options(
     # options itself (Playwright's launch(), a Pro lease) gets the same GPU.
     if headless is True and _host_os_key() == 'lin':
         _draw_headless_on_gpu(env, browser_binary)
+    # Juggler focuses the window before each action, and on macOS Gecko takes the
+    # focus from the user's app for it, at every page and click (daijro/camoucat#739).
+    # The page stays focused without it (tribal rule driven-pages-stay-focused).
+    if not headless and _host_os_key() == 'mac':
+        firefox_user_prefs.setdefault('mozilla.widget.raise-on-setfocus', False)
 
     # A Pro build does not start without a lease. The caller's own lease file,
     # if they hold one, wins, as every other variable in the environment does.
@@ -2073,6 +2081,10 @@ def launch_options(
     # headless one to get_screen_cons(), which then skipped the bound entirely.
     screen_cons = screen or (get_screen_cons(headless) if has_display(env) else None)
 
+    # The window.* keys the caller sized: their own, and on a caller's screen or
+    # window the ones window= gives the drawn fingerprint.
+    _caller_window_keys = {key for key in _caller_keys if key.startswith('window.')}
+
     if host_hardware:
         # A host profile presents this machine: its platform, user agent, cores,
         # screen, GPU and media devices are the browser's own, and none is drawn.
@@ -2086,6 +2098,9 @@ def launch_options(
             window=window,
             os=os,
         )
+        if window and _user_set_screen_window:
+            _caller_window_keys.update(
+                f'window.{box}{axis}' for box in ('outer', 'inner') for axis in ('Width', 'Height'))
 
     if not _used_preset and fingerprint is not None:
         # Inject the generated fingerprint into the config
@@ -2110,16 +2125,11 @@ def launch_options(
     # page reports one devicePixelRatio and matches another in
     # matchMedia('(resolution)').
     if not _used_preset and isinstance(fingerprint, dict) and not _user_set_screen_window:
-        drawn_dpr = (fingerprint.get('window') or {}).get('devicePixelRatio')
-        if ('window.devicePixelRatio' not in config and isinstance(drawn_dpr, (int, float))
-                and not isinstance(drawn_dpr, bool) and drawn_dpr > 0):
-            config['window.devicePixelRatio'] = drawn_dpr
-            if coherence.is_zoomed_ratio(drawn_dpr, target_os):
-                try:
-                    caller_scale = float(firefox_user_prefs.get('layout.css.devPixelsPerPx') or -1)
-                except (TypeError, ValueError):
-                    caller_scale = -1.0
-                coherence.repair_device_pixel_ratio(config, target_os, caller_scale if caller_scale > 0 else None)
+        try:
+            caller_scale = float(firefox_user_prefs.get('layout.css.devPixelsPerPx') or -1)
+        except (TypeError, ValueError):
+            caller_scale = -1.0
+        coherence.claim_display_scale(config, fingerprint, target_os, caller_scale if caller_scale > 0 else None)
 
     if leased and _HELD.lease is None:
         _choose_rendering(target_os, farm_gpu, pro_request, firefox_user_prefs, i_know_what_im_doing)
@@ -2205,9 +2215,18 @@ def launch_options(
             fit = _physical_scale(config)
             clamp_screen_to_display(config, screen_cons.max_width and int(screen_cons.max_width / fit),
                                     screen_cons.max_height and int(screen_cons.max_height / fit))
+
+    if not host_hardware:
+        # The page reads the available screen and touch points baseline
+        # protection reports for the claimed OS, whatever the config says, so a
+        # caller's screen claims them too (daijro/camoucat#1131). Drawn window
+        # values are then fitted inside it; the caller's own are kept.
         follow_baseline_protection(config, target_os)
+        caller_window = {key: config[key] for key in _caller_window_keys if key in config}
         clamp_window_dimensions(config)
-        clamp_window_position(config)
+        config.update(caller_window)
+        if not _user_set_screen_window:
+            clamp_window_position(config)
 
     # Deliberately NOT setting window.history.length. It used to be pinned to a
     # random 1-5 because browser.sessionhistory.max_entries=0 left the real
@@ -2297,6 +2316,10 @@ def launch_options(
     # Stock doubles a wheel's lines on Windows and Linux and never on macOS, and
     # a page reads the result in deltaY (docs/input-dispatch.md).
     firefox_user_prefs.setdefault('mousewheel.system_scroll_override.enabled', target_os != 'mac')
+
+    # Only macOS Firefox has -moz-osx-font-smoothing (and its -webkit- alias);
+    # the host build decides, and a page that lists a style's properties sees it.
+    firefox_user_prefs.setdefault('layout.css.osx-font-smoothing.enabled', target_os == 'mac')
 
     # A Windows identity on another host: answers that come from the host
     # build's platform code are set to what stock Windows Firefox gives. A

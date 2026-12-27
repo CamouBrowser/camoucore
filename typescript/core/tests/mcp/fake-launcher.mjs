@@ -79,6 +79,8 @@ export const page = {
 	// Whether a click turns the password field to text, as some pages do on focus.
 	unmasks: false,
 	unmasked: false,
+	/** The URLs of the tabs a profile opens with. */
+	restored: ["about:blank"],
 };
 
 /** A login form with these saved logins and nothing typed. */
@@ -113,8 +115,7 @@ export const PRODUCT = {
 	engine: { name: "firefox" },
 };
 
-function fakePage() {
-	let url = "about:blank";
+function fakePage(url = "about:blank", context) {
 	let pending;
 	const listeners = {};
 	const passwordField = {
@@ -272,7 +273,7 @@ function fakePage() {
 			},
 		};
 	};
-	return {
+	const opened = {
 		goto: async (target) => {
 			note({ action: "goto", url: target });
 			if (page.slowNavigation) {
@@ -364,7 +365,7 @@ function fakePage() {
 			return page.cursor && { cursor: page.cursor };
 		},
 		mainFrame: () => mainFrame,
-		context: () => ({ on: () => {} }),
+		context: () => context?.() ?? { pages: () => [opened], on: () => {} },
 		frames: () => [
 			mainFrame,
 			...page.childFrames.map((child) => ({
@@ -382,6 +383,7 @@ function fakePage() {
 			})),
 		],
 	};
+	return opened;
 }
 
 export async function NewBrowser(browserType, options) {
@@ -396,11 +398,11 @@ export async function NewBrowser(browserType, options) {
 		end();
 	};
 	// As Playwright does: a persistent launch is the profile's context, open
-	// with one tab, and it ends with "close" rather than "disconnected".
+	// with its tabs, and it ends with "close" rather than "disconnected".
 	if (options.persistent_context) {
-		const page = fakePage();
-		return {
-			pages: () => [page],
+		const pages = page.restored.map((url) => fakePage(url, () => context));
+		const context = {
+			pages: () => pages,
 			newPage: async () => fakePage(),
 			on: (event, listener) => {
 				if (event === "close") listeners.push(listener);
@@ -414,6 +416,7 @@ export async function NewBrowser(browserType, options) {
 			},
 			crash: end,
 		};
+		return context;
 	}
 	return {
 		newPage: async () => fakePage(),

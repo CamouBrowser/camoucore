@@ -13,8 +13,6 @@ launcher's name from its Product.
 import shutil
 from collections import Counter
 from datetime import datetime, timezone
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as pkg_version
 from os import environ
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NoReturn, Optional, Tuple, Type
@@ -38,7 +36,15 @@ from ..geolocation import (
 from ..settings import write_user_defaults
 from .browser_pin import BrowserPin
 from .multiversion import InstalledVersion, find_install, installed_label, latest_per_build
-from .pkgman import AvailableVersion, BrowserFetcher, Pkgman, RepoConfig, format_asset_date
+from .pkgman import (
+    AvailableVersion,
+    BrowserFetcher,
+    Pkgman,
+    RepoConfig,
+    format_asset_date,
+    installed_version,
+    wrapper_version,
+)
 
 
 def inquirer_select(
@@ -1137,20 +1143,22 @@ class VersionInfo:
         """
         self.t.add_row(self.Text(title, style="bold"), self.Text(""))
 
-    def _pkg(self, label, pkg_name):
-        try:
-            self._row(label, f"v{pkg_version(pkg_name)}")
-        except PackageNotFoundError:
+    def _pkg(self, label, version):
+        if version:
+            self._row(label, f"v{version}")
+        else:
             self._row(label, "?", style="dim")
 
     def packages(self):
         """
-        Add installed package version rows to the table
+        Add installed package version rows to the table: the package the
+        launcher was installed with, then camoucore
         """
         self._header("Python Packages")
-        self._pkg(self.cli.product.title, "camoucore")
-        self._pkg("BrowserForge", "browserforge")
-        self._pkg("Playwright", "playwright")
+        self._pkg(self.cli.product.title, wrapper_version(self.cli.product))
+        self._pkg("camoucore", installed_version("camoucore"))
+        self._pkg("BrowserForge", installed_version("browserforge"))
+        self._pkg("Playwright", installed_version("playwright"))
 
     def browser(self):
         """

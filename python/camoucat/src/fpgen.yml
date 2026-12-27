@@ -36,8 +36,8 @@ window:
   # spoofed value never does (#666).
   screenX: window.screenX
   screenY: window.screenY
-  # devicePixelRatio is not mapped: any value but 1 is a spoofing tell unless
-  # the whole geometry is scaled with it.
+  # devicePixelRatio is not mapped: coherence's claim_display_scale() takes it,
+  # which undoes a browser zoom recorded in it and rescales the geometry.
 
 headers:
   # accept-language is redundant with locale:*, user-agent with navigator.userAgent

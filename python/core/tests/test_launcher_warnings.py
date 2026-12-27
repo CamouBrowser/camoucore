@@ -55,7 +55,38 @@ def test_a_fallback_reports_the_launcher_and_its_browser(product, installed, rep
         Fallback.warn('Drawing fonts', 'no fonts', OSError('fonts.json missing'), identity='seed 1')
     text = str(record[0].message)
     assert text.startswith('Drawing fonts failed, so this identity uses no fonts instead.\nReport it with:\n')
-    assert f'    {product.name}: ' in text
+    assert '    camoucore: ' in text
     assert f'    browser: {reported}\n' in text
     assert '    error: OSError: fonts.json missing\n' in text
     assert text.endswith('    identity: seed 1')
+
+
+def _fallback_report(product, monkeypatch, versions):
+    """The report a fallback gives with only `versions`, {distribution: version}, installed."""
+    from importlib import metadata
+
+    def version(name):
+        if name not in versions:
+            raise metadata.PackageNotFoundError(name)
+        return versions[name]
+
+    monkeypatch.setattr(metadata, 'version', version)
+
+    class Fallback(FallbackWarning):
+        messages = LauncherWarnings(product, lambda: '150.0-beta.1')
+
+    with pytest.warns(Fallback) as record:
+        Fallback.warn('Drawing fonts', 'no fonts', OSError('fonts.json missing'))
+    return str(record[0].message)
+
+
+def test_a_fallback_names_the_installed_package_and_camoucore_apart(product, monkeypatch):
+    """The launcher's line is the package the user installed, not camoucore (#63)."""
+    text = _fallback_report(product, monkeypatch, {product.name: '0.5.11', 'camoucore': '0.8.1'})
+    assert f'    {product.name}: 0.5.11\n    camoucore: 0.8.1\n' in text
+
+
+def test_a_fallback_without_a_wrapper_names_camoucore_alone(product, monkeypatch):
+    text = _fallback_report(product, monkeypatch, {'camoucore': '0.8.1'})
+    assert f'    {product.name}: ' not in text
+    assert '    camoucore: 0.8.1\n' in text

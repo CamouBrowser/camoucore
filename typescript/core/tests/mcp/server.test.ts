@@ -115,6 +115,7 @@ describe("camoucore-mcp tools", () => {
 		fake.page.unmasked = false;
 		fake.page.placeholder = "Your name";
 		fake.page.alt = "A cat";
+		fake.page.restored = ["about:blank"];
 	});
 	afterEach(async () => {
 		await client?.close();
@@ -692,6 +693,41 @@ describe("camoucore-mcp tools", () => {
 			"cookies.sqlite",
 			"lock",
 			"prefs.js",
+		]);
+	});
+
+	it("lists every tab a profile session opened with, and acts on any of them", async () => {
+		fake.page.restored = ["https://a.example/", "https://b.example/"];
+		const mcp = await connect({}, { profile: makeProfile() });
+		const session_id = await open(mcp, { profile: true });
+		const { tabs } = (await mcp.tool("tabs", { session_id })).json;
+		expect(tabs.map((tab: any) => [tab.index, tab.url, tab.current])).toEqual([
+			[0, "https://a.example/", true],
+			[1, "https://b.example/", false],
+		]);
+		await mcp.tool("switch_tab", { session_id, index: 1 });
+		expect((await mcp.tool("snapshot", { session_id })).json).toMatchObject({
+			url: "https://b.example/",
+			tabs: 2,
+		});
+	});
+
+	it("shows no tab a profile opened outside the allowed domains", async () => {
+		fake.page.restored = [
+			"https://other.test/",
+			"https://www.example.com/",
+			"https://mail.test/",
+		];
+		const mcp = await connect(
+			{},
+			{ profile: makeProfile(), allowedDomains: ["*.example.com"] },
+		);
+		const session_id = await open(mcp, { profile: true });
+		const { tabs } = (await mcp.tool("tabs", { session_id })).json;
+		expect(tabs.map((tab: any) => tab.url)).toEqual([
+			"about:blank",
+			"https://www.example.com/",
+			"about:blank",
 		]);
 	});
 

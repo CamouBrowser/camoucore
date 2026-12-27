@@ -354,6 +354,28 @@ describe("rules", () => {
 		).toEqual(["arch-agreement"]);
 	});
 
+	it("the user agent names the Firefox it runs on", () => {
+		const ua =
+			"Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0";
+		const config = { "navigator.userAgent": ua };
+		expect(rules(config, "lin")).toEqual([]); // no build is known
+		coherence.withFirefoxRelease("161", () =>
+			expect(rules(config, "lin")).toEqual([]),
+		);
+		coherence.withFirefoxRelease("159", () => {
+			expect(rules(config, "lin")).toEqual(["firefox-version"]);
+			const kept = coherence.apply(
+				config,
+				"lin",
+				new Set(["navigator.userAgent"]),
+			);
+			expect(kept.map((v) => v.kept)).toEqual([["navigator.userAgent"]]);
+			expect(config["navigator.userAgent"]).toBe(ua);
+			expect(coherence.apply(config, "lin")).toEqual([]);
+		});
+		expect(config["navigator.userAgent"]).toBe(ua.replaceAll("161", "159"));
+	});
+
 	it("the viewport leaves room for the browser chrome", () => {
 		const config = {
 			"window.outerHeight": 801,

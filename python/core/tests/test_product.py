@@ -110,3 +110,19 @@ def test_an_install_made_under_the_old_name_is_still_used(tmp_path, monkeypatch,
     # Once the new name's folder exists, it wins.
     (tmp_path / 'camoucat').mkdir()
     assert getattr(CAT, attribute) == tmp_path / 'camoucat'
+
+
+def test_the_browsers_own_cache_folder_does_not_take_over_an_install(tmp_path, monkeypatch):
+    """The browser, named after the launcher, creates its own cache folder under
+    the new name on its first run. An install under the old name (marked by the
+    versioned layout's flag) stays the install: switching to the browser's folder
+    deleted it as pre-versioned data and downloaded the browser again."""
+    monkeypatch.setattr(camoucore.product, 'user_cache_dir', lambda name: str(tmp_path / name))
+    old = tmp_path / 'camoufox'
+    old.mkdir()
+    (old / '.0.5_FLAG').write_text('')
+    (tmp_path / 'camoucat' / 'startupCache').mkdir(parents=True)
+    assert CAT.cache_dir == old
+    # An install under the new name wins once it is one.
+    (tmp_path / 'camoucat' / '.0.5_FLAG').write_text('')
+    assert CAT.cache_dir == tmp_path / 'camoucat'
