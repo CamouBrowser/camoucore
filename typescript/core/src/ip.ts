@@ -80,18 +80,30 @@ export function validateIP(ip: string): void {
 // timing out fails the whole launch. Direct probes keep 5 s.
 export const DIRECT_IP_TIMEOUT_MS = 5000;
 export const PROXIED_IP_TIMEOUT_MS = 15000;
+// The most a whole lookup takes, over every service it asks: long enough for one
+// that hangs and then another, not for each to hang in turn on a dead network.
+export const DIRECT_LOOKUP_LIMIT_MS = 10000;
+export const PROXIED_LOOKUP_LIMIT_MS = 20000;
 
+/**
+ * What `run` answers within `timeoutMs`. It returns its connection, closed on a
+ * timeout: one still connecting would keep the process from exiting for minutes.
+ */
 function once<T>(
 	timeoutMs: number,
 	what: string,
-	run: (resolve: (v: T) => void, reject: (e: unknown) => void) => void,
+	run: (
+		resolve: (v: T) => void,
+		reject: (e: unknown) => void,
+	) => { destroy(): unknown },
 ): Promise<T> {
 	return new Promise<T>((resolve, reject) => {
-		const timer = setTimeout(
-			() => reject(new Error(`${what} timed out after ${timeoutMs} ms`)),
-			timeoutMs,
-		);
-		run(
+		let connection: { destroy(): unknown } | undefined;
+		const timer = setTimeout(() => {
+			reject(new Error(`${what} timed out after ${timeoutMs} ms`));
+			connection?.destroy();
+		}, timeoutMs);
+		connection = run(
 			(v) => {
 				clearTimeout(timer);
 				resolve(v);
@@ -148,6 +160,7 @@ function connectTunnel(
 		});
 		request.on("error", reject);
 		request.end();
+		return request;
 	});
 }
 
@@ -233,6 +246,7 @@ function connectSocks5(
 			}
 		};
 		socket.on("data", onData);
+		return socket;
 	});
 }
 
@@ -270,8 +284,15 @@ function proxySocket(
  * https is tunnelled and its certificate verified; plain http goes to an
  * HTTP(S) proxy in absolute form, and through a SOCKS5 tunnel otherwise.
  */
-async function getText(url: string, proxy?: string): Promise<string> {
-	const timeoutMs = proxy ? PROXIED_IP_TIMEOUT_MS : DIRECT_IP_TIMEOUT_MS;
+async function getText(
+	url: string,
+	proxy?: string,
+	limitMs = Number.POSITIVE_INFINITY,
+): Promise<string> {
+	const timeoutMs = Math.min(
+		limitMs,
+		proxy ? PROXIED_IP_TIMEOUT_MS : DIRECT_IP_TIMEOUT_MS,
+	);
 	const target = new URL(url);
 	const secure = target.protocol === "https:";
 	const options: https.RequestOptions = {
@@ -324,6 +345,7 @@ async function getText(url: string, proxy?: string): Promise<string> {
 			? client.get(options, onResponse)
 			: client.get(url, options, onResponse);
 		request.on("error", reject);
+		return request;
 	}).finally(() => socket?.destroy());
 }
 
@@ -437,9 +459,13 @@ export function publicIPv6(): Promise<string | null> {
 
 async function resolvePublicIP(proxy?: string): Promise<string> {
 	let endException: unknown;
+	const deadline =
+		Date.now() + (proxy ? PROXIED_LOOKUP_LIMIT_MS : DIRECT_LOOKUP_LIMIT_MS);
 	for (const url of PUBLIC_IP_URLS) {
+		const left = deadline - Date.now();
+		if (left <= 0) break;
 		try {
-			const ip = (await getText(url, proxy)).trim();
+			const ip = (await getText(url, proxy, left)).trim();
 			validateIP(ip);
 			return ip;
 		} catch (error) {
@@ -448,7 +474,9 @@ async function resolvePublicIP(proxy?: string): Promise<string> {
 	}
 	const detail =
 		endException instanceof Error ? endException.message : String(endException);
-	throw new InvalidIP(`Failed to get IP address: ${detail}`, {
-		cause: endException,
-	});
+	throw new InvalidIP(
+		`Failed to get IP address: ${detail}. Finding the public IP needs the internet; ` +
+			"pass geoip the IP address the browser exits from to skip the lookup.",
+		{ cause: endException },
+	);
 }

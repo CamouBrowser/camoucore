@@ -38,8 +38,10 @@ import json
 import os
 import re
 import threading
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 from urllib.parse import parse_qs, urljoin, urlsplit
@@ -50,7 +52,9 @@ DEFAULT_ENDPOINT = 'https://api.camoubrowser.com/v1/telemetry/antibot'
 SCHEMA = 1
 OUTCOMES = ('success', 'challenge', 'block', 'unknown')
 FLUSH_INTERVAL = 600.0
-SEND_TIMEOUT = 3.0
+# How long a report may take, and so the most an exit waits for the last one. Only
+# a network that swallows packets takes it all: with none, sending fails at once.
+SEND_TIMEOUT = 1.0
 BODY_LIMIT = 65536
 _OFF = {'0', 'false', 'off', 'no'}
 
@@ -353,9 +357,55 @@ def _post(url: str, payload: Dict[str, Any]) -> None:
     )
     try:
         urllib.request.urlopen(request, timeout=SEND_TIMEOUT).close()
-    except Exception:
-        # Telemetry never affects a launch: an unreachable endpoint loses the report.
-        pass
+    except urllib.error.HTTPError:
+        pass  # refused: this report is lost, not the ones behind it
+
+
+class _Outbox:
+    """
+    Sends reports on one daemon thread for the whole process, so nothing waits on
+    the network and a name lookup that hangs holds up one thread, not one per
+    launch. Telemetry never affects a launch: a report that cannot be sent is
+    lost, with those waiting behind it, which were going the same way.
+    """
+
+    def __init__(self) -> None:
+        self._waiting: List[Callable[[], None]] = []
+        self._thread: Optional[threading.Thread] = None
+        self._lock = threading.Lock()
+
+    def put(self, send: Callable[[], None]) -> None:
+        with self._lock:
+            self._waiting.append(send)
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, daemon=True)
+                self._thread.start()
+
+    def _run(self) -> None:
+        while True:
+            with self._lock:
+                if not self._waiting:
+                    self._thread = None
+                    return
+                send = self._waiting.pop(0)
+            try:
+                send()
+            except Exception:
+                with self._lock:
+                    self._waiting.clear()
+
+    def wait(self, seconds: float) -> None:
+        thread = self._thread
+        if thread is not None:
+            thread.join(seconds)
+
+
+_OUTBOX = _Outbox()
+if hasattr(os, 'register_at_fork'):
+    # A forked child has neither the thread nor, perhaps, a lock that is free.
+    os.register_at_fork(after_in_child=_OUTBOX.__init__)
+# Registered before any launch's close(), so it runs after them all.
+atexit.register(lambda: _OUTBOX.wait(SEND_TIMEOUT))
 
 
 class Telemetry:
@@ -404,14 +454,11 @@ class Telemetry:
     def payload(self, counts: Dict[str, Dict[str, int]]) -> Dict[str, Any]:
         return {'schema': SCHEMA, **self.dimensions, 'counts': counts}
 
-    def flush(self, wait: bool = False) -> None:
+    def flush(self) -> None:
+        """Hand the finished counts over to be sent. Never waits for the network."""
         counts = self.tally.take()
-        if not counts:
-            return
-        thread = threading.Thread(target=self._send, args=(self.endpoint, self.payload(counts)), daemon=not wait)
-        thread.start()
-        if wait:
-            thread.join(SEND_TIMEOUT + 1)
+        if counts:
+            _OUTBOX.put(partial(self._send, self.endpoint, self.payload(counts)))
 
     def _schedule(self) -> None:
         if self._closed or self._interval <= 0:
@@ -432,7 +479,8 @@ class Telemetry:
         if self._timer:
             self._timer.cancel()
         self.tally.close_all()
-        self.flush(wait=True)
+        self.flush()
+        atexit.unregister(self.close)
 
     # -- listening
 

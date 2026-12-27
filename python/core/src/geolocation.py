@@ -38,6 +38,9 @@ UPDATE_DAYS = 8
 # ...but at most once a day, so a source that stops publishing costs one
 # download a day rather than one per launch.
 RECHECK_DAYS = 1
+# How long a refresh waits for its source to answer. The launch it holds up has
+# a database already, and may be on a machine with no network.
+REFRESH_START_S = 5
 # A freshly downloaded build older than this means its source is frozen.
 FROZEN_DAYS = 30
 
@@ -165,10 +168,12 @@ def download_mmdb(
     source: Optional[str] = None,
     progress_callback: Optional[callable] = None,
     activate: bool = True,
+    start_timeout: Optional[float] = None,
 ) -> None:
     """
     Downloads the GeoIP database(s) to geoip/mmdb/. A named `source` becomes
-    the user's explicit choice unless `activate` is False.
+    the user's explicit choice unless `activate` is False. `start_timeout` is
+    webdl()'s.
     """
     geoip_allowed()
 
@@ -204,6 +209,7 @@ def download_mmdb(
                         buffer=tmp,
                         bar=progress_callback is None,
                         progress_callback=progress_callback,
+                        start_timeout=start_timeout,
                     )
                     if extract:
                         with tempfile.TemporaryDirectory() as tmpdir:
@@ -324,7 +330,7 @@ def get_geolocation(ip: str, geoip_db: Optional[str] = None) -> Geolocation:
         download_mmdb(geoip_db, activate=not geoip_db)
     elif needs_update(config):
         try:
-            download_mmdb(geoip_db, activate=not geoip_db)
+            download_mmdb(geoip_db, activate=not geoip_db, start_timeout=REFRESH_START_S)
         except Exception as e:
             # An outage at the source must not stop a launch that has a database
             _mark_checked(config)

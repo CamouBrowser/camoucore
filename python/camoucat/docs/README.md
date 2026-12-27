@@ -565,6 +565,18 @@ caller that brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
   you name (`executable_path`, `browser=` or `CAMOUCAT_EXECUTABLE_PATH`) is
   launched exactly as named.
 
+### Without internet
+
+Only visiting a site needs the internet. Install once with `camoucat fetch`, or,
+where a package manager supplies the browser, point `executable_path` or
+`CAMOUCAT_EXECUTABLE_PATH` at its binary: nothing is downloaded then, and the
+browser's directory can be read-only. The home directory has to be writable. Telemetry that cannot be sent is dropped.
+
+What does need it raises an error instead of guessing: looking up where a proxy
+exits or this machine's public IP (`geoip=True`; pass `geoip` an IP to skip it),
+the GeoIP database if `camoucat fetch` has not installed it, and a browser that is
+not installed.
+
 ### Telemetry
 
 Camoucat counts how often anti-bot providers let the browser through, so that
@@ -584,7 +596,8 @@ It never sends URLs, sites, page content, cookies, IP addresses, the proxy's
 username, password, host or port, or anything that identifies you or this
 machine. To turn it off, pass `telemetry=False`, set it to `false` in your
 defaults file, or set `CAMOUCAT_TELEMETRY=0` or `DO_NOT_TRACK=1`. A failure
-to report never affects the browser. `launch_server()` reports nothing: the
+to report never affects the browser: closing it does not wait for the report, and
+the script's exit waits a second at most. `launch_server()` reports nothing: the
 client drives the pages.
 
 ## Launch options

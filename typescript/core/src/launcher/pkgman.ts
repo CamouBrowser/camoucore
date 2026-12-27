@@ -18,6 +18,7 @@ import type { Writable } from "node:stream";
 import { parse as parseYaml } from "yaml";
 import {
 	githubHeaders,
+	NoResponse,
 	raiseForStatus,
 	request,
 	rprint,
@@ -1066,8 +1067,19 @@ export class Pkgman {
 		const found = this.resolveInstalledPath(true);
 		if (found !== null) return found;
 
-		const fetcher = await this.deps.newFetcher();
-		await fetcher.install();
+		try {
+			const fetcher = await this.deps.newFetcher();
+			await fetcher.install();
+		} catch (error) {
+			if (!(error instanceof NoResponse)) throw error;
+			const { name, title } = this.product;
+			const missing = new this.hooks.notInstalled(
+				`${title} is not installed, and it could not be downloaded: ${error.message}. ` +
+					`Run \`${name} fetch\` once with internet access, or pass executable_path.`,
+			);
+			missing.cause = error;
+			throw missing;
+		}
 
 		// Re-check rather than recurse.
 		//

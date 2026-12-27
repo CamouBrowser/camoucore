@@ -25,6 +25,7 @@ from yaml import load
 
 from ._yaml import Loader
 from .exceptions import CorruptedDownload
+from .network import within
 
 DownloadBuffer: TypeAlias = Union[BytesIO, tempfile._TemporaryFileWrapper, BufferedWriter]
 
@@ -38,6 +39,17 @@ GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
 CONNECT_TIMEOUT_S = 10.0
 READ_TIMEOUT_S = 30.0
 console = Console()
+
+
+def request(url: str, start_timeout: float = READ_TIMEOUT_S, **kwargs: Any) -> requests.Response:
+    """
+    requests.get(), given `start_timeout` seconds for the response to start. When
+    none comes, the ConnectionError names the URL.
+    """
+    try:
+        return within(start_timeout, lambda: requests.get(url, **kwargs))
+    except (requests.ConnectionError, requests.Timeout, TimeoutError) as error:
+        raise requests.ConnectionError(f"Could not download {url}: {error}") from error
 
 
 def rprint(msg: str, fg: Optional[str] = None, nl: bool = True) -> None:
@@ -57,14 +69,22 @@ def webdl(
     buffer: Optional[DownloadBuffer] = None,
     bar: bool = True,
     progress_callback: Optional[ProgressCallback] = None,
+    start_timeout: Optional[float] = None,
 ) -> DownloadBuffer:
     """
-    Download a file from the given URL
+    Download a file from the given URL. A response that does not start within
+    `start_timeout` (READ_TIMEOUT_S) seconds fails.
     """
     headers = (
         {"Authorization": f"Bearer {GITHUB_TOKEN}"} if "api.github" in url and GITHUB_TOKEN else {}
     )
-    response = requests.get(url, stream=True, headers=headers, timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S))
+    response = request(
+        url,
+        start_timeout=start_timeout or READ_TIMEOUT_S,
+        stream=True,
+        headers=headers,
+        timeout=(CONNECT_TIMEOUT_S, READ_TIMEOUT_S),
+    )
     response.raise_for_status()
 
     total_size = int(response.headers.get('content-length', 0))

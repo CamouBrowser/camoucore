@@ -245,7 +245,11 @@ it("keeps the local database when a refresh fails", async () => {
 		get: () => null,
 		metadata: { buildEpoch: new Date(Date.now() - 9 * DAY_MS) },
 	});
-	g.geoipDeps.downloadMmdb = offline;
+	const tried: unknown[][] = [];
+	g.geoipDeps.downloadMmdb = (...args: unknown[]) => {
+		tried.push(args);
+		return offline();
+	};
 
 	const { warnings } = await w.recordWarnings(async () => {
 		// The lookup reaching the local database is what this checks
@@ -254,6 +258,8 @@ it("keeps the local database when a refresh fails", async () => {
 		);
 	});
 
+	// Not a first download's 30 s: the launch waits for this one's answer.
+	expect(tried).toEqual([[undefined, 5000]]);
 	expect(warnings.map((x) => x.category)).toEqual(["RuntimeWarning"]);
 	expect(warnings[0].message).toContain("source unavailable");
 	// The next launch waits a day before trying the source again

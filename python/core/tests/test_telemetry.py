@@ -6,7 +6,7 @@ from typing import Dict, List, Optional
 
 import pytest
 
-from camoucore import FIREFOX, Product
+from camoucore import FIREFOX, Product, telemetry
 from camoucore.telemetry import (
     RULES_DATA,
     Need,
@@ -308,6 +308,12 @@ def test_registrable_domain():
 
 
 # ---------------------------------------------------------------- reports
+
+
+@pytest.fixture(autouse=True)
+def sent_at_once(monkeypatch):
+    """Reports leave on a thread of their own (test_offline.py); here, as they are handed over."""
+    monkeypatch.setattr(telemetry._OUTBOX, 'put', lambda send: send())
 
 
 def reporter(sent: List[tuple], proxy=None) -> Telemetry:

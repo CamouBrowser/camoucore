@@ -7,6 +7,7 @@ from importlib.metadata import version as package_version
 
 import pytest
 
+from camoucore import telemetry as core_telemetry
 from camoucore.camoucat import async_api, sync_api, telemetry, utils
 
 
@@ -75,6 +76,8 @@ def sent(monkeypatch):
             built.append(self)
 
     monkeypatch.setattr(telemetry, 'Telemetry', Recording)
+    # Reports leave on a thread of their own; here, as they are handed over.
+    monkeypatch.setattr(core_telemetry._OUTBOX, 'put', lambda send: send())
     monkeypatch.setattr(utils, '_firefox_version', lambda path: '150.0.2')
     return SimpleNamespace(payloads=payloads, built=built)
 
