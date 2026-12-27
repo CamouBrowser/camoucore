@@ -237,6 +237,33 @@ WebGPU: `navigator.gpu` exists only where Firefox on the claimed device has it
 adapter: `requestAdapter()` returns `null`, as Firefox does for a blocked or
 software GPU. A native identity keeps the browser's own WebGPU, untouched.
 
+### Reading a page's own variables
+
+`page.evaluate()` runs in an isolated world: it shares the page's DOM, but the
+page cannot see it, and it cannot see the variables the page's scripts set.
+`grecaptcha`, `turnstile`, `jQuery` and a site's own globals read as `undefined`
+or raise "is not defined", on a page where they loaded and work. Some built-ins
+read differently there too: a new iframe's `Intl` has no properties, and reading
+an audio buffer raises an error about Xrays. A page's own scripts get neither.
+
+To read what the page sees, launch with `main_world_eval=True` and start the
+script with `mw:`:
+
+```python
+from camoucat import Camoucat
+
+with Camoucat(headless=True, main_world_eval=True) as browser:
+    page = browser.new_page()
+    page.goto("https://www.google.com/recaptcha/api2/demo")
+    page.evaluate("typeof grecaptcha")     # "undefined"
+    page.evaluate("mw:typeof grecaptcha")  # "object"
+```
+
+The page can notice what an `mw:` script does, as it would its own code, so keep
+the rest isolated. An `mw:` script returns values, not handles. A fingerprint
+probe run through a plain `page.evaluate()` reports the isolated world, not what
+a site reads: load it as a page script or run it with `mw:`.
+
 ### Turn off ad blocking
 
 uBlock Origin is on by default and runs in each browser, where it takes memory:
@@ -588,7 +615,7 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 | `canvas_noise` | `bool` | on for another OS or GPU | Random canvas and WebGL readback, as in LibreWolf. Warns. See [The canvas on another OS](#the-canvas-on-another-os). |
 | `camera` | `bool` | none | Draw an identity of a machine that has a webcam. Otherwise some have one and some have none, as real machines do. Grants no page the camera. |
 | `disable_coop` | `bool` | `False` | Turn off Cross-Origin-Opener-Policy so elements in cross-origin iframes (such as the Turnstile checkbox) can be clicked. Warns. |
-| `main_world_eval` | `bool` | `False` | Allow `page.evaluate("mw:...")` and `mw:` init scripts to run in the page's own world. |
+| `main_world_eval` | `bool` | `False` | Allow `page.evaluate("mw:...")` and `mw:` init scripts to run in the page's own world. See [Reading a page's own variables](#reading-a-pages-own-variables). |
 | `allow_addon_new_tab` | `bool` | `False` | Let addons open tabs. |
 | `enable_cache` | `bool` | `False` | Keep Firefox's page and request caches. Uses more memory. |
 | `pin_cpu_cores` | `bool` | `None` | Linux and Windows: pin the browser to as many cores as `navigator.hardwareConcurrency` claims, so a page timing parallel workers measures the same number. `None` pins where the OS can, `False` turns it off. The count is the identity's drawn one either way; macOS cannot pin, so a page there can measure the host's parallelism. Costs CPU and serializes concurrent launches. A pin the OS refuses (a restricted container) is a `LeakWarning`. |
