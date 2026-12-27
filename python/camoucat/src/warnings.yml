@@ -37,7 +37,9 @@ canvas_noise: >-
     does in LibreWolf, Tor Browser and Mullvad Browser. Stock Firefox does not
     do this, so the browser reads as a privacy-hardened Firefox. It is on because
     the identity claims another OS or GPU than this machine's, whose canvas would
-    show the real one. Pass `canvas_noise=False` to keep stock canvas behaviour.
+    show the real one. The WebGL limits it claims are not this machine's either,
+    so a page that allocates at one can be refused. Pass `canvas_noise=False` to
+    keep stock canvas behaviour.
 
 host_profile_override: >-
     This Camoucat Pro host profile presents the machine it runs on, and {options}

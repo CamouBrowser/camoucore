@@ -227,7 +227,11 @@ come from the real OS, driver and GPU, whatever the identity claims.
   readback return random data, as in LibreWolf, Tor Browser and Mullvad
   Browser. Stock Firefox does not do this, so the launch prints a
   `LeakWarning`; the browser reads as a privacy-hardened Firefox rather than a
-  stock one.
+  stock one. The WebGL limits are the claimed GPU's as well, but this machine's
+  driver enforces its own: where the claim is higher (`MAX_TEXTURE_SIZE` 32768
+  on a driver that stops at 16384), an allocation at the claimed limit fails.
+  The gap is widest on a server without a GPU. An identity on the host's OS that
+  names no GPU has no such gap.
 
 `canvas_noise=True` turns the protection on for any OS (and draws a GPU),
 `canvas_noise=False` never.

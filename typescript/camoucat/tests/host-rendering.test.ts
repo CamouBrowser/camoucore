@@ -219,7 +219,9 @@ describe.skipIf(!MODEL.ok)("another OS", () => {
 			caught.some(
 				(w) =>
 					w.category === "LeakWarning" &&
-					w.message.includes("canvas_noise: false"),
+					w.message.includes("canvas_noise: false") &&
+					// The claimed WebGL limits are not backed by the host either (camoucore#12).
+					w.message.includes("WebGL limits"),
 			),
 		).toBe(true);
 	});
