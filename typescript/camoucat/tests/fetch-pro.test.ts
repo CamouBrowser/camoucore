@@ -155,6 +155,7 @@ afterEach(() => {
 	process.argv = savedArgv;
 	process.exitCode = undefined;
 	vi.doUnmock("../src/pro-update.js");
+	vi.doUnmock("../src/browser-pin.js");
 	vi.doUnmock("../../core/src/geolocation.js");
 	vi.doUnmock("../../core/src/browserforge-model.js");
 	vi.unstubAllGlobals();
@@ -582,6 +583,58 @@ it("follows the Pro channel with `camoucat fetch` once it is chosen", async () =
 
 	expect(result.code, result.output).toBe(0);
 	expect((await installed()).get(SECOND)?.isActive).toBe(true);
+});
+
+it.each([
+	["nothing installed", false],
+	["the paired build active", true],
+])("a published launcher launches the Pro release it fetched, with %s", async (_name, pairedInstalled) => {
+	// A published launcher is stamped with the public build it pairs with, which
+	// it launches until the user chooses another. `fetch pro` is that choice.
+	const pinFile = path.join(tmp, "browser-pin.json");
+	fs.writeFileSync(
+		pinFile,
+		JSON.stringify({
+			tag: "v159.0-beta.52",
+			repo: "daijro/camoucat",
+			repo_name: "Official",
+			version: "159.0",
+			build: "beta.52",
+		}),
+	);
+	vi.doMock("../src/browser-pin.js", async (load) => {
+		const actual = await load<typeof import("../src/browser-pin.js")>();
+		actual.browserPinDeps.file = pinFile;
+		return actual;
+	});
+	const activePath = async () => {
+		vi.resetModules();
+		return (await import("../src/multiversion.js")).getActivePath();
+	};
+	if (pairedInstalled) {
+		const relative = "browsers/official/159.0-beta.52";
+		const cache = path.join(tmp, "cache", "camoucat");
+		const paired = path.join(cache, relative);
+		fs.mkdirSync(paired, { recursive: true });
+		fs.writeFileSync(
+			path.join(paired, "version.json"),
+			JSON.stringify({ version: "159.0", build: "beta.52" }),
+		);
+		fs.writeFileSync(path.join(cache, ".0.5_FLAG"), "");
+		fs.writeFileSync(
+			path.join(cache, "config.json"),
+			JSON.stringify({ active_version: relative }),
+		);
+		expect(await activePath()).toBe(paired);
+	}
+	publish(FIRST);
+
+	const result = await fetchPro();
+
+	expect(result.code, result.output).toBe(0);
+	const build = (await installed()).get(FIRST);
+	expect(build?.isActive).toBe(true);
+	expect(await activePath()).toBe(build?.path);
 });
 
 it("installs by name a release numbered after a plus", async () => {
