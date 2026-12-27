@@ -2331,6 +2331,12 @@ async function buildLaunchOptions(
 	if (headless === true && utilsDeps.hostOsKey() === "lin") {
 		drawHeadlessOnGpu(env, resolvedExecutable);
 	}
+	// Juggler focuses the window before each action, and on macOS Gecko takes the
+	// focus from the user's app for it, at every page and click (daijro/camoucat#739).
+	// The page stays focused without it (tribal rule driven-pages-stay-focused).
+	if (!headless && utilsDeps.hostOsKey() === "mac") {
+		setInto(firefox_user_prefs, "mozilla.widget.raise-on-setfocus", false);
+	}
 
 	// A Pro build does not start without a lease. The caller's own lease file,
 	// if they hold one, wins, as every other variable in the environment does.
