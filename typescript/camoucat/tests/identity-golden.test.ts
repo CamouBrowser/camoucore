@@ -228,12 +228,18 @@ describe("font draws", () => {
 describe("voice draws", () => {
 	const fx = load("voices.json.gz");
 	it(`reproduces ${fx.cases.length} voice lists`, () => {
+		// A Linux list is about 14000 voices, one of a few grids. Hashing the same
+		// one again for every seed took most of the camoucat suite's time.
+		const hashes = new Map<string, string>();
 		for (const c of fx.cases) {
 			const voices = fp.generateRandomVoiceSubset(c.os, c.locale, c.seed);
 			const label = `${c.os} ${c.locale} seed ${c.seed}`;
 			if (c.voices) expect(voices, label).toEqual(c.voices);
 			expect(voices.length, label).toBe(c.len);
-			expect(h(voices), label).toBe(c.hash);
+			const text = JSON.stringify(voices);
+			const hash = hashes.get(text) ?? h(voices);
+			hashes.set(text, hash);
+			expect(hash, label).toBe(c.hash);
 		}
 	});
 	it("voice URIs", () => {
