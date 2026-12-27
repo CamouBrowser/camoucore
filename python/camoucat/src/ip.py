@@ -55,6 +55,17 @@ def proxy_auth_env(auth: Dict[str, Any]) -> Dict[str, str]:
     return {PROXY_AUTH_ENV: json.dumps(auth, separators=(',', ':'))}
 
 
+def launch_proxy_auth(launch_options: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The credentials proxy_auth_env put in a launch's environment, or None.
+
+    Playwright gives a persistent context the launch proxy as the context's
+    own, and Juggler sends only a context's own credentials with it, so that
+    context needs them in an init script as well.
+    """
+    value = (launch_options.get('env') or {}).get(PROXY_AUTH_ENV)
+    return json.loads(value) if value else None
+
+
 def proxy_auth_init_script(auth: Dict[str, Any]) -> str:
     """
     The init script that hands a context's SOCKS5 credentials to Juggler.
