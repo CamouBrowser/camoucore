@@ -128,7 +128,8 @@ describe("applyLaunchRules", () => {
 			return config.fonts;
 		};
 		try {
-			expect(fonts(["Arial", "Sitka Small", "Sitka Text"])).toEqual([
+			const listed = Object.freeze(["Arial", "Sitka Small", "Sitka Text"]);
+			expect(fonts(listed as string[])).toEqual([
 				"Arial",
 				"Sitka Small",
 				"Sitka Text",
