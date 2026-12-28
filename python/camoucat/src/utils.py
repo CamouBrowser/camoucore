@@ -466,7 +466,11 @@ def apply_launch_rules(
     `envPaths` to a file relative to the build's directory, which must exist,
     `envPathsOptional` likewise but only when the file exists, and
     `envFromConfig` to the value of a config key when the identity has one.
-    `config` sets config keys. `ldPreload` appends each build-relative
+    `config` sets config keys. `fontAliases` adds, for each family the font
+    list has, the names a page can also ask that OS for ({"Arial": ["Arial
+    Black"]}): the list blocks a name it lacks. It is a list of {`add`, `with`},
+    where `with`, if given, names families of which the list must have one.
+    `ldPreload` appends each build-relative
     library that exists to LD_PRELOAD (appended, never replacing one the
     caller has), and `envCacheDirs` points each variable at a per-user cache
     directory of that name, created on demand. A pref the caller set, a config
@@ -528,6 +532,13 @@ def apply_launch_rules(
                 env[key] = resolved
         for key, value in rule.get('config', {}).items():
             config.setdefault(key, value)
+        for aliases in rule.get('fontAliases', []):
+            fonts = config.get('fonts') or []
+            if 'with' in aliases and not set(aliases['with']) & set(fonts):
+                continue
+            added = [name for family, names in aliases['add'].items() if family in fonts for name in names]
+            if added:
+                config['fonts'] = list(dict.fromkeys([*fonts, *added]))
         # `env` is the caller's environment (a copy of os.environ by default)
         # and is spread last into the launch environment, so appending here is
         # what keeps an LD_PRELOAD someone already has.

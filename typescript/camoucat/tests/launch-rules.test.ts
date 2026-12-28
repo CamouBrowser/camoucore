@@ -102,6 +102,53 @@ describe("applyLaunchRules", () => {
 		}
 	});
 
+	it("adds font aliases for the families the list has", () => {
+		const launch = path.join(BUILD, "launch.json");
+		const add = {
+			Arial: ["Arial Black"],
+			Absent: ["Absent Light"],
+			"Sitka Text": ["Sitka"],
+			"Sitka Small": ["Sitka"],
+		};
+		const office = {
+			with: ["Office One", "Office Two"],
+			add: { Arial: ["Arial Narrow"] },
+		};
+		fs.writeFileSync(
+			launch,
+			JSON.stringify({
+				rules: [
+					{ target: ["win"], host: ["lin"], fontAliases: [{ add }, office] },
+				],
+			}),
+		);
+		const fonts = (listed?: string[], target = "win") => {
+			const config: Record<string, any> = listed ? { fonts: listed } : {};
+			apply(target, {}, {}, "lin", BUILD_EXE, config);
+			return config.fonts;
+		};
+		try {
+			const listed = Object.freeze(["Arial", "Sitka Small", "Sitka Text"]);
+			expect(fonts(listed as string[])).toEqual([
+				"Arial",
+				"Sitka Small",
+				"Sitka Text",
+				"Arial Black",
+				"Sitka",
+			]);
+			expect(fonts(["Arial", "Office Two", "Arial Black"])).toEqual([
+				"Arial",
+				"Office Two",
+				"Arial Black",
+				"Arial Narrow",
+			]);
+			expect(fonts(["Arial"], "lin")).toEqual(["Arial"]);
+			expect(fonts()).toBeUndefined();
+		} finally {
+			fs.writeFileSync(launch, JSON.stringify(RULES));
+		}
+	});
+
 	it("fails loudly on a missing env path", () => {
 		fs.rmSync(LIB);
 		try {
