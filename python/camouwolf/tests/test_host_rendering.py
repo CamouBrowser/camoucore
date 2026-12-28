@@ -1,5 +1,7 @@
 """The host GPU probe's deadline is the launcher's own setting (camoucore#30)."""
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 import pytest
@@ -30,3 +32,22 @@ def test_the_probes_launch_has_the_probes_seconds(monkeypatch):
     launch = playwright.return_value.__enter__.return_value.chromium.launch
     assert launch.call_args.kwargs["timeout"] == 120_000
     browser.close.assert_called_once()
+
+
+def test_browsers_opened_at_the_same_time_share_one_probe(monkeypatch):
+    probes = []
+
+    def probe(*_):
+        probes.append(1)
+        time.sleep(0.05)
+        return ("Vendor", "Renderer")
+
+    monkeypatch.setattr(host_rendering, "probe_host_gpu", probe)
+    host_rendering._host_gpu.cache_clear()
+    try:
+        with ThreadPoolExecutor(6) as pool:
+            found = list(pool.map(lambda _: host_gpu("/opt/browser", True, {}, ()), range(6)))
+    finally:
+        host_rendering._host_gpu.cache_clear()
+    assert found == [("Vendor", "Renderer")] * 6
+    assert len(probes) == 1
