@@ -307,6 +307,21 @@ describe.each(ENGINES)("%s", (name, engine) => {
 		expect(state.modelFetched).toBe(true);
 	});
 
+	it("a fetch keeps what else the cache folder holds", async () => {
+		served.set(
+			`${API}/tags/v156.0.1-beta.33`,
+			release("v156.0.1-beta.33", "beta.33"),
+		);
+		const profile = path.join(l.root, "pro/profiles/mine/cookies.sqlite");
+		fs.mkdirSync(path.dirname(profile), { recursive: true });
+		fs.writeFileSync(profile, "mine");
+
+		await run("fetch", "official/156.0.1-beta.33");
+
+		expect(installs).toEqual([["156.0.1-beta.33", false]]);
+		expect(fs.readFileSync(profile, "utf-8")).toBe("mine");
+	});
+
 	it("fetches the paired build with one API call", async () => {
 		vi.spyOn(l.pins, "effectivePin").mockReturnValue({
 			tag: "v156.0.1-beta.33",

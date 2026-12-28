@@ -14,6 +14,7 @@ import pytest
 
 from camoucore.exceptions import UnsupportedVersion
 from camoucore.launcher.pkgman import parse_semver
+from launchers import NotInstalled
 
 
 def _install(launcher, monkeypatch, layout, build, floor):
@@ -48,20 +49,18 @@ def test_below_floor_install_is_reported_as_outdated(launcher, monkeypatch, layo
         launcher.pkgman.browser_path(download_if_missing=False)
 
 
-@pytest.mark.parametrize("layout", ["versioned", "legacy"])
-def test_at_floor_install_is_kept(launcher, monkeypatch, layout):
-    """A build at the floor is still served, in either layout."""
-    root = _install(launcher, monkeypatch, layout, build="beta.30", floor="beta.30")
+def test_at_floor_install_is_kept(launcher, monkeypatch):
+    """A build at the floor is still served."""
+    root = _install(launcher, monkeypatch, "versioned", build="beta.30", floor="beta.30")
 
     resolved = launcher.pkgman.browser_path(download_if_missing=False)
 
-    expected = root if layout == "legacy" else root / "browsers/official/152.0.4-beta.30"
-    assert resolved == expected
+    assert resolved == root / "browsers/official/152.0.4-beta.30"
 
 
-def test_below_floor_install_triggers_a_fetch(launcher, monkeypatch):
-    """The default path upgrades the install instead of raising."""
-    root = _install(launcher, monkeypatch, "versioned", build="beta.29", floor="beta.30")
+def _stub_fetch(launcher, monkeypatch):
+    """Have a download install beta.30, and record that it did."""
+    root = launcher.root
     installed = []
 
     class StubFetcher:
@@ -76,6 +75,13 @@ def test_below_floor_install_triggers_a_fetch(launcher, monkeypatch):
             (root / "config.json").write_text(json.dumps({"active_version": relative}))
 
     monkeypatch.setattr(launcher.pkgman, "new_fetcher", StubFetcher)
+    return installed
+
+
+def test_below_floor_install_triggers_a_fetch(launcher, monkeypatch):
+    """The default path upgrades the install instead of raising."""
+    root = _install(launcher, monkeypatch, "versioned", build="beta.29", floor="beta.30")
+    installed = _stub_fetch(launcher, monkeypatch)
 
     resolved = launcher.pkgman.browser_path()
 
@@ -83,11 +89,37 @@ def test_below_floor_install_triggers_a_fetch(launcher, monkeypatch):
     assert resolved == root / "browsers/official/152.0.4-beta.30"
 
 
-def test_root_probe_tolerates_the_versioned_layout(launcher):
-    """The root probe reports False, rather than raising, with no root file."""
-    launcher.root.mkdir()
+def test_a_folder_without_a_browser_is_not_installed_and_a_launch_keeps_its_files(launcher, monkeypatch):
+    """Launches by an explicit executable path leave files here, and no install flag."""
+    profile = launcher.root / "pro" / "profiles" / "mine" / "cookies.sqlite"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("mine")
 
-    assert launcher.pkgman.root_install_supported() is False
+    with pytest.raises(NotInstalled):
+        launcher.pkgman.browser_path(download_if_missing=False)
+    assert profile.read_text() == "mine"
+
+    installed = _stub_fetch(launcher, monkeypatch)
+    launcher.pkgman.browser_path()
+    assert installed == [True]
+    assert profile.read_text() == "mine"
+
+
+@pytest.mark.parametrize("key", ["build", "release", "tag"])
+def test_a_flat_install_is_outdated_whatever_its_build_and_a_launch_keeps_it(launcher, monkeypatch, key):
+    """The layout from before builds were installed side by side. Its version is
+    not read by installed_verstr(), so launching it would only fail later."""
+    launcher.root.mkdir()
+    old = launcher.root / "version.json"
+    old.write_text(json.dumps({"version": "152.0.4", key: "beta.30"}))
+
+    with pytest.raises(UnsupportedVersion, match="outdated"):
+        launcher.pkgman.browser_path(download_if_missing=False)
+
+    installed = _stub_fetch(launcher, monkeypatch)
+    assert launcher.pkgman.browser_path() == launcher.root / "browsers/official/152.0.4-beta.30"
+    assert installed == [True]
+    assert old.exists()
 
 
 def test_unsatisfiable_floor_reports_instead_of_recursing(launcher, monkeypatch):

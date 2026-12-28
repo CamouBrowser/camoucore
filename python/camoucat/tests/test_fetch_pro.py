@@ -118,7 +118,6 @@ def gate(api, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(pkgman.PKGMAN, "install_dir", cache)
     monkeypatch.setattr(pkgman.PKGMAN.pins, "own_file", tmp_path / "browser-pin.json")
     monkeypatch.setattr(pkgman.PKGMAN.pins, "wrapper_packages", ())
-    monkeypatch.setattr(type(pkgman.PKGMAN.multiversion), "remove_incompatible_data", lambda self: None)
     for name in ("ensure_browserforge_data", "download_mmdb"):
         monkeypatch.setattr(core_cli, name, lambda *a, **k: None)
     monkeypatch.setattr(pkgman, "ensure_browser_profile_dir", lambda *a, **k: None)

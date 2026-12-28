@@ -170,6 +170,48 @@ describe.each(ENGINES)("%s", (name, engine) => {
 		expect(out.join("")).toContain(`Run \`${name} fetch\` to install.`);
 	});
 
+	function zipOf(files: Record<string, string>): Buffer {
+		const zip = new AdmZip();
+		for (const [file, data] of Object.entries(files)) {
+			zip.addFile(file, Buffer.from(data));
+		}
+		return zip.toBuffer();
+	}
+
+	/**
+	 * A fetcher of `archive` as 152.0.4-beta.30, and the folder it installs to.
+	 * `meanwhile` runs while it downloads: what another process does.
+	 */
+	function fetcherOf(
+		archive: Buffer,
+		meanwhile: () => Promise<void> = async () => {},
+	) {
+		const sha256 = createHash("sha256").update(archive).digest("hex");
+
+		class Fetcher extends l.Fetcher {
+			static override async downloadFile(file: Writable): Promise<void> {
+				await meanwhile();
+				file.write(archive);
+			}
+		}
+		const fetcher = new Fetcher(
+			undefined,
+			new AvailableVersion({
+				version: new l.Version("beta.30", "152.0.4"),
+				url: "https://example.invalid/browser.zip",
+				isPrerelease: false,
+				sha256,
+			}),
+		);
+		const folder = path.join(
+			l.root,
+			"browsers",
+			"official",
+			`152.0.4-beta.30-${sha256.slice(0, 8)}`,
+		);
+		return [fetcher, folder] as const;
+	}
+
 	it.each([
 		// camoufox's zips hold the build's files at the root.
 		[
@@ -186,42 +228,16 @@ describe.each(ENGINES)("%s", (name, engine) => {
 		// A macOS zip holding only the app bundle keeps it.
 		["app bundle", { "Browser.app/Contents/Info.plist": "x" }, ["Browser.app"]],
 	])("an install of a %s archive puts the build directly in its folder", async (_layout, files, expected) => {
-		const zip = new AdmZip();
-		for (const [file, data] of Object.entries(files)) {
-			zip.addFile(file, Buffer.from(data));
-		}
-		const archive = zip.toBuffer();
-		const sha256 = createHash("sha256").update(archive).digest("hex");
-
-		class Fetcher extends l.Fetcher {
-			static override async downloadFile(file: Writable): Promise<void> {
-				file.write(archive);
-			}
-		}
-		const fetcher = new Fetcher(
-			undefined,
-			new AvailableVersion({
-				version: new l.Version("beta.30", "152.0.4"),
-				url: "https://example.invalid/browser.zip",
-				isPrerelease: false,
-				sha256,
-			}),
-		);
+		const [fetcher, folder] = fetcherOf(zipOf(files));
 		expect(await fetcher.install()).toBe(true);
-
-		const folder = path.join(
-			l.root,
-			"browsers",
-			"official",
-			`152.0.4-beta.30-${sha256.slice(0, 8)}`,
-		);
 		expect(fs.readdirSync(folder).sort()).toEqual(
 			[...expected, "version.json"].sort(),
 		);
 		expect(
-			JSON.parse(fs.readFileSync(path.join(folder, "version.json"), "utf-8"))
-				.sha256,
-		).toBe(sha256);
+			JSON.parse(
+				fs.readFileSync(path.join(folder, "version.json"), "utf-8"),
+			).sha256.slice(0, 8),
+		).toBe(folder.slice(-8));
 		expect(fs.existsSync(path.join(l.root, ".0.5_FLAG"))).toBe(true);
 		expect(out.join("")).toContain(`Extracting ${l.product.title}: `);
 		expect(out.join("")).toContain(
@@ -258,9 +274,87 @@ describe.each(ENGINES)("%s", (name, engine) => {
 			/ENOSPC/,
 		);
 		expect(
-			fs.existsSync(
-				path.join(l.multiversion.browsersDir, "example", "152.0.4-beta.99"),
-			),
-		).toBe(false);
+			fs.readdirSync(path.join(l.multiversion.browsersDir, "example")),
+		).toEqual([]);
+	});
+
+	const ARCHIVE = zipOf({ "top/browser-bin": "x", "top/lib.so": "y" });
+	const files = (folder: string) => fs.readdirSync(folder).sort();
+	const connectionLost = async () => {
+		throw new Error("connection lost");
+	};
+
+	it("a launch during the first download leaves both with one good build", async () => {
+		const [theirs, folder] = fetcherOf(ARCHIVE);
+		l.pkgman.deps.newFetcher = async () => theirs;
+
+		const [ours] = fetcherOf(ARCHIVE, async () => {
+			expect(await l.pkgman.ensureInstalled()).toBe(folder);
+			fs.writeFileSync(path.join(folder, "in-use"), "");
+		});
+		expect(await ours.install()).toBe(true);
+
+		// The build that was finished first is the one that stays.
+		expect(files(folder)).toEqual([
+			"browser-bin",
+			"in-use",
+			"lib.so",
+			"version.json",
+		]);
+		expect(files(path.dirname(folder))).toEqual([path.basename(folder)]);
+		expect(l.pkgman.browserPath()).toBe(folder);
+	});
+
+	it("a failed install leaves another's finished build alone", async () => {
+		const [theirs, folder] = fetcherOf(ARCHIVE);
+		const [ours] = fetcherOf(ARCHIVE, async () => {
+			await theirs.install();
+			await connectionLost();
+		});
+		await expect(ours.install()).rejects.toThrow("connection lost");
+
+		expect(files(folder)).toEqual(["browser-bin", "lib.so", "version.json"]);
+		expect(files(path.dirname(folder))).toEqual([path.basename(folder)]);
+	});
+
+	it("replace swaps the build once the new one is ready", async () => {
+		const [fetcher, folder] = fetcherOf(ARCHIVE);
+		await fetcher.install();
+		fs.writeFileSync(path.join(folder, "old"), "");
+
+		const [failing] = fetcherOf(ARCHIVE, connectionLost);
+		await expect(failing.install(true)).rejects.toThrow("connection lost");
+		expect(files(folder)).toEqual([
+			"browser-bin",
+			"lib.so",
+			"old",
+			"version.json",
+		]);
+
+		await fetcher.install(true);
+		expect(files(folder)).toEqual(["browser-bin", "lib.so", "version.json"]);
+		expect(files(path.dirname(folder))).toEqual([path.basename(folder)]);
+	});
+
+	it("a killed install is not an install, and is removed a day later", async () => {
+		const [fetcher, folder] = fetcherOf(ARCHIVE);
+		// Unpacked in place, as launchers did before, and beside it, as they do now.
+		fs.mkdirSync(folder, { recursive: true });
+		fs.writeFileSync(path.join(folder, "half"), "");
+		const data = { version: "152.0.4", build: "beta.30" };
+		const abandoned = addInstall("official", ".abandoned", data);
+		const yesterday = Date.now() / 1000 - 25 * 3600;
+		fs.utimesSync(abandoned, yesterday, yesterday);
+		addInstall("official", ".running", data);
+		expect(l.multiversion.listInstalled()).toEqual([]);
+
+		await fetcher.install();
+
+		expect(files(folder)).toEqual(["browser-bin", "lib.so", "version.json"]);
+		expect(files(path.dirname(folder))).toEqual([
+			".running",
+			path.basename(folder),
+		]);
+		expect(l.multiversion.listInstalled().map((v) => v.path)).toEqual([folder]);
 	});
 });

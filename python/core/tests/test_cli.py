@@ -217,7 +217,6 @@ def installs(launcher, monkeypatch):
             installed.append((self.repo_config.name, self.selected.version.full_string, i_know_what_im_doing))
 
     monkeypatch.setattr(launcher.cli, "update", Update)
-    monkeypatch.setattr(launcher.multiversion, "remove_incompatible_data", lambda: None)
     for name in ("ensure_browserforge_data", "download_mmdb"):
         monkeypatch.setattr(core_cli, name, lambda *a, **k: None)
     return installed
@@ -236,6 +235,20 @@ def test_a_named_build_is_fetched_with_one_api_call(launcher, github, installs):
     assert result.exit_code == 0, result.output
     assert _api_requests(requested) == [f"{API}/tags/v156.0.1-beta.33"]
     assert installs == [("Official", "156.0.1-beta.33", False)]
+
+
+def test_a_fetch_keeps_what_else_the_cache_folder_holds(launcher, github, installs):
+    served, _ = github
+    served[f"{API}/tags/v156.0.1-beta.33"] = _release(launcher, served, "v156.0.1-beta.33", "beta.33")
+    profile = launcher.root / "pro" / "profiles" / "mine" / "cookies.sqlite"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("mine")
+
+    result = invoke(launcher, "fetch", "official/156.0.1-beta.33")
+
+    assert result.exit_code == 0, result.output
+    assert installs == [("Official", "156.0.1-beta.33", False)]
+    assert profile.read_text() == "mine"
 
 
 def test_the_paired_build_is_fetched_with_one_api_call(launcher, github, installs):

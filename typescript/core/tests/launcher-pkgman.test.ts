@@ -243,44 +243,86 @@ describe.each(ENGINES)("%s", (name, engine) => {
 				install(layout, "beta.29", "beta.30");
 				expect(() => l.pkgman.browserPath()).toThrow(UnsupportedVersion);
 			});
-
-			it(`keeps an at-floor ${layout} install`, () => {
-				const root = install(layout, "beta.30", "beta.30");
-				expect(l.pkgman.browserPath()).toBe(
-					layout === "legacy"
-						? root
-						: path.join(root, "browsers/official/152.0.4-beta.30"),
-				);
-			});
 		}
 
-		it("upgrades a below-floor install instead of raising", async () => {
-			const root = install("versioned", "beta.29", "beta.30");
+		it("keeps an at-floor install", () => {
+			const root = install("versioned", "beta.30", "beta.30");
+			expect(l.pkgman.browserPath()).toBe(
+				path.join(root, "browsers/official/152.0.4-beta.30"),
+			);
+		});
+
+		/** Have a download install beta.30, and record that it did. */
+		function stubFetch() {
 			const installed: boolean[] = [];
 			l.pkgman.deps.newFetcher = async () => ({
 				async install() {
 					installed.push(true);
 					const relative = "browsers/official/152.0.4-beta.30";
-					fs.mkdirSync(path.join(root, relative), { recursive: true });
+					fs.mkdirSync(path.join(l.root, relative), { recursive: true });
 					fs.writeFileSync(
-						path.join(root, relative, "version.json"),
+						path.join(l.root, relative, "version.json"),
 						JSON.stringify({ version: "152.0.4", build: "beta.30" }),
 					);
 					fs.writeFileSync(
-						path.join(root, "config.json"),
+						path.join(l.root, "config.json"),
 						JSON.stringify({ active_version: relative }),
 					);
 				},
 			});
+			return installed;
+		}
+
+		it("upgrades a below-floor install instead of raising", async () => {
+			const root = install("versioned", "beta.29", "beta.30");
+			const installed = stubFetch();
 			expect(await l.pkgman.ensureInstalled()).toBe(
 				path.join(root, "browsers/official/152.0.4-beta.30"),
 			);
 			expect(installed).toEqual([true]);
 		});
 
-		it("the root probe reports false, rather than raising, with no root file", () => {
-			fs.mkdirSync(l.root, { recursive: true });
-			expect(l.pkgman.rootInstallSupported()).toBe(false);
+		it("a folder without a browser is not installed, and a launch keeps its files", async () => {
+			// Launches by an explicit executable path leave files here, and no
+			// install flag.
+			const profile = path.join(l.root, "pro/profiles/mine/cookies.sqlite");
+			fs.mkdirSync(path.dirname(profile), { recursive: true });
+			fs.writeFileSync(profile, "mine");
+
+			expect(() => l.pkgman.browserPath()).toThrow(NotInstalled);
+			expect(fs.readFileSync(profile, "utf-8")).toBe("mine");
+
+			const installed = stubFetch();
+			await l.pkgman.ensureInstalled();
+			expect(installed).toEqual([true]);
+			expect(fs.readFileSync(profile, "utf-8")).toBe("mine");
+		});
+
+		it.each([
+			"build",
+			"release",
+			"tag",
+		])("a flat install is outdated whatever its %s, and a launch keeps it", async (key) => {
+			// The layout from before builds were installed side by side. Its
+			// version is not read by installedVerStr(), so launching it would
+			// only fail later.
+			fs.mkdirSync(l.root);
+			const old = path.join(l.root, "version.json");
+			fs.writeFileSync(
+				old,
+				JSON.stringify({ version: "152.0.4", [key]: "beta.30" }),
+			);
+
+			expect(() => l.pkgman.browserPath()).toThrow(
+				`${l.product.title} executable is outdated.`,
+			);
+
+			const installed = stubFetch();
+			expect(await l.pkgman.ensureInstalled()).toBe(
+				path.join(l.root, "browsers/official/152.0.4-beta.30"),
+			);
+			expect(installed).toEqual([true]);
+			expect(fs.existsSync(old)).toBe(true);
 		});
 
 		it("an unsatisfiable floor reports instead of recursing", async () => {
