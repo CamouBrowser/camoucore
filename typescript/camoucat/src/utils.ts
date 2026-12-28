@@ -794,9 +794,8 @@ export function applyLaunchRules(
 		? buildFile(executablePath, "launch.json")
 		: utilsDeps.getPath("launch.json");
 	if (!fs.existsSync(launchFile)) return;
-	const rules: LaunchRule[] = JSON.parse(
-		fs.readFileSync(launchFile, "utf-8"),
-	).rules;
+	const rules: LaunchRule[] =
+		JSON.parse(fs.readFileSync(launchFile, "utf-8")).rules ?? [];
 
 	const hostOs = utilsDeps.hostOsKey();
 	const applies = (rule: LaunchRule): boolean =>
@@ -1612,14 +1611,12 @@ export function contextIdentity(
 	const launchedAs: string | undefined = browser._camoucatLaunchOs;
 	const ownOs = hostOs ? OS_NAMES[hostOs] : hostOsName();
 	const presetPlatform = preset?.navigator?.platform;
-	const asked = presetPlatform ? targetOsFromPlatform(presetPlatform) : os;
-	if (
-		asked &&
-		launchedAs &&
-		asked !== launchedAs &&
-		!(iKnowWhatImDoing || browser._camoucatAnyOs)
-	)
-		refuseOtherOs([asked], ownOs, warningText);
+	const asked = [
+		os,
+		presetPlatform ? targetOsFromPlatform(presetPlatform) : undefined,
+	].filter((name): name is string => Boolean(name) && name !== launchedAs);
+	if (launchedAs && !(iKnowWhatImDoing || browser._camoucatAnyOs))
+		refuseOtherOs(asked, ownOs, warningText);
 	if (!hostOs) return [os || launchedAs || ownOs, false];
 	const hostName = OS_NAMES[hostOs];
 	const hasPreset = pyTruthy(preset);

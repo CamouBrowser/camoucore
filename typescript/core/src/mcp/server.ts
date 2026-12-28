@@ -1029,8 +1029,9 @@ export function createServer(
 			title: "Open a browser session",
 			description:
 				"Launch one browser with a fresh identity. `os` is the identity's OS; left out, " +
-				"it is this machine's. Another OS leaks unless the browser is a Pro build, and is refused " +
-				"unless the person accepts that and `i_know_what_im_doing` is true. `visible` opens a window a person can see and take over with " +
+				"it is this machine's. A standard build refuses another OS, whose fingerprint leaks, " +
+				"unless the person accepts that and `i_know_what_im_doing` is true; a Pro build also renders " +
+				"Windows on Linux. `visible` opens a window a person can see and take over with " +
 				"hand_off. `humanize` (default true) moves, types and scrolls like a person; false " +
 				"sends each action as Playwright does, which is faster and easier to detect. " +
 				"`passthrough` launches with this machine's own fingerprint instead of a drawn one." +

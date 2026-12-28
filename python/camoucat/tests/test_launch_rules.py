@@ -47,7 +47,7 @@ def _apply(build, target_os, prefs=None, env=None, host="lin", monkeypatch=None,
     monkeypatch.setattr(utils, "_host_os_key", lambda: host)
     prefs = {} if prefs is None else prefs
     env = {} if env is None else env
-    utils.apply_launch_rules(target_os, config or {}, prefs, set(prefs), env, path=build)
+    utils.apply_launch_rules(target_os, {} if config is None else config, prefs, set(prefs), env, path=build)
     return prefs, env
 
 

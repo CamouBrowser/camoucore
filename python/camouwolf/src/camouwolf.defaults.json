@@ -37,7 +37,7 @@
   },
   "os": {
     "default": null,
-    "about": "Operating system of the identity: \"windows\", \"macos\", \"linux\", or a list to choose from. null is this machine's own OS (Pro on Linux also draws Windows). Another OS needs Camouwolf Pro, or i_know_what_im_doing.",
+    "about": "Operating system of the identity: \"windows\", \"macos\", \"linux\", or a list to choose from. null is this machine's own OS (Pro on Linux also draws Windows). Another OS needs Camouwolf Pro, or i_know_what_im_doing or allow_os_mismatch to accept its leaks.",
     "examples": ["windows", ["windows", "linux"]]
   },
   "proxy": {

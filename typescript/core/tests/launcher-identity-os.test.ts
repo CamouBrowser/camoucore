@@ -12,7 +12,7 @@ import {
 import { recordWarnings } from "../src/warnings.js";
 
 const text = (key: string, values: Record<string, unknown> = {}) =>
-	`${key} ${values.identity ?? ""} on ${values.host}`;
+	`${key} ${values.identity ?? ""} on ${values.host} set accept=True`;
 
 async function choose(
 	asked: string | string[] | undefined,
@@ -57,6 +57,12 @@ describe("the OS a standard launch claims", () => {
 		);
 	});
 
+	it("names the ones Pro renders, and the option as JavaScript writes it", async () => {
+		await expect(choose(["windows", "macos"], "linux")).rejects.toThrow(
+			"cross_os_pro Windows on Linux set accept: true",
+		);
+	});
+
 	it("is the one asked for once accepted", async () => {
 		expect(await choose("windows", "linux", true)).toEqual(["windows", []]);
 		expect(await choose(["windows", "linux"], "linux", true)).toEqual([
@@ -68,7 +74,7 @@ describe("the OS a standard launch claims", () => {
 	it("narrows a list that names this machine's, saying so if it was asked", async () => {
 		expect(await choose(["windows", "linux"], "linux")).toEqual([
 			"linux",
-			["cross_os_narrowed  on Linux"],
+			["cross_os_narrowed  on Linux set accept: true"],
 		]);
 		expect(await choose(["windows", "linux"], "linux", false, false)).toEqual([
 			"linux",

@@ -1,7 +1,6 @@
 """Which OS a launch and its contexts claim: this machine's on a standard build, whichever option asks for
 another, unless the caller accepts the leaks. Pro renders Windows on Linux, so it also draws that."""
 
-import random
 import warnings
 from unittest import mock
 
@@ -95,8 +94,7 @@ def platform(fake, **kwargs):
 
 @pytest.mark.parametrize("launch_os, says", [("linux", "Linux"), ("windows", "Win32"), ("macos", "MacIntel")])
 def test_a_context_claims_the_os_the_browser_launched_as(launch_os, says):
-    for seed in range(4):
-        random.seed(seed)
+    for _ in range(4):
         assert f'setNavigatorPlatform("{says}' in platform(browser(launch_os))
 
 
@@ -104,6 +102,9 @@ def test_a_context_claims_the_os_the_browser_launched_as(launch_os, says):
 def test_a_context_on_another_os_is_refused_as_a_launch_is(host_identity):
     with pytest.raises(UnsupportedOSSpoof, match="Camoucat Pro"):
         platform(browser(host_identity=host_identity), os="windows")
+    linux_preset = {"navigator": {"platform": "Linux x86_64"}}
+    with pytest.raises(UnsupportedOSSpoof):
+        platform(browser(host_identity=host_identity), os="windows", preset=linux_preset)
     with pytest.raises(UnsupportedOSSpoof):
         platform(browser(host_identity=host_identity), preset={"navigator": {"platform": "Win32"}})
 

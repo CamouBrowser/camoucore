@@ -469,8 +469,9 @@ def apply_launch_rules(
     `config` sets config keys. `ldPreload` appends each build-relative
     library that exists to LD_PRELOAD (appended, never replacing one the
     caller has), and `envCacheDirs` points each variable at a per-user cache
-    directory of that name, created on demand. A pref or config key the
-    caller set, or a variable already in the environment, is never replaced.
+    directory of that name, created on demand. A pref the caller set, a config
+    key the identity has, or a variable already in the environment, is never
+    replaced.
 
     An `exclusive` rule owns its variables: where it does not apply they are
     removed from the environment, the caller's included, so a feature meant for
@@ -1163,9 +1164,9 @@ def context_identity(
     own_os = OS_NAMES.get(host_os or _host_os_key() or '')
     preset_platform = preset.get('navigator', {}).get('platform', '') if preset else ''
     preset_os = platform_to_os(preset_platform) if preset else None
-    asked = platform_to_os(preset_platform) if preset_platform else os
-    if asked and launched_as and asked != launched_as and not (i_know_what_im_doing or marks.get('_camoucat_any_os')):
-        refuse_other_os([asked], own_os, WARNINGS_DATA)
+    asked = [name for name in (os, preset_os if preset_platform else None) if name and name != launched_as]
+    if launched_as and not (i_know_what_im_doing or marks.get('_camoucat_any_os')):
+        refuse_other_os(asked, own_os, WARNINGS_DATA)
     if host_os is None:
         return os or launched_as or own_os, False
     host_name = OS_NAMES[host_os]

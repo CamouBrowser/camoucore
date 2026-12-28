@@ -210,14 +210,14 @@ or use one browser per OS.
 
 A launch claims this machine's OS unless you name another. A standard build
 renders text, graphics and maths as this machine does, so an identity on another
-OS contradicts what a page measures: `os`, a fingerprint, a preset or a user agent
-that asks for one raises `UnsupportedOSSpoof`. A list that names this machine's OS
+OS contradicts what a page measures: `os`, a `cpu`, a fingerprint, a preset or a
+user agent that asks for one raises `UnsupportedOSSpoof`. A list that names this machine's OS
 uses that one, with a `LeakWarning`.
 
 - **Camoucat Pro** renders Windows on a Linux machine. No build renders macOS on
   another machine, or another OS on a Mac.
-- **`i_know_what_im_doing=True`** launches it anyway, leaks included, and
-  silences the other leak warnings too.
+- **`i_know_what_im_doing=True`** launches it anyway, leaks included. It
+  also silences the leak warnings that options print.
 
 ### The canvas on another OS
 
@@ -611,7 +611,7 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 |---|---|---|---|
 | `passthrough` | `bool` | `False` | Present this machine: no identity is drawn or injected. See [Passthrough](#passthrough). |
 | `telemetry` | `bool` | `True` | Report anti-bot outcomes. See [Telemetry](#telemetry). Not taken by `launch_options` or `launch_server`. |
-| `os` | `str` or `list[str]` | this machine's | `"windows"`, `"macos"`, `"linux"`, or a list to pick from. Another OS than this machine's needs Camoucat Pro (see [Another OS than this machine's](#another-os-than-this-machines)). |
+| `os` | `str` or `list[str]` | this machine's | `"windows"`, `"macos"`, `"linux"`, or a list to pick from. Another OS than this machine's needs Camoucat Pro, or `i_know_what_im_doing=True` to accept its leaks (see [Another OS than this machine's](#another-os-than-this-machines)). |
 | `headless` | `bool`, `"virtual"` or `"virtual-gpu"` | `False` | See [Headless modes](#headless-modes). |
 | `gpu` | `str` or `int` | `CAMOUCAT_GPU`, or the only GPU | The card for `headless=True` on Linux (there, unset, also the one the host booted on) and `headless="virtual-gpu"`. See [The GPU display](#the-gpu-display). Not taken by `launch_options`. |
 | `require_gpu` | `bool` | `True` | With `headless="virtual-gpu"`, fail the launch when the browser does not render on the card; `False` warns. Not taken by `launch_options`. |

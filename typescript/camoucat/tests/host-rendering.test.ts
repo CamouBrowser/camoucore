@@ -367,6 +367,10 @@ describe.skipIf(!MODEL.ok)("contexts of a browser on the host", () => {
 			for (const options of [
 				{ os: "windows" },
 				{ preset: { navigator: { platform: "Win32" } } },
+				{
+					os: "windows",
+					preset: { navigator: { platform: "Linux x86_64" } },
+				},
 			])
 				await expect(NewContext(browser, options)).rejects.toThrow(
 					"only supported with Camoucat Pro",

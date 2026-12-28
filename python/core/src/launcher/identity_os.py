@@ -32,10 +32,10 @@ def refuse_other_os(names: Iterable[str], host: Optional[str], messages: Mapping
     other = [name for name in names if name != host]
     if not host or not other:
         return
-    pro = any(name in pro_renders(host) for name in other)
+    pro = [name for name in other if name in pro_renders(host)]
     raise UnsupportedOSSpoof(
         messages['cross_os_pro' if pro else 'cross_os_unsupported'].format(
-            identity=' or '.join(_TITLES.get(name, name) for name in other), host=_TITLES.get(host, host)
+            identity=' or '.join(_TITLES.get(name, name) for name in pro or other), host=_TITLES.get(host, host)
         )
     )
 
@@ -58,7 +58,7 @@ def standard_identity_os(
     """
     if not host:
         return os if os is None or isinstance(os, str) else list(os)
-    names = [os] if isinstance(os, str) else list(os or [host])
+    names = [os] if os and isinstance(os, str) else list(os or [host])
     if host in names and not (asked and accepted):
         if asked and set(names) != {host}:
             LeakWarning.warn(messages['cross_os_narrowed'].format(host=_TITLES.get(host, host)), False)

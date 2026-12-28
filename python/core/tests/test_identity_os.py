@@ -47,6 +47,11 @@ def test_a_pair_pro_does_not_render_is_not_sold_as_pro(os, host):
     assert os not in pro_renders(host)
 
 
+def test_a_mixed_list_says_which_of_them_pro_renders():
+    with pytest.raises(UnsupportedOSSpoof, match=r'\(a Windows identity on this Linux machine\) is only supported'):
+        choose(['windows', 'macos'], 'linux')
+
+
 def test_an_accepted_os_is_the_one_asked_for():
     assert choose('windows', 'linux', accepted=True) == 'windows'
     assert choose(['windows', 'linux'], 'linux', accepted=True) == ['windows', 'linux']

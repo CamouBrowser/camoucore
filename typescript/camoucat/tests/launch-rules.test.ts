@@ -92,6 +92,16 @@ describe("applyLaunchRules", () => {
 		expect(env).toEqual({ EXAMPLE_CROSS_OS: "1", EXAMPLE_ARCH: "blackwell" });
 	});
 
+	it("a launch.json that declares no rules changes nothing", () => {
+		const launch = path.join(BUILD, "launch.json");
+		fs.writeFileSync(launch, JSON.stringify({ features: ["camera"] }));
+		try {
+			expect(apply("win")).toEqual({ prefs: {}, env: {} });
+		} finally {
+			fs.writeFileSync(launch, JSON.stringify(RULES));
+		}
+	});
+
 	it("fails loudly on a missing env path", () => {
 		fs.rmSync(LIB);
 		try {

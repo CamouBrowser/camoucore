@@ -9,7 +9,7 @@
  */
 import * as fs from "node:fs";
 import { UnsupportedOSSpoof } from "../exceptions.js";
-import { LeakWarning } from "../warnings.js";
+import { jsOptionSyntax, LeakWarning } from "../warnings.js";
 import { buildFile } from "./pkgman.js";
 import type { ListOrString } from "./utils.js";
 
@@ -47,12 +47,16 @@ export function refuseOtherOs(
 ): void {
 	const other = names.filter((name) => name !== host);
 	if (!host || !other.length) return;
-	const pro = other.some((name) => proRenders(host).includes(name));
+	const pro = other.filter((name) => proRenders(host).includes(name));
 	throw new UnsupportedOSSpoof(
-		text(pro ? "cross_os_pro" : "cross_os_unsupported", {
-			identity: other.map((name) => TITLES[name] ?? name).join(" or "),
-			host: TITLES[host] ?? host,
-		}),
+		jsOptionSyntax(
+			text(pro.length ? "cross_os_pro" : "cross_os_unsupported", {
+				identity: (pro.length ? pro : other)
+					.map((name) => TITLES[name] ?? name)
+					.join(" or "),
+				host: TITLES[host] ?? host,
+			}),
+		),
 	);
 }
 
