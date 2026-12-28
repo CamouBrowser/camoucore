@@ -31,8 +31,3 @@ export class CamouwolfNotInstalled extends BrowserNotInstalled {
 export class IncoherentIdentity extends ValueError {
 	name = "IncoherentIdentity";
 }
-
-/** Raised when the identity claims an OS this host cannot pass for. */
-export class UnsupportedOSSpoof extends ValueError {
-	name = "UnsupportedOSSpoof";
-}

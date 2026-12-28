@@ -202,6 +202,11 @@ export class InvalidOS extends Error {
 	}
 }
 
+/** Thrown when the identity claims an OS this machine's browser cannot render as. */
+export class UnsupportedOSSpoof extends ValueError {
+	name = "UnsupportedOSSpoof";
+}
+
 export class GpuDisplayError extends VirtualDisplayError {
 	constructor(message?: string) {
 		super(message ?? "The headless='virtual-gpu' display cannot be used.");

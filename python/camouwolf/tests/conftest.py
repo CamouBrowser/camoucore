@@ -98,6 +98,9 @@ def options(bundle):
         kwargs.setdefault('executable_path', bundle)
         kwargs.setdefault('exclude_addons', [DefaultAddons.UBO])
         kwargs.setdefault('headless', True)
+        if not kwargs.get('passthrough'):
+            # What an identity holds is tested on any host; which OS it may claim, in test_identity_os.py.
+            kwargs.setdefault('allow_os_mismatch', True)
         return launch_options(**kwargs)
 
     return build

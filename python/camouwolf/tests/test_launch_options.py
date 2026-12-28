@@ -16,7 +16,6 @@ from camoucore.camouwolf.exceptions import (
     NonChromeFingerprint,
     UnknownIPLocation,
     UnknownProperty,
-    UnsupportedOSSpoof,
 )
 from camoucore.camouwolf.fingerprints import Screen, chrome_viewport_width, chrome_window_reports
 from camoucore.camouwolf.webgl import chrome_gpus
@@ -72,23 +71,6 @@ def test_the_identity_is_chrome_on_the_asked_os_at_the_binarys_version(options, 
     assert config['userAgentData.uaFullVersion'] == '152.0.7977.42'
     assert coherence.validate(config, utils.get_target_os(config)) == []
     assert webgl.usable_gpu({'vendor': config['webGl:vendor'], 'renderer': config['webGl:renderer']}, os_name)
-
-
-def test_the_default_os_is_one_this_host_can_pass_for(options):
-    seen = {utils.launch_os(options()) for _ in range(12)}
-    assert seen <= {'linux', 'windows'}
-
-
-def test_macos_from_linux_is_refused_unless_overridden(options):
-    with pytest.raises(UnsupportedOSSpoof, match='macos'):
-        options(os='macos')
-    assert utils.launch_os(options(os='macos', allow_os_mismatch=True)) == 'macos'
-
-
-def test_a_windows_host_passes_for_windows_only(options, monkeypatch):
-    monkeypatch.setattr(utils, 'OS_NAME', 'win')
-    with pytest.raises(UnsupportedOSSpoof):
-        options(os='linux')
 
 
 def test_an_invalid_os_is_refused(options):
