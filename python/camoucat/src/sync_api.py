@@ -21,6 +21,7 @@ from .utils import (
     attach_socks5_auth,
     context_identity,
     host_identity,
+    mark_launch_os,
     launch_options,
     launch_config,
     launch_os,
@@ -114,6 +115,8 @@ def NewBrowser(
         browser, os = _launch(
             playwright, virtual_display, headless, from_options, persistent_context, debug, kwargs, telemetry_setting
         )
+        if kwargs.get('i_know_what_im_doing'):
+            browser._camoucat_any_os = True
         browser = _humanize_playwright.attach(
             browser, kwargs.get('humanize'), os, i_know_what_im_doing=kwargs.get('i_know_what_im_doing')
         )
@@ -188,6 +191,7 @@ def _launch(
             pro.attach_lease(lease, browser, 'disconnected')
         attach_context_defaults(browser, no_viewport_default, launch_proxy=bool(from_options.get('proxy')))
         browser._camoucat_host_identity = identity
+        mark_launch_os(browser, from_options)
         browser._camoucat_passthrough = passthrough
         page_camera.mark(browser, from_options, launch_config(from_options))
         telemetry.attach(browser, telemetry.start(from_options, telemetry_setting, passthrough), is_async=False)
@@ -214,6 +218,7 @@ def NewContext(
     webrtc_ip: Optional[str] = None,
     proxy: Optional[Dict[str, str]] = None,
     geolocation: Optional[Dict[str, float]] = None,
+    i_know_what_im_doing: Optional[bool] = None,
     **context_kwargs: Any,
 ) -> BrowserContext:
     """
@@ -226,9 +231,10 @@ def NewContext(
     Parameters:
         browser: A Browser instance from NewBrowser or Camoucat.
         preset: A fingerprint preset dict to use. If None, fpgen draws a new identity.
-        os: Target OS for the drawn identity ("windows", "macos", "linux"). On a browser launched
-            without canvas noise, contexts claim the host's OS and GPU, and another os or preset
-            raises ValueError.
+        os: Target OS for the drawn identity ("windows", "macos", "linux"), by default the launch's. Another OS
+            than this machine's needs Camoucat Pro, which renders it: a standard browser raises
+            UnsupportedOSSpoof unless i_know_what_im_doing=True. On a browser launched without canvas
+            noise, contexts claim the host's OS and GPU, and another os or preset raises ValueError.
         ff_version: Firefox major version to claim in the UA. Defaults to the browser's own.
         webrtc_ip: IPv4 or IPv6 address to spoof for WebRTC ICE candidates.
         proxy: Per-context proxy (Playwright format: {"server": "...", "username": "...", "password": "..."}).
@@ -253,7 +259,7 @@ def NewContext(
             _resolve_proxy_geo(proxy), webrtc_ip, geolocation, context_kwargs
         )
 
-    os, native_gpu = context_identity(browser, os, preset)
+    os, native_gpu = context_identity(browser, os, preset, i_know_what_im_doing)
     fp = generate_context_fingerprint(
         preset=preset, os=os, ff_version=ff_version, webrtc_ip=webrtc_ip, native_gpu=native_gpu,
     )

@@ -193,6 +193,13 @@ async function replay(scenario: any) {
 		deps.print = printBefore;
 	});
 
+	if (special.host) {
+		const hostBefore = deps.hostOsKey;
+		deps.hostOsKey = () => special.host;
+		restore.push(() => {
+			deps.hostOsKey = hostBefore;
+		});
+	}
 	if (special.generate) {
 		const base = INPUTS.fingerprints[special.generate];
 		const before = deps.generateFingerprint;

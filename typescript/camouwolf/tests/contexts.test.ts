@@ -274,7 +274,7 @@ describe.skipIf(!MODEL.ok)("NewBrowser", () => {
 		kill.mockClear();
 		await expect(
 			NewBrowser(type as any, { ...base(), headless: "virtual", os: "macos" }),
-		).rejects.toThrow(/macos/);
+		).rejects.toThrow(/macOS/);
 		expect(kill).toHaveBeenCalled();
 	});
 
@@ -572,6 +572,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
+				allow_os_mismatch: true,
 				fingerprint,
 				window: [1200, 800],
 			}),
@@ -588,7 +589,12 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			voices: [],
 		};
 		const drawn = await quietly(() =>
-			utils.launchOptions({ ...base(), os: undefined, fingerprint }),
+			utils.launchOptions({
+				...base(),
+				os: undefined,
+				allow_os_mismatch: true,
+				fingerprint,
+			}),
 		);
 		expect(configOf(drawn).voices).toEqual([]);
 		const ua =
@@ -597,6 +603,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
+				allow_os_mismatch: true,
 				config: { "navigator.userAgent": ua },
 			}),
 		);
@@ -613,7 +620,12 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			null,
 		);
 		const launch = await quietly(() =>
-			utils.launchOptions({ ...base(), os: undefined, fingerprint }),
+			utils.launchOptions({
+				...base(),
+				os: undefined,
+				allow_os_mismatch: true,
+				fingerprint,
+			}),
 		);
 		const config = configOf(launch);
 		expect(config["screen.width"]).toBeGreaterThan(0);
@@ -774,7 +786,9 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		};
 		utils.utilsDeps.hostGpu = async () =>
 			utils.utilsDeps.chromeGpus("linux")[0];
-		expect(await token({ os: "windows" })).toBe("ab".repeat(16));
+		expect(await token({ os: "windows", allow_os_mismatch: true })).toBe(
+			"ab".repeat(16),
+		);
 		// A farbled canvas is caught client-side; a hash from another GPU needs a database.
 		utils.utilsDeps.hostGpu = async () => [
 			"Example",
@@ -827,7 +841,12 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			const warn = vi
 				.spyOn(warnings.LeakWarning, "warn")
 				.mockImplementation(() => {});
-			await utils.launchOptions({ ...base(), os: "windows", cpu });
+			await utils.launchOptions({
+				...base(),
+				os: "windows",
+				allow_os_mismatch: true,
+				cpu,
+			});
 			expect(
 				warn.mock.calls.some(
 					([m]) => m === warnings.loadWarnings().x86_identity_on_arm,
@@ -855,6 +874,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 				await utils.launchOptions({
 					...base(),
 					os: "windows",
+					allow_os_mismatch: true,
 					webgl_config: pair,
 					config: { "navigator.hardwareConcurrency": 8 },
 				}),
@@ -1048,7 +1068,12 @@ describe.skipIf(!MODEL.ok)("drawFingerprint", () => {
 			asked.push(conditions.languages);
 			return real;
 		}) as any;
-		await utils.launchOptions({ ...base(), os: "windows", locale: "de-DE" });
+		await utils.launchOptions({
+			...base(),
+			os: "windows",
+			allow_os_mismatch: true,
+			locale: "de-DE",
+		});
 		const speaks = asked[0] as (value: unknown) => boolean;
 		expect(speaks(["de-de", "de"])).toBe(true);
 		expect(speaks(["en-us", "de"])).toBe(false);

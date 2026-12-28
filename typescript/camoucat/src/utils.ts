@@ -27,6 +27,10 @@ import {
 	validIPv6,
 } from "../../core/src/ip.js";
 import {
+	refuseOtherOs,
+	standardIdentityOs,
+} from "../../core/src/launcher/identity_os.js";
+import {
 	chunkCodePoints,
 	configJson,
 	type GpuDisplayOptions,
@@ -150,6 +154,7 @@ import {
 	LeakWarning,
 	loadWarnings,
 	warn,
+	warningText,
 } from "./warnings.js";
 import { firefoxGpus, sampleWebglForScreen, webglForGpu } from "./webgl.js";
 
@@ -1566,9 +1571,32 @@ export function hostIdentity(
 	return utilsDeps.hostOsKey();
 }
 
+/** This machine's OS as `os` names it; undefined where no browser runs. */
+function hostOsName(): OsName | undefined {
+	const key = utilsDeps.hostOsKey();
+	return key ? OS_NAMES[key] : undefined;
+}
+
 /**
- * The OS a new context on `browser` claims (undefined: drawn), and whether it
- * keeps the browser's own GPU (no GPU drawn or claimed for it).
+ * Record on `browser` the OS it launched as, and whether its contexts may claim
+ * another: a Pro build, which runs on a lease, renders other OSes.
+ */
+export function markLaunchOs(
+	browser: any,
+	fromOptions: Record<string, any>,
+	iKnowWhatImDoing: boolean | undefined,
+): void {
+	browser._camoucatLaunchOs = launchOs(fromOptions);
+	browser._camoucatAnyOs =
+		Boolean(iKnowWhatImDoing) || pro.LEASE_FILE_ENV in (fromOptions.env ?? {});
+}
+
+/**
+ * The OS a new context on `browser` claims, and whether it keeps the browser's
+ * own GPU (no GPU drawn or claimed for it).
+ *
+ * It is the launch's OS unless the caller names another, which a standard
+ * browser refuses (UnsupportedOSSpoof) as a launch does.
  *
  * On a browser without the canvas placeholder they are the host's OS and GPU,
  * since the canvas renders there; asking for another OS, or a preset that
@@ -1578,9 +1606,21 @@ export function contextIdentity(
 	browser: any,
 	os: string | undefined,
 	preset: Record<string, any> | undefined,
+	iKnowWhatImDoing?: boolean,
 ): [string | undefined, boolean] {
 	const hostOs: TargetOS | null | undefined = browser._camoucatHostIdentity;
-	if (!hostOs) return [os, false];
+	const launchedAs: string | undefined = browser._camoucatLaunchOs;
+	const ownOs = hostOs ? OS_NAMES[hostOs] : hostOsName();
+	const presetPlatform = preset?.navigator?.platform;
+	const asked = presetPlatform ? targetOsFromPlatform(presetPlatform) : os;
+	if (
+		asked &&
+		launchedAs &&
+		asked !== launchedAs &&
+		!(iKnowWhatImDoing || browser._camoucatAnyOs)
+	)
+		refuseOtherOs([asked], ownOs, warningText);
+	if (!hostOs) return [os || launchedAs || ownOs, false];
 	const hostName = OS_NAMES[hostOs];
 	const hasPreset = pyTruthy(preset);
 	const presetGpu = preset?.webgl ?? {};
@@ -1831,7 +1871,11 @@ export interface LaunchOptions {
 	 * (read https://github.com/daijro/camoucat/blob/main/README.md) */
 	config?: Record<string, any>;
 	/** Operating system to use for the fingerprint generation. Can be
-	 * "windows", "macos", "linux", or a list to randomly choose from. */
+	 * "windows", "macos", "linux", or a list to randomly choose from.
+	 * Default: this machine's own OS; a Pro build on Linux also draws Windows.
+	 * Another OS needs Camoucat Pro, which renders it. A standard build throws
+	 * UnsupportedOSSpoof unless `i_know_what_im_doing: true`, and takes this
+	 * machine's OS from a list that names it. */
 	os?: ListOrString;
 	/** Whether to block all images. */
 	block_images?: boolean;
@@ -2530,13 +2574,11 @@ async function buildLaunchOptions(
 	// What the lease adds to the environment, after every launch rule.
 	const proEnv: EnvVars = {};
 
-	if (leased) {
-		// Left to the draw, the identity's OS is one Pro supports here: this
-		// machine's, or Windows (pro.identityOses). Any other the caller names
-		// launches as on a standard build, with a warning, once it is drawn.
-		if (targetOsOption == null && cpu == null)
-			targetOsOption = pro.identityOses();
-	}
+	// Left to the draw, a Pro identity's OS is one Pro supports here: this
+	// machine's, or Windows (pro.identityOses). Any other the caller names
+	// launches with a warning, once it is drawn.
+	if (proBuild && targetOsOption == null && cpu == null)
+		targetOsOption = pro.identityOses();
 
 	// This machine's class, sent with every mint (host_machine): read once, before the first.
 	const machine = leased
@@ -2713,8 +2755,16 @@ async function buildLaunchOptions(
 	}
 	// Every GPU drawn or checked from here on (the OS for the CPU too) is one this Firefox reports.
 	coherence.setFirefoxMajor(ffVersionStr);
+	const osAsked = pyTruthy(targetOsOption);
 	if (cpu !== undefined && cpu !== null) {
 		targetOsOption = await osForCpu(cpu, targetOsOption);
+	} else if (
+		!osAsked &&
+		!pyTruthy(webgl_config) &&
+		config["navigator.userAgent"]
+	) {
+		// The rest of the identity is drawn for the OS the caller's user agent names.
+		targetOsOption = OS_NAMES[determineUaOs(config["navigator.userAgent"])];
 	}
 	const callerKeys: ReadonlySet<string> = new Set(Object.keys(config));
 
@@ -2757,6 +2807,15 @@ async function buildLaunchOptions(
 	} else if (pyTruthy(webgl_config)) {
 		// webgl_config requires OS to be set
 		throw new ValueError("OS must be set when using webgl_config");
+	}
+	if (!proBuild) {
+		targetOsOption = standardIdentityOs(
+			targetOsOption,
+			hostOsName(),
+			warningText,
+			i_know_what_im_doing,
+			osAsked,
+		) as typeof targetOsOption;
 	}
 
 	// The managed install is resolved lazily in Python (camoucat_path() may
@@ -2843,6 +2902,10 @@ async function buildLaunchOptions(
 	}
 
 	const targetOs = getTargetOs(config);
+	if (!proBuild && !i_know_what_im_doing) {
+		// A fingerprint or preset the caller passed names its own OS.
+		refuseOtherOs([OS_NAMES[targetOs]], hostOsName(), warningText);
+	}
 	if (cpu !== undefined && cpu !== null) {
 		Object.assign(config, coherence.resolveCpu(cpu, targetOs));
 	}

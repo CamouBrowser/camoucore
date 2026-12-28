@@ -73,7 +73,10 @@ const launch = (browser: any, options: object) =>
 describe.skipIf(!MODEL.ok)("telemetry", () => {
 	it("watches every context and page", async () => {
 		const browser = new Browser();
-		const launched: any = await launch(browser, { os: "windows" });
+		const launched: any = await launch(browser, {
+			os: "windows",
+			allow_os_mismatch: true,
+		});
 		const context = await launched.newContext();
 		const page = await launched.newPage();
 		expect(watched).toEqual([context, page.context()]);

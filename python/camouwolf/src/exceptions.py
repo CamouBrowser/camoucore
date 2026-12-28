@@ -31,11 +31,3 @@ class IncoherentIdentity(ValueError):
     """
 
     ...
-
-
-class UnsupportedOSSpoof(ValueError):
-    """
-    Raised when the identity claims an OS this host cannot pass for.
-    """
-
-    ...

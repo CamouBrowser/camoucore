@@ -164,7 +164,7 @@ class TestAnotherOs:
     def test_covering_the_canvas_warns(self):
         with on_host(), warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            launch(os="windows", i_know_what_im_doing=False)
+            launch(canvas_noise=True, i_know_what_im_doing=False)
 
         said = [str(w.message) for w in caught if issubclass(w.category, LeakWarning)]
         # The claimed WebGL limits are not backed by the host either (camoucore#12).

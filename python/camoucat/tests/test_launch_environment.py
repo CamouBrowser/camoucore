@@ -287,6 +287,7 @@ class TestGeoipIPv6:
             return Location(self.PLACES[ip])
 
         sent = {}
+        monkeypatch.setattr(utils, "_host_os_key", lambda: "win")  # the UA's own
         monkeypatch.setattr(utils, "geoip_allowed", lambda: None)
         monkeypatch.setattr(utils, "get_geolocation", geolocate)
         monkeypatch.setattr(utils, "public_ipv6", host_ipv6 if callable(host_ipv6) else lambda: host_ipv6)

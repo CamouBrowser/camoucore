@@ -32,7 +32,7 @@
   },
   "os": {
     "default": null,
-    "about": "The operating system the identity claims: \"windows\", \"macos\", \"linux\", or a list to pick from. null draws from fpgen's real-world mix.",
+    "about": "The operating system the identity claims: \"windows\", \"macos\", \"linux\", or a list to pick from. null is this machine's own OS (Pro on Linux also draws Windows). Another OS needs Camoucat Pro, or i_know_what_im_doing.",
     "examples": ["windows", ["windows", "macos"]]
   },
   "humanize": {
@@ -232,7 +232,7 @@
   },
   "i_know_what_im_doing": {
     "default": false,
-    "about": "Silence the leak warnings that options such as block_images, block_webgl and ff_version print.",
+    "about": "Silence the leak warnings that options such as block_images, block_webgl and ff_version print, and accept an identity on another OS than this machine's, which leaks without a Pro build.",
     "examples": [true]
   },
   "debug": {

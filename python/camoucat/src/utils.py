@@ -46,6 +46,7 @@ from .managed import Managed, managed_request
 from .proxy_session import ProxySession
 import warnings
 
+from camoucore.launcher.identity_os import refuse_other_os, standard_identity_os
 from camoucore.launcher.utils import (  # noqa: F401 -- part of this module's API
     STOCK_MEDIA_DEFAULTS,
     ListOrString,
@@ -1136,21 +1137,38 @@ def host_identity(from_options: Dict[str, Any], canvas_noise: Optional[bool]) ->
     return _host_os_key()
 
 
+def mark_launch_os(browser: Any, from_options: Dict[str, Any]) -> None:
+    """Record on `browser` the OS it launched as, and whether its contexts may
+    claim another: a Pro build, which runs on a lease, renders other OSes."""
+    browser._camoucat_launch_os = launch_os(from_options)
+    browser._camoucat_any_os = pro.LEASE_FILE_ENV in from_options.get('env', {})
+
+
 def context_identity(
-    browser: Any, os: Optional[str], preset: Optional[Dict[str, Any]]
+    browser: Any, os: Optional[str], preset: Optional[Dict[str, Any]], i_know_what_im_doing: Optional[bool] = None
 ) -> Tuple[Optional[str], bool]:
-    """The OS a new context on `browser` claims (None: drawn), and whether it
-    keeps the browser's own GPU (no GPU drawn or claimed for it).
+    """The OS a new context on `browser` claims, and whether it keeps the
+    browser's own GPU (no GPU drawn or claimed for it).
+
+    It is the launch's OS unless the caller names another, which a standard
+    browser refuses (UnsupportedOSSpoof) as a launch does.
 
     On a browser without the canvas placeholder they are the host's OS and
     GPU, since the canvas renders there; asking for another OS, or a preset
     that names a GPU, raises.
     """
-    host_os = vars(browser).get('_camoucat_host_identity')
+    marks = vars(browser)
+    host_os = marks.get('_camoucat_host_identity')
+    launched_as = marks.get('_camoucat_launch_os')
+    own_os = OS_NAMES.get(host_os or _host_os_key() or '')
+    preset_platform = preset.get('navigator', {}).get('platform', '') if preset else ''
+    preset_os = platform_to_os(preset_platform) if preset else None
+    asked = platform_to_os(preset_platform) if preset_platform else os
+    if asked and launched_as and asked != launched_as and not (i_know_what_im_doing or marks.get('_camoucat_any_os')):
+        refuse_other_os([asked], own_os, WARNINGS_DATA)
     if host_os is None:
-        return os, False
+        return os or launched_as or own_os, False
     host_name = OS_NAMES[host_os]
-    preset_os = platform_to_os(preset.get('navigator', {}).get('platform', '')) if preset else None
     preset_gpu = preset.get('webgl', {}) if preset else {}
     if (
         (os or host_name) != host_name
@@ -1652,7 +1670,10 @@ def launch_options(
         os (Optional[ListOrString]):
             Operating system to use for the fingerprint generation.
             Can be "windows", "macos", "linux", or a list to randomly choose from.
-            Default: ["windows", "macos", "linux"]
+            Default: this machine's own OS; a Pro build on Linux also draws Windows.
+            Another OS needs Camoucat Pro, which renders it. A standard build raises
+            UnsupportedOSSpoof unless `i_know_what_im_doing=True`, and takes this
+            machine's OS from a list that names it.
         block_images (Optional[bool]):
             Whether to block all images.
         block_webrtc (Optional[bool]):
@@ -1979,12 +2000,11 @@ def launch_options(
     # What the lease adds to the environment, after every launch rule.
     pro_env: Dict[str, str] = {}
 
-    if leased:
-        # Left to the draw, the identity's OS is one Pro supports here: this
-        # machine's, or Windows (pro.identity_oses). Any other the caller names
-        # launches as on a standard build, with a warning, once it is drawn.
-        if os is None and cpu is None:
-            os = pro.identity_oses()
+    # Left to the draw, a Pro identity's OS is one Pro supports here: this
+    # machine's, or Windows (pro.identity_oses). Any other the caller names
+    # launches with a warning, once it is drawn.
+    if pro_build is not None and os is None and cpu is None:
+        os = pro.identity_oses()
 
     profiled = profile is not None and pro_build is not None
     if profiled:
@@ -2101,8 +2121,12 @@ def launch_options(
         ff_version_str = resolve_verstr(executable_path).split('.', 1)[0]
     # Every GPU drawn or checked from here on (the OS for the CPU too) is one this Firefox reports.
     coherence.set_firefox_major(ff_version_str)
+    _os_asked = bool(os)
     if cpu is not None:
         os = _os_for_cpu(cpu, os)
+    elif not os and not webgl_config and config.get('navigator.userAgent'):
+        # The rest of the identity is drawn for the OS the caller's user agent names.
+        os = OS_NAMES[determine_ua_os(config['navigator.userAgent'])]
     _caller_keys = frozenset(config)
 
     # Snapshot which domains the USER set before fingerprint generation fills in
@@ -2139,6 +2163,11 @@ def launch_options(
     # webgl_config requires OS to be set
     elif webgl_config:
         raise ValueError('OS must be set when using webgl_config')
+
+    if pro_build is None:
+        os = standard_identity_os(
+            os, OS_NAMES.get(_host_os_key() or ''), WARNINGS_DATA, i_know_what_im_doing, asked=_os_asked
+        )
 
     # Resolve the binary that will launch before reading its version:
     # launch_path() downloads the browser when none is installed, and the
@@ -2209,6 +2238,9 @@ def launch_options(
         )
 
     target_os = get_target_os(config)
+    if pro_build is None and not i_know_what_im_doing:
+        # A fingerprint or preset the caller passed names its own OS.
+        refuse_other_os([OS_NAMES[target_os]], OS_NAMES.get(_host_os_key() or ''), WARNINGS_DATA)
     if cpu is not None:
         config.update(coherence.resolve_cpu(cpu, target_os))
 

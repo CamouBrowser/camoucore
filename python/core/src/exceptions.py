@@ -191,6 +191,14 @@ class InvalidOS(ValueError):
     ...
 
 
+class UnsupportedOSSpoof(ValueError):
+    """
+    Raised when the identity claims an OS this machine's browser cannot render as.
+    """
+
+    ...
+
+
 class GpuDisplayError(VirtualDisplayError):
     """
     Raised when the headless='virtual-gpu' display cannot be used.

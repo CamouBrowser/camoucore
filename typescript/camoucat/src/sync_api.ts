@@ -56,6 +56,7 @@ import {
 	launchConfig,
 	launchOptions,
 	launchOs,
+	markLaunchOs,
 	pinnedCoreCount,
 	STOCK_MEDIA_DEFAULTS,
 	spoofsWindowDimensions,
@@ -191,6 +192,7 @@ export async function NewBrowser(
 				canvasNoise,
 				lease,
 				passthrough,
+				kwargs.i_know_what_im_doing,
 			),
 			kwargs.humanize,
 			launchOs(fromOptions as Record<string, any>),
@@ -227,6 +229,7 @@ async function launchWith(
 	canvasNoise: boolean | undefined,
 	lease: Awaited<ReturnType<typeof claim>>,
 	passthrough = false,
+	iKnowWhatImDoing?: boolean,
 ): Promise<Browser | BrowserContext> {
 	// Persistent context. Python passes user_data_dir inside the options; the
 	// JS API takes it positionally. A user_data_dir alone also selects it.
@@ -276,6 +279,7 @@ async function launchWith(
 	attachDriverDefaults(browser);
 	markCamera(browser, fromOptions, launchConfig(fromOptions));
 	(browser as any)._camoucatHostIdentity = identity;
+	markLaunchOs(browser, fromOptions, iKnowWhatImDoing);
 	(browser as any)._camoucatPassthrough = passthrough;
 	return attachVirtualDisplay(browser, virtualDisplay);
 }
@@ -283,10 +287,15 @@ async function launchWith(
 export interface NewContextOptions extends Record<string, any> {
 	/** A fingerprint preset to use. If omitted, fpgen draws a new identity. */
 	preset?: Record<string, any>;
-	/** Target OS for the drawn identity ("windows", "macos", "linux"). On a
-	 * browser launched without canvas noise, contexts claim the host's OS and
-	 * GPU, and another os or preset throws ValueError. */
+	/** Target OS for the drawn identity ("windows", "macos", "linux"), by
+	 * default the launch's. Another OS than this machine's needs Camoucat Pro,
+	 * which renders it: a standard browser throws UnsupportedOSSpoof unless
+	 * i_know_what_im_doing is true. On a browser launched without canvas noise,
+	 * contexts claim the host's OS and GPU, and another os or preset throws
+	 * ValueError. */
 	os?: string;
+	/** Accept the leaks of an identity on another OS. */
+	i_know_what_im_doing?: boolean;
 	/** Firefox major version to claim in the UA. Defaults to the browser's own. */
 	ff_version?: string;
 	/** IPv4 or IPv6 address to spoof for WebRTC ICE candidates. */
@@ -314,6 +323,7 @@ export async function NewContext(
 		webrtc_ip,
 		proxy,
 		geolocation,
+		i_know_what_im_doing,
 		...contextOptions
 	}: NewContextOptions = {},
 ): Promise<BrowserContext> {
@@ -369,7 +379,12 @@ export async function NewContext(
 			).asString;
 	}
 
-	const [contextOs, nativeGpu] = contextIdentity(browser, os, preset);
+	const [contextOs, nativeGpu] = contextIdentity(
+		browser,
+		os,
+		preset,
+		i_know_what_im_doing,
+	);
 	const fp = generateContextFingerprint({
 		preset: preset as any,
 		os: contextOs,

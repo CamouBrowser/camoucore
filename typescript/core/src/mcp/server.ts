@@ -1028,8 +1028,9 @@ export function createServer(
 		{
 			title: "Open a browser session",
 			description:
-				"Launch one browser with a fresh identity. `os` is the identity's OS; left out, the " +
-				"launcher draws one. `visible` opens a window a person can see and take over with " +
+				"Launch one browser with a fresh identity. `os` is the identity's OS; left out, " +
+				"it is this machine's. Another OS leaks unless the browser is a Pro build, and is refused " +
+				"unless the person accepts that and `i_know_what_im_doing` is true. `visible` opens a window a person can see and take over with " +
 				"hand_off. `humanize` (default true) moves, types and scrolls like a person; false " +
 				"sends each action as Playwright does, which is faster and easier to detect. " +
 				"`passthrough` launches with this machine's own fingerprint instead of a drawn one." +
@@ -1040,6 +1041,7 @@ export function createServer(
 					: ""),
 			inputSchema: {
 				os: z.enum(["windows", "macos", "linux"]).optional(),
+				i_know_what_im_doing: z.boolean().optional(),
 				visible: z.boolean().optional(),
 				humanize: z.boolean().optional(),
 				passthrough: z.boolean().optional(),
@@ -1049,6 +1051,7 @@ export function createServer(
 		},
 		async (args: {
 			os?: "windows" | "macos" | "linux" | undefined;
+			i_know_what_im_doing?: boolean | undefined;
 			visible?: boolean | undefined;
 			humanize?: boolean | undefined;
 			passthrough?: boolean | undefined;
@@ -1106,6 +1109,7 @@ export function createServer(
 					headless: !visible,
 					humanize,
 					...(identityOs === undefined ? {} : { os: identityOs }),
+					...(args.i_know_what_im_doing ? { i_know_what_im_doing: true } : {}),
 					...(passthrough ? { passthrough: true } : {}),
 					...(copy ? { persistent_context: true, user_data_dir: copy } : {}),
 				});
