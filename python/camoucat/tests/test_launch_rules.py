@@ -235,3 +235,27 @@ def test_env_cache_dir_is_created_under_the_user_cache(build, monkeypatch, tmp_p
     assert (tmp_path / "cache" / "camoucat-example-cache").is_dir()
     _, env = _apply(build, "win", env={"EXAMPLE_CACHE": "/mine"}, monkeypatch=monkeypatch)
     assert env == {"EXAMPLE_CACHE": "/mine"}
+
+
+def test_font_aliases_follow_the_families_the_list_has(build, monkeypatch):
+    launch = build.parent / "launch.json"
+    launch.write_text(json.dumps({"rules": [{
+        "target": ["win"], "host": ["lin"],
+        "fontAliases": [
+            {"add": {"Arial": ["Arial Black"], "Absent": ["Absent Light"], "Sitka Text": ["Sitka"], "Sitka Small": ["Sitka"]}},
+            {"with": ["Office One", "Office Two"], "add": {"Arial": ["Arial Narrow"]}},
+        ],
+    }]}))
+
+    def fonts(listed, target="win"):
+        config = {} if listed is None else {"fonts": listed}
+        _apply(build, target, monkeypatch=monkeypatch, config=config)
+        return config.get("fonts")
+
+    listed = ["Arial", "Sitka Small", "Sitka Text"]
+    assert fonts(listed) == ["Arial", "Sitka Small", "Sitka Text", "Arial Black", "Sitka"]
+    assert listed == ["Arial", "Sitka Small", "Sitka Text"], "the caller's own list is not changed"
+    assert fonts(["Arial", "Office Two", "Arial Black"]) == ["Arial", "Office Two", "Arial Black", "Arial Narrow"]
+    assert fonts(["Verdana"]) == ["Verdana"]
+    assert fonts(["Arial"], target="lin") == ["Arial"]
+    assert fonts(None) is None
