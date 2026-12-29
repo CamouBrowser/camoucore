@@ -60,6 +60,9 @@ const POINTER_MS = 33;
  */
 const BUSY_SHARE = 0.25;
 
+/** The longest pause that share asks for: one slow look must not stop the view for long. */
+const PAUSE_MAX_MS = 2000;
+
 interface Watched {
 	source: Source;
 	viewers: Set<Viewer>;
@@ -98,6 +101,7 @@ function takesGzip(request: http.IncomingMessage): boolean {
 class Viewer {
 	private readonly out: Writable;
 	private readonly gzip?: zlib.Gzip;
+	private waiting = false;
 
 	constructor(request: http.IncomingMessage, response: http.ServerResponse) {
 		const gzip = takesGzip(request);
@@ -118,9 +122,16 @@ class Viewer {
 		this.out = this.gzip ?? response;
 	}
 
-	/** Still taking an earlier message. */
-	get behind(): boolean {
-		return this.out.writableNeedDrain;
+	/** Runs `send` now, or once an earlier message is taken; one waits at a time. */
+	whenReady(send: () => void): void {
+		if (!this.out.writableNeedDrain) send();
+		else if (!this.waiting) {
+			this.waiting = true;
+			this.out.once("drain", () => {
+				this.waiting = false;
+				send();
+			});
+		}
 	}
 
 	send(message: string): void {
@@ -277,7 +288,8 @@ export class LiveView {
 			if (watched.ended) break;
 			if (sight) this.show(watched, sight);
 			const busy = Date.now() - started;
-			await sleep(Math.max(FRAME_MS, busy / BUSY_SHARE) - busy);
+			const pause = Math.max(FRAME_MS, busy / BUSY_SHARE) - busy;
+			await sleep(Math.min(pause, PAUSE_MAX_MS));
 		}
 		watched.filming = false;
 		// The next run starts afresh: what a viewer then sees comes from it.
@@ -295,9 +307,12 @@ export class LiveView {
 		if (frame && "jpeg" in frame) {
 			watched.hidden = undefined;
 			watched.frame = `event: frame\ndata: ${frame.jpeg.toString("base64")}\n\n`;
-			// A viewer still taking the last frame skips this one; the next replaces it.
+			// A viewer still taking an earlier frame gets the newest once it has: a
+			// page that then stays still sends no other.
 			for (const viewer of watched.viewers) {
-				if (!viewer.behind) viewer.send(watched.frame);
+				viewer.whenReady(() => {
+					if (watched.frame && !watched.ended) viewer.send(watched.frame);
+				});
 			}
 		} else if (frame && frame.hidden !== watched.hidden) {
 			// Told once, so never skipped: a viewer that missed it would keep the last frame.
