@@ -12,6 +12,11 @@ WINDOWS_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 
 
 @pytest.fixture(autouse=True)
+def os_policy():
+    """The real one."""
+
+
+@pytest.fixture(autouse=True)
 def linux_host(monkeypatch):
     monkeypatch.setattr(utils, 'OS_NAME', 'lin')
 
@@ -19,7 +24,7 @@ def linux_host(monkeypatch):
 @pytest.fixture
 def launch(options):
     """A launch whose caller accepted nothing, and the OS it claims."""
-    return lambda **kwargs: utils.launch_os(options(**{'allow_os_mismatch': None, **kwargs}))
+    return lambda **kwargs: utils.launch_os(options(**kwargs))
 
 
 def test_a_plain_launch_claims_this_machines_os_without_a_word(launch):
@@ -45,10 +50,9 @@ def test_a_fingerprint_of_another_os_is_refused(launch):
         launch(fingerprint=fingerprint)
 
 
-@pytest.mark.parametrize('accept', ['i_know_what_im_doing', 'allow_os_mismatch'])
-def test_an_accepted_os_is_launched(launch, accept):
-    assert launch(os='windows', **{accept: True}) == 'windows'
-    assert launch(os='macos', **{accept: True}) == 'macos'
+def test_an_accepted_os_is_launched(launch):
+    assert launch(os='windows', i_know_what_im_doing=True) == 'windows'
+    assert launch(os='macos', i_know_what_im_doing=True) == 'macos'
 
 
 def test_a_list_with_this_machines_os_uses_it(launch):

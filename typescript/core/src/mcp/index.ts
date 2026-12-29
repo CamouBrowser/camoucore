@@ -11,3 +11,12 @@ export {
 	loadLauncher,
 	type ServerOptions,
 } from "./server.js";
+export {
+	bitwarden,
+	type Credentials,
+	execVault,
+	onePassword,
+	type Vault,
+	type VaultLogin,
+	vaultFor,
+} from "./vaults.js";

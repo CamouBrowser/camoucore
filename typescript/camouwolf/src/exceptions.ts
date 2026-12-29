@@ -31,3 +31,8 @@ export class CamouwolfNotInstalled extends BrowserNotInstalled {
 export class IncoherentIdentity extends ValueError {
 	name = "IncoherentIdentity";
 }
+
+/** Raised when an option needs Camouwolf Pro, which is not released yet. */
+export class ProNotAvailable extends ValueError {
+	name = "ProNotAvailable";
+}

@@ -60,28 +60,28 @@ PINNED_UA = (
 # describe the machine; everything else is a launch_options() keyword.
 CASES = [
     ('linux', 1, {'os': 'linux'}),
-    ('windows', 2, {'os': 'windows', 'allow_os_mismatch': True}),
+    ('windows', 2, {'os': 'windows', 'i_know_what_im_doing': True}),
     ('default-os', 3, {}),
     ('os-list', 4, {'os': ['windows', 'linux']}),
     ('windows-host', 5, {'host': 'win', 'os': 'windows'}),
     ('windows-host-default', 6, {'host': 'win'}),
-    ('locale', 7, {'os': 'windows', 'allow_os_mismatch': True, 'locale': 'fr-FR'}),
+    ('locale', 7, {'os': 'windows', 'i_know_what_im_doing': True, 'locale': 'fr-FR'}),
     ('locale-list', 8, {'os': 'linux', 'locale': ['en-GB', 'de-DE', 'ja']}),
-    ('geoip-ip', 9, {'os': 'windows', 'allow_os_mismatch': True, 'geoip': '198.51.100.4'}),
+    ('geoip-ip', 9, {'os': 'windows', 'i_know_what_im_doing': True, 'geoip': '198.51.100.4'}),
     ('geoip-proxy', 10, {
         'os': 'linux', 'geoip': True,
         'proxy': {'server': 'http://proxy.example:8080', 'username': 'user name', 'password': 'p@ss/w#rd'},
     }),
-    ('geoip-and-locale', 11, {'os': 'windows', 'allow_os_mismatch': True, 'geoip': '198.51.100.4', 'locale': 'en-US'}),
+    ('geoip-and-locale', 11, {'os': 'windows', 'i_know_what_im_doing': True, 'geoip': '198.51.100.4', 'locale': 'en-US'}),
     ('proxy-without-geoip', 12, {'os': 'linux', 'proxy': {'server': 'socks5://proxy.example:1080'}}),
     ('proxy-localhost', 13, {'os': 'linux', 'proxy': {'server': 'http://127.0.0.1:3128'}}),
-    ('screen-max', 14, {'os': 'windows', 'allow_os_mismatch': True, 'screen': {'max_width': 1600, 'max_height': 900}}),
+    ('screen-max', 14, {'os': 'windows', 'i_know_what_im_doing': True, 'screen': {'max_width': 1600, 'max_height': 900}}),
     ('screen-min', 15, {'os': 'linux', 'screen': {'min_width': 2560, 'min_height': 1440}}),
-    ('screen-exact', 16, {'os': 'windows', 'allow_os_mismatch': True, 'screen': {
+    ('screen-exact', 16, {'os': 'windows', 'i_know_what_im_doing': True, 'screen': {
         'min_width': 1920, 'max_width': 1920, 'min_height': 1080, 'max_height': 1080}}),
-    ('window', 17, {'os': 'windows', 'allow_os_mismatch': True, 'window': [1280, 720]}),
+    ('window', 17, {'os': 'windows', 'i_know_what_im_doing': True, 'window': [1280, 720]}),
     ('window-and-screen', 18, {'os': 'linux', 'window': [1000, 700], 'screen': {'max_width': 1920}}),
-    ('display-bound', 19, {'os': 'windows', 'allow_os_mismatch': True, 'headless': False, 'hasDisplay': True}),
+    ('display-bound', 19, {'os': 'windows', 'i_know_what_im_doing': True, 'headless': False, 'hasDisplay': True}),
     ('virtual-display', 20, {
         'os': 'linux', 'headless': False, 'virtual_display': ':99', 'virtual_display_size': [1366, 768],
         'env': {**ENV, 'WAYLAND_DISPLAY': 'wayland-0', 'DISPLAY': ':0'},
@@ -98,25 +98,29 @@ CASES = [
         'os': 'linux',
         'config': {'navigator.deviceMemory': 8, 'window.outerWidth': 1200, 'window.outerHeight': 800},
     }),
-    ('pinned-user-agent', 23, {'allow_os_mismatch': True, 'config': {'navigator.userAgent': PINNED_UA}}),
+    ('pinned-user-agent', 23, {'i_know_what_im_doing': True, 'config': {'navigator.userAgent': PINNED_UA}}),
     ('pinned-user-agent-unicode', 24, {
         'host': 'win',
         'config': {'navigator.userAgent': PINNED_UA, 'fonts': ['Arial', 'Ünïcödé Sans', '明朝', 'Emoji \U0001F600 Font'] * 180},
         'i_know_what_im_doing': True,
     }),
-    ('humanize-true', 25, {'os': 'windows', 'allow_os_mismatch': True, 'humanize': True}),
+    ('humanize-true', 25, {'os': 'windows', 'i_know_what_im_doing': True, 'humanize': True}),
     ('humanize-seed', 26, {'os': 'linux', 'humanize': {'seed': 7}}),
     ('humanize-seconds', 27, {'os': 'linux', 'humanize': 1.5}),
     ('canvas-noise', 28, {'os': 'linux', 'canvas_noise': True}),
-    ('canvas-noise-off', 73, {'os': 'windows', 'allow_os_mismatch': True, 'canvas_noise': False}),
-    ('pin-cpu-cores', 29, {'os': 'windows', 'allow_os_mismatch': True, 'pin_cpu_cores': True}),
+    ('canvas-noise-off', 73, {'os': 'windows', 'i_know_what_im_doing': True, 'canvas_noise': False}),
+    ('rendering-host', 74, {'rendering': 'host'}),
+    ('rendering-spoofed', 75, {'os': 'linux', 'rendering': 'spoofed'}),
+    ('rendering-pro', 76, {'rendering': 'pro'}),
+    ('rendering-host-named', 77, {'os': 'linux', 'rendering': 'host', 'cpu': {'manufacturer': 'amd'}}),
+    ('pin-cpu-cores', 29, {'os': 'windows', 'i_know_what_im_doing': True, 'pin_cpu_cores': True}),
     ('fonts', 30, {'os': 'linux', 'fonts': ['Comic Neue', 'Arial', 'Comic Neue']}),
-    ('custom-fonts-only', 31, {'os': 'windows', 'allow_os_mismatch': True, 'fonts': ['Inter', 'Inter', 'Roboto'], 'custom_fonts_only': True}),
+    ('custom-fonts-only', 31, {'os': 'linux', 'fonts': ['Inter', 'Inter', 'Roboto'], 'custom_fonts_only': True}),
     ('blocks', 32, {
         'os': 'linux', 'block_images': True, 'block_webrtc': True, 'block_webgl': True, 'enable_cache': True,
     }),
     ('args', 33, {
-        'os': 'windows', 'allow_os_mismatch': True, 'args': ['--foo=bar', '--disable-features=Translate', '--enable-features=A,B'],
+        'os': 'windows', 'i_know_what_im_doing': True, 'args': ['--foo=bar', '--disable-features=Translate', '--enable-features=A,B'],
         'ignore_default_args': ['--mute-audio', '--enable-automation'], 'slow_mo': 5,
     }),
     ('args-dropped', 34, {
@@ -124,19 +128,18 @@ CASES = [
         'debug': True,
     }),
     ('ignore-all-default-args', 35, {'os': 'linux', 'ignore_default_args': True}),
-    ('chrome-version', 36, {'os': 'windows', 'allow_os_mismatch': True, 'chrome_version': 140}),
+    ('chrome-version', 36, {'os': 'linux', 'chrome_version': 140}),
     ('own-chrome-version', 37, {'os': 'linux', 'chrome_version': 152}),
     ('no-default-addons', 38, {'os': 'linux', 'exclude_addons': ['UBO']}),
-    ('headless-none', 39, {'os': 'windows', 'allow_os_mismatch': True, 'headless': None}),
+    ('headless-none', 39, {'os': 'windows', 'i_know_what_im_doing': True, 'headless': None}),
     ('main-world-eval', 40, {'os': 'linux', 'main_world_eval': True, 'timeout': 12000}),
-    ('addons', 44, {'os': 'windows', 'allow_os_mismatch': True, 'addons': ['<FIXTURES>/addon'], 'args': ['--disable-features=Translate']}),
+    ('addons', 44, {'os': 'windows', 'i_know_what_im_doing': True, 'addons': ['<FIXTURES>/addon'], 'args': ['--disable-features=Translate']}),
     ('humanize-raw', 45, {'os': 'linux', 'humanize': False}),
-    ('macos-override', 41, {'os': 'macos', 'allow_os_mismatch': True}),
-    ('allow-mismatch-any-os', 42, {'allow_os_mismatch': True}),
-    ('webgl-config', 43, {'os': 'windows', 'allow_os_mismatch': True, 'webgl_config': 'FIRST'}),
-    ('cpu', 46, {'allow_os_mismatch': True, 'cpu': {'arch': 'arm'}}),
-    ('cpu-maker', 47, {'os': 'windows', 'allow_os_mismatch': True, 'cpu': {'manufacturer': 'amd'}}),
-    ('preset', 48, {'allow_os_mismatch': True, 'fingerprint_preset': {
+    ('macos-override', 41, {'os': 'macos', 'i_know_what_im_doing': True}),
+    ('webgl-config', 43, {'os': 'windows', 'i_know_what_im_doing': True, 'webgl_config': 'FIRST'}),
+    ('cpu', 46, {'i_know_what_im_doing': True, 'cpu': {'arch': 'arm'}}),
+    ('cpu-maker', 47, {'os': 'windows', 'i_know_what_im_doing': True, 'cpu': {'manufacturer': 'amd'}}),
+    ('preset', 48, {'i_know_what_im_doing': True, 'fingerprint_preset': {
         'navigator': {
             'userAgent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
                          'Chrome/150.0.0.0 Safari/537.36',
@@ -167,18 +170,18 @@ CASES = [
     ('error-ff-version', 55, {'ff_version': 135}),
     ('error-cpu', 56, {'os': 'linux', 'cpu': {'arch': 'arm'}}),
     ('error-preset', 57, {'fingerprint_preset': True}),
-    ('error-cpu-maker', 59, {'os': 'macos', 'allow_os_mismatch': True, 'cpu': {'manufacturer': 'amd'}}),
+    ('error-cpu-maker', 59, {'os': 'macos', 'i_know_what_im_doing': True, 'cpu': {'manufacturer': 'amd'}}),
     ('error-unknown-property', 60, {'os': 'linux', 'config': {'no.such.key': 1}}),
     ('error-property-type', 61, {'os': 'linux', 'config': {'timezone': 5}}),
     ('error-webgl-without-os', 62, {'webgl_config': ['Google Inc. (Intel)', 'x']}),
     ('error-webgl-unknown', 63, {'os': 'linux', 'webgl_config': ['Nobody', "It's not a GPU"]}),
     ('error-webgl-with-user-agent', 64, {
-        'os': 'windows', 'allow_os_mismatch': True, 'webgl_config': 'FIRST', 'config': {'navigator.userAgent': PINNED_UA}}),
+        'os': 'windows', 'i_know_what_im_doing': True, 'webgl_config': 'FIRST', 'config': {'navigator.userAgent': PINNED_UA}}),
     ('error-custom-fonts-only', 65, {'os': 'linux', 'custom_fonts_only': True}),
     ('error-conflicting-switch', 66, {'os': 'linux', 'args': ['--user-agent=Mozilla/5.0']}),
     ('error-chromium-prefs', 67, {'os': 'linux', 'chromium_prefs': {'credentials_enable_service': False}}),
     ('error-incoherent', 68, {
-        'os': 'windows', 'allow_os_mismatch': True, 'config': {'navigator.platform': 'MacIntel'}}),
+        'os': 'linux', 'config': {'navigator.platform': 'MacIntel'}}),
     ('error-browser-and-path', 69, {'browser': 'official/alpha.1'}),
     ('error-user-agent-os', 70, {'config': {'navigator.userAgent': 'Mozilla/5.0 (PlayStation 5)'}}),
     ('error-humanize', 71, {'os': 'linux', 'humanize': 'fast'}),
@@ -194,7 +197,7 @@ class Display:
 def make_bundle() -> Path:
     BUNDLE.mkdir(parents=True, exist_ok=True)
     version = BUNDLE / 'version.json'
-    wanted = json.dumps({'version': '152.0.7977.42', 'release': 'alpha.1', 'milestone': 152})
+    wanted = json.dumps({'version': '152.0.7977.42', 'release': 'alpha.1', 'milestone': 152, 'interface': 3})
     if not version.exists() or version.read_text() != wanted:
         version.write_text(wanted)
     binary = BUNDLE / 'camouwolf'

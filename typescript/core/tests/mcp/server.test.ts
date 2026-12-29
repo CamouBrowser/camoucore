@@ -18,6 +18,7 @@ import {
 	type Launcher,
 	type ServerOptions,
 } from "../../src/mcp/server.js";
+import type { Credentials, Vault, VaultLogin } from "../../src/mcp/vaults.js";
 import { events, type LiveEvent } from "./events.js";
 // Plain JavaScript, so the spawned server in cli.test.ts can import it too.
 import * as fake from "./fake-launcher.mjs";
@@ -336,6 +337,10 @@ describe("camoucore-mcp tools", () => {
 		expect(
 			(await mcp.tool("click_at", { session_id, x: -1, y: 10 })).isError,
 		).toBe(true);
+		// A frame below the fold is listed with a box outside the viewport.
+		const below = await mcp.tool("click_at", { session_id, x: 58, y: 900 });
+		expect(below.json.message).toContain("outside the 1280x720 viewport");
+		expect(pageCalls("mouseClick")).toHaveLength(1);
 	});
 
 	it("reads only the part of the page asked for", async () => {
@@ -768,6 +773,41 @@ describe("camoucore-mcp tools", () => {
 		expect(fs.readFileSync(path.join(profile, "user.js"), "utf8")).toBe(
 			'user_pref("a.b", 1);',
 		);
+	});
+
+	it("runs the copy without the profile's extensions or site zoom", async () => {
+		// Regression: a Firefox profile names each add-on by its absolute path,
+		// so the copy ran the person's extensions from the original profile, and
+		// a password manager's locked inline panel took the focus from the
+		// browser's login dropdown: fill_saved_login filled nothing.
+		const profile = makeProfile();
+		fs.mkdirSync(path.join(profile, "extensions"));
+		fs.writeFileSync(
+			path.join(profile, "extensions", "manager@example.xpi"),
+			"xpi",
+		);
+		// The sites' zoom, which made a session's clicks miss.
+		fs.writeFileSync(path.join(profile, "content-prefs.sqlite"), "");
+		for (const file of [
+			"extensions.json",
+			"addonStartup.json.lz4",
+			"extension-preferences.json",
+			"extension-settings.json",
+		]) {
+			fs.writeFileSync(path.join(profile, file), "{}");
+		}
+		const mcp = await connect({}, { profile });
+		await open(mcp, { profile: true });
+		const copy: string = pageCalls("launch")[0].options.user_data_dir;
+		expect(fs.readdirSync(copy).sort()).toEqual([
+			"cookies.sqlite",
+			"prefs.js",
+			"user.js",
+		]);
+		// The person's own profile keeps them.
+		expect(
+			fs.existsSync(path.join(profile, "extensions", "manager@example.xpi")),
+		).toBe(true);
 	});
 
 	/** A profile with these logins saved, by origin; their secrets are encrypted. */
@@ -1903,6 +1943,23 @@ describe("camoucore-mcp tools", () => {
 		);
 	});
 
+	it("keeps hiding a password when another field holds a longer one that starts with it", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		fake.page.login = {
+			...fake.loginForm(),
+			pass: "Summer2025",
+			newPass: "Summer2025!!",
+		};
+		await mcp.tool("snapshot", { session_id });
+		fake.page.login = undefined;
+		fake.page.tree = "- text: Summer2025 is now Summer2025!!";
+		expect((await mcp.tool("snapshot", { session_id })).json.snapshot).toBe(
+			"- text: <hidden password> is now <hidden password>",
+		);
+	});
+
 	it("forgets the part of a password it read while it was typed", async () => {
 		const mcp = await connect({}, { liveView: true });
 		const { session_id, live_view } = (await mcp.tool("session_open")).json;
@@ -1987,6 +2044,268 @@ describe("camoucore-mcp tools", () => {
 		expect(
 			(await mcp.tool("screenshot", { session_id })).json.message,
 		).toContain("holds a secret");
+	});
+});
+
+describe("fill_vault_login", () => {
+	const ADA = {
+		username: "ada@example.com",
+		password: "ada-vault-password",
+		otp: "424242",
+	};
+	const BOB = { username: "bob@example.com", password: "bob-vault-password" };
+
+	/** A password manager holding these logins, which counts what it reveals. */
+	function vaultOf(
+		entries: { login: Omit<VaultLogin, "id">; credentials: Credentials }[],
+	): Vault & { revealed: string[] } {
+		const revealed: string[] = [];
+		return {
+			title: "TestVault",
+			revealed,
+			logins: async () =>
+				entries.map((entry, index) => ({ id: String(index), ...entry.login })),
+			credentials: async (id) => {
+				revealed.push(id);
+				return entries[Number(id)].credentials;
+			},
+		};
+	}
+
+	const vault = vaultOf([
+		{
+			login: { username: ADA.username, urls: ["example.com"] },
+			credentials: ADA,
+		},
+		{
+			login: { username: BOB.username, urls: ["https://example.com/login"] },
+			credentials: BOB,
+		},
+		{
+			login: { username: "eve@evil.example", urls: ["https://evil.example"] },
+			credentials: {
+				username: "eve@evil.example",
+				password: "eve-vault-password",
+			},
+		},
+	]);
+
+	beforeEach(() => {
+		calls.length = 0;
+		fake.page.title = "A page";
+		fake.page.login = fake.loginForm();
+		vault.revealed.length = 0;
+	});
+	afterEach(async () => {
+		await client?.close();
+	});
+
+	async function signInPage(): Promise<[Connected, string]> {
+		const mcp = await connect({}, { vault });
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", {
+			session_id,
+			url: "https://accounts.example.com/login",
+		});
+		return [mcp, session_id];
+	}
+
+	it("is offered only with a password manager", async () => {
+		expect(await (await connect()).toolNames()).not.toContain(
+			"fill_vault_login",
+		);
+		expect(await (await connect({}, { vault })).toolNames()).toContain(
+			"fill_vault_login",
+		);
+	});
+
+	it("shows no pixels while it types, on the live view or in a screenshot", async () => {
+		const mcp = await connect({}, { vault, liveView: true });
+		const { session_id, live_view } = (await mcp.tool("session_open")).json;
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		// Into a field that does not mask it: half a password matches no check.
+		fake.page.keyMs = 100;
+		try {
+			const typed = mcp.tool("fill_vault_login", {
+				session_id,
+				ref: "e2",
+				username: ADA.username,
+				field: "password",
+			});
+			const shown: string[] = [];
+			await stream.until((event) => {
+				shown.push(event.event);
+				return event.data.includes("A secret is being entered");
+			});
+			expect(shown).not.toContain("frame");
+			expect(
+				(await mcp.tool("screenshot", { session_id })).json.message,
+			).toContain("A secret is being entered");
+			expect((await typed).isError).toBe(false);
+		} finally {
+			fake.page.keyMs = 0;
+			fake.page.fields = [];
+			stream.close();
+		}
+	});
+
+	it("types nothing into another site the page went to meanwhile", async () => {
+		// As a page can while the person unlocks the manager.
+		const slow: Vault = {
+			...vault,
+			credentials: async (id) => {
+				fake.page.unannounced = "https://elsewhere.example/";
+				return vault.credentials(id);
+			},
+		};
+		const mcp = await connect({}, { vault: slow });
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		try {
+			const filled = await mcp.tool("fill_vault_login", {
+				session_id,
+				ref: "user",
+				username: ADA.username,
+			});
+			expect(filled.isError).toBe(true);
+			expect(filled.json.message).toContain("left https://example.com");
+			expect(pageCalls("pressSequentially")).toEqual([]);
+		} finally {
+			fake.page.unannounced = undefined;
+		}
+	});
+
+	it("types the picked login into the form, and never shows its password", async () => {
+		const [mcp, session_id] = await signInPage();
+		const filled = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "BOB@example.com",
+			submit: true,
+		});
+		expect(filled.isError, filled.text).toBe(false);
+		expect(filled.json).toEqual({
+			filled: "user",
+			username: "bob@example.com",
+			password: "typed",
+		});
+		expect(fake.page.login.user).toBe("bob@example.com");
+		expect(fake.page.login.pass).toBe("bob-vault-password");
+		// Only the login asked for left the manager.
+		expect(vault.revealed).toEqual(["1"]);
+		// Enter goes to the last field typed.
+		expect(calls.filter((c) => c.action === "press")).toEqual([
+			{ action: "press", selector: "password field", argument: "Enter" },
+		]);
+		// No result shows it, the calls' own echo included.
+		fake.page.title = "Welcome back, bob-vault-password";
+		const after = await mcp.tool("snapshot", { session_id });
+		expect(after.json.title).toBe("Welcome back, <hidden password>");
+	});
+
+	it("picks no account by itself when the site has several", async () => {
+		const [mcp, session_id] = await signInPage();
+		const refused = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+		});
+		expect(refused.isError).toBe(true);
+		expect(refused.json.message).toBe(
+			"TestVault has 2 logins for https://accounts.example.com; pick one by username: ada@example.com, bob@example.com.",
+		);
+		const missing = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "eve@evil.example",
+		});
+		expect(missing.json.message).toContain("None of the TestVault logins");
+		expect(vault.revealed).toEqual([]);
+		expect(fake.page.login.user).toBe("");
+	});
+
+	it("fills only on the login's own site", async () => {
+		const mcp = await connect({}, { vault });
+		const session_id = await open(mcp);
+		// A look-alike host is not a subdomain of example.com.
+		await mcp.tool("navigate", {
+			session_id,
+			url: "https://example.com-login.test/login",
+		});
+		const refused = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "ada@example.com",
+		});
+		expect(refused.isError).toBe(true);
+		expect(refused.json.message).toBe(
+			"TestVault has no login for https://example.com-login.test. hand_off lets the person sign in.",
+		);
+		// Nor on plain http, for a login saved for https.
+		await mcp.tool("navigate", { session_id, url: "http://example.com/login" });
+		expect(
+			(await mcp.tool("fill_vault_login", { session_id, ref: "user" })).isError,
+		).toBe(true);
+		expect(vault.revealed).toEqual([]);
+	});
+
+	it("fills a sign-in that asks for the password on the next page, then its one-time code", async () => {
+		const [mcp, session_id] = await signInPage();
+		fake.page.login.passwordHidden = true;
+		const first = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "ada@example.com",
+		});
+		expect(first.json).toEqual({
+			filled: "user",
+			username: "ada@example.com",
+			password:
+				'not on this page: fill_vault_login with field "password" on the next step',
+		});
+		expect(fake.page.login.pass).toBe("");
+
+		fake.page.login.passwordHidden = false;
+		const second = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "pass",
+			username: "ada@example.com",
+		});
+		expect(second.json).toEqual({
+			filled: "pass",
+			username: "ada@example.com",
+			password: "typed",
+		});
+		expect(fake.page.login.pass).toBe("ada-vault-password");
+
+		fake.page.login.user = "";
+		const code = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "ada@example.com",
+			field: "otp",
+		});
+		expect(code.json).toEqual({
+			filled: "user",
+			username: "ada@example.com",
+			otp: "typed",
+		});
+		expect(fake.page.login.user).toBe("424242");
+		fake.page.title = "Code 424242 accepted";
+		expect((await mcp.tool("snapshot", { session_id })).json.title).toBe(
+			"Code <hidden password> accepted",
+		);
+
+		const noCode = await mcp.tool("fill_vault_login", {
+			session_id,
+			ref: "user",
+			username: "bob@example.com",
+			field: "otp",
+		});
+		expect(noCode.json.message).toBe(
+			"That TestVault login has no one-time code.",
+		);
 	});
 });
 

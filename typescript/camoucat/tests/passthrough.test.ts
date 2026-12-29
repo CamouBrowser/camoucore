@@ -98,11 +98,9 @@ describe("passthrough", () => {
 	});
 
 	it("checks every identity option Camoucat takes", () => {
-		// chrome_version is another launcher's; allow_os_mismatch Camoucat does not take.
+		// chrome_version is another launcher's.
 		expect(
-			IDENTITY_OPTIONS.filter(
-				(name) => !["allow_os_mismatch", "chrome_version"].includes(name),
-			).sort(),
+			IDENTITY_OPTIONS.filter((name) => name !== "chrome_version").sort(),
 		).toEqual(
 			[
 				"config",

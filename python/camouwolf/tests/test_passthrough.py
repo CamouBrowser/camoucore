@@ -82,3 +82,15 @@ def test_contexts_keep_the_hosts_identity(options):
 
     with pytest.raises(ValueError, match='passthrough'):
         sync_api.NewContext(browser)
+
+
+def test_passthrough_alone_drops_the_software_fallback(options):
+    # Stock has no WebGL on a host without a GPU; every identity has it, under
+    # the software renderer's own name where nothing else is claimed.
+    from camoucore.camouwolf import switches
+
+    drawn = options(os='linux')
+    assert 'webGl:renderer' not in utils.launch_config(drawn)
+    assert switches.SOFTWARE_WEBGL_SWITCH not in drawn['ignore_default_args']
+    host = options(passthrough=True, i_know_what_im_doing=True)
+    assert switches.SOFTWARE_WEBGL_SWITCH in host['ignore_default_args']

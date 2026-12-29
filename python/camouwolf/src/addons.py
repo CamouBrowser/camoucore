@@ -36,6 +36,10 @@ class DefaultAddons(Enum):
 # name -> the pin file under data/ that says what to download.
 ADDON_PINS: Dict[str, str] = {'UBO': 'ubo.json'}
 
+# What an install changes of the pinned release (drop_page_visible_rules). An
+# install made before the change is fetched again.
+INSTALL_FORMAT = 2
+
 
 def addon_pin(addon: DefaultAddons) -> Dict[str, Any]:
     """The pinned release of a default addon: name, version, url, sha256."""
@@ -77,7 +81,36 @@ def is_installed(addon: DefaultAddons) -> bool:
         installed = json.loads((path / '.camouwolf-addon.json').read_bytes())
     except (OSError, ValueError):
         return False
-    return (path / 'manifest.json').exists() and installed.get('sha256') == addon_pin(addon)['sha256']
+    return (
+        (path / 'manifest.json').exists()
+        and installed.get('sha256') == addon_pin(addon)['sha256']
+        and installed.get('format') == INSTALL_FORMAT
+    )
+
+
+def drop_page_visible_rules(path: Path) -> None:
+    """Take the Permissions-Policy headers out of an addon's static rules.
+
+    uBlock Origin Lite adds one to every page, turning off features such as
+    idle-detection: a page reads "denied" where Chrome answers "prompt", and
+    the header blocks nothing."""
+    for ruleset in (path / 'rulesets').rglob('*.json'):
+        rules = json.loads(ruleset.read_bytes())
+        if not isinstance(rules, list):
+            continue
+        kept, changed = [], False
+        for rule in rules:
+            action = rule.get('action') if isinstance(rule, dict) else None
+            headers = (action or {}).get('responseHeaders') or []
+            others = [h for h in headers if h.get('header', '').lower() != 'permissions-policy']
+            if len(others) != len(headers):
+                changed = True
+                if not others and not action.get('requestHeaders'):
+                    continue
+                action['responseHeaders'] = others
+            kept.append(rule)
+        if changed:
+            ruleset.write_bytes(dumps(kept).encode('utf-8'))
 
 
 def fetch_default_addons(replace: bool = False) -> List[str]:
@@ -96,8 +129,9 @@ def fetch_default_addons(replace: bool = False) -> List[str]:
             buffer.seek(0)
             with ZipFile(buffer) as archive:
                 archive.extractall(staging)  # nosec: verified against the pinned sha256
+            drop_page_visible_rules(staging)
             (staging / '.camouwolf-addon.json').write_bytes(
-                dumps({'version': pin['version'], 'sha256': pin['sha256']}).encode('utf-8')
+                dumps({'version': pin['version'], 'sha256': pin['sha256'], 'format': INSTALL_FORMAT}).encode('utf-8')
             )
             shutil.rmtree(path, ignore_errors=True)
             os.replace(staging, path)

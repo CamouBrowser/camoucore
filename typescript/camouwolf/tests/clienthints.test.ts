@@ -84,6 +84,20 @@ describe("client hints", () => {
 		expect(problems[0]).toContain(problem);
 	});
 
+	it("reports no platform version on Linux", () => {
+		// Chromium's GetPlatformVersion() is empty on Linux; a kernel version there
+		// is an override a page reads as one.
+		const config = ch.clientHintConfig(identity("lin"));
+		expect(config["userAgentData.platformVersion"]).toBe("");
+		expect(ch.assertCoherent(config)).toEqual([]);
+		expect(
+			ch.assertCoherent({
+				...config,
+				"userAgentData.platformVersion": "6.12.0",
+			}),
+		).not.toEqual([]);
+	});
+
 	it("has nothing to contradict without a user agent", () => {
 		expect(ch.assertCoherent({ "userAgentData.platform": "Linux" })).toEqual(
 			[],

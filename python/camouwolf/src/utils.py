@@ -28,6 +28,7 @@ from .exceptions import (
     InvalidOS,
     InvalidPropertyType,
     NonChromeFingerprint,
+    ProNotAvailable,
     UnknownProperty,
 )
 from .fingerprints import (
@@ -54,7 +55,7 @@ from .fingerprints import (
 )
 from camoucore.geolocation import geoip_allowed, get_geolocation
 from .gpudisplay import GPU_SWITCHES, GpuDisplay, select_gpu
-from .host_rendering import host_gpu
+from .host_rendering import host_gpu, renders_on_hardware
 from .humanize import HumanizeSetting
 from .humanize import normalize as normalize_humanize
 from camoucore.ip import Proxy, public_ip, public_ipv6, valid_ipv4
@@ -89,9 +90,10 @@ from .pkgman import (
 )
 from .switches import (
     IGNORED_DEFAULT_ARGS,
-    PLAYWRIGHT_HEADLESS_BLINK_SETTINGS,
+    SOFTWARE_WEBGL_SWITCH,
+    HEADLESS_GPU_SWITCH,
+    PLAYWRIGHT_HEADLESS_ARGS,
     LAUNCHER_DISABLED_FEATURES,
-    PLAYWRIGHT_DISABLED_FEATURES,
     audit_switches,
     merge_list_switches,
 )
@@ -365,13 +367,32 @@ def check_valid_os(os: ListOrString) -> None:
         raise InvalidOS(f"Camouwolf does not support the OS: '{os}'")
 
 
-def check_os_policy(names: List[str], allow_os_mismatch: Optional[bool], browser_binary: Union[str, Path]) -> None:
+def check_os_policy(names: List[str], accepted: Optional[bool], browser_binary: Union[str, Path]) -> None:
     """Refuse an identity on an OS the browser at `browser_binary` does not render here."""
-    if allow_os_mismatch:
+    if accepted:
         return
     host = OS_NAMES[OS_NAME]
     rendered = pro_renders(host) if is_pro_build(browser_binary) else [host]
     refuse_other_os([name for name in names if name not in rendered], host, WARNINGS_DATA)
+
+
+def check_rendering(rendering: Optional[str], passthrough: bool, names_hardware: Dict[str, Any]) -> None:
+    """Refuse a `rendering` this build or this launch's other options rule out."""
+    if rendering is None:
+        return
+    if rendering not in ('host', 'spoofed', 'pro'):
+        raise ValueError(f"rendering={rendering!r}: expected 'host', 'spoofed' or 'pro'")
+    if rendering == 'pro':
+        raise ProNotAvailable(
+            "rendering='pro' draws on a real GPU in the render farm, which needs Camouwolf Pro. Camouwolf Pro "
+            "is not out yet; it will need a subscription. Until then use rendering='host' (this machine's own "
+            "GPU, or software rendering) or rendering='spoofed' (another GPU's name, which a page can disprove)."
+        )
+    if passthrough:
+        raise ValueError(f'rendering={rendering!r} sets an identity, which passthrough=True launches without')
+    named = [name for name, value in names_hardware.items() if value]
+    if rendering == 'host' and named:
+        raise ValueError(f"rendering='host' claims this machine's own GPU; it cannot be combined with {', '.join(named)}")
 
 
 def redraw_device_memory(
@@ -468,6 +489,16 @@ def resolve_version(executable_path: Optional[Union[str, Path]] = None) -> str:
             'answered --version with nothing recognisable.'
         )
     return match.group(0)
+
+
+def browser_interface(executable_path: Union[str, Path]) -> int:
+    """The browser interface of the build about to launch: its version.json's
+    `interface`, which an install records from its release's manifest. A build
+    that states none is interface 1, as a release from before manifests is."""
+    version_file = build_file(executable_path, 'version.json')
+    if not version_file.exists():
+        return 1
+    return int(json.loads(version_file.read_bytes()).get('interface', 1))
 
 
 def build_product(executable_path: Union[str, Path]) -> str:
@@ -658,8 +689,9 @@ def context_defaults(geolocation: Optional[Dict[str, float]], passthrough: bool 
       reports the viewport as the screen. Without it the page reads the real
       window. A caller's viewport= or no_viewport= wins.
     - the host's own media features instead of Playwright's emulated ones.
-    - the launch's geolocation (geoip, or geolocation:* in config), granted, as
-      a browser whose user chose "Always allow" has it.
+    - the launch's geolocation (geoip, or geolocation:* in config) as the
+      position a grant answers with. The permission stays at "prompt", as in
+      a browser no site has asked yet; a granted one is a tell.
     - a LeakWarning for an option that gives the context another identity than
       the browser's (NewContext refuses those outright). A passthrough browser
       has no identity to contradict.
@@ -674,10 +706,6 @@ def context_defaults(geolocation: Optional[Dict[str, float]], passthrough: bool 
             kwargs.setdefault(option, value)
         if geolocation and 'geolocation' not in kwargs:
             kwargs['geolocation'] = dict(geolocation)
-            permissions = list(kwargs.get('permissions') or [])
-            if 'geolocation' not in permissions:
-                permissions.append('geolocation')
-            kwargs['permissions'] = permissions
 
     return adjust
 
@@ -795,9 +823,11 @@ def context_identity(
                 config.setdefault(key, value)
         locale = locale or launch_languages(from_options)
     canvas_noise = 'canvas:farblingToken' in launch
-    # An unfarbled canvas is the host's, so a context claims the launch's GPU
-    # (the host's, where fpgen has it) as a launch claims the host's.
+    # A context renders as its browser does: natively where the launch claims no
+    # GPU, and beside an unfarbled canvas as the GPU the launch claims.
     launch_gpu = (launch.get('webGl:vendor'), launch.get('webGl:renderer'))
+    if not canvas_noise and fingerprint is None and launch_gpu in chrome_gpus(target_os):
+        webgl_config = webgl_config or launch_gpu
     identity, languages, _ = draw_identity(
         config,
         os=target_os,
@@ -814,13 +844,11 @@ def context_identity(
         custom_fonts_only=custom_fonts_only,
         pin_cpu_cores=None,
         full_version=launch_full_version(from_options),
-        # The launch's OS already passed the policy.
-        allow_os_mismatch=True,
         i_know_what_im_doing=i_know_what_im_doing,
         browser_binary=from_options['executable_path'],
         launch=launch,
         canvas_noise=canvas_noise,
-        host_canvas=None if canvas_noise else (lambda: launch_gpu),
+        rendering='spoofed' if all(launch_gpu) else None,
     )
     identity.update({k: launch[k] for k in BROWSER_KEYS if k in launch})
     # The browser serves navigator.languages from the context's language pref.
@@ -851,13 +879,16 @@ def new_context_options(
     options = dict(context_kwargs)
     if proxy:
         options['proxy'] = proxy
-    geolocation = geolocation or geolocation_of(identity)
+    # A position the caller gives is granted with it; the identity's own
+    # (geoip's) is not, as a browser no site has asked yet has none granted.
     if geolocation:
-        options['geolocation'] = geolocation
         permissions = list(options.get('permissions') or [])
         if 'geolocation' not in permissions:
             permissions.append('geolocation')
         options['permissions'] = permissions
+    geolocation = geolocation or geolocation_of(identity)
+    if geolocation:
+        options['geolocation'] = geolocation
     return options
 
 
@@ -902,6 +933,30 @@ def attach_context_defaults(browser: Any, from_options: Dict[str, Any]) -> None:
     )
     driver_defaults.mark(browser)
     setattr(getattr(browser, '_impl_obj', browser), _LAUNCH_OPTIONS, from_options)
+
+
+def headless_screen_info(config: Dict[str, Any]) -> Optional[str]:
+    """Headless Chrome's --screen-info for the identity's screen, or None
+    without one. Its own screen is 800x600, which its window manager fills on
+    fullscreen and maximize; the page reads the identity's (patch 0004).
+    Sizes and work-area insets are in device pixels."""
+    width, height = config.get('screen.width'), config.get('screen.height')
+    if not (width and height):
+        return None
+    dpr = float(config.get('window.devicePixelRatio') or 1)
+    left, top = config.get('screen.availLeft') or 0, config.get('screen.availTop') or 0
+    insets = {
+        'workAreaLeft': left,
+        'workAreaTop': top,
+        'workAreaRight': width - left - (config.get('screen.availWidth') or width - left),
+        'workAreaBottom': height - top - (config.get('screen.availHeight') or height - top),
+    }
+    # Chrome rounds a window's DIP size up from pixels, so the screen's pixels
+    # are rounded down for a fullscreen window to measure the identity's screen.
+    parts = [f'{math.floor(width * dpr + 1e-6)}x{math.floor(height * dpr + 1e-6)}', f'devicePixelRatio={dpr:g}',
+             f'colorDepth={config.get("screen.colorDepth") or 24}']
+    parts += [f'{name}={math.floor(value * dpr + 0.5)}' for name, value in insets.items() if value]
+    return '--screen-info={' + ' '.join(parts) + '}'
 
 
 def launch_options_of(browser: Any) -> Dict[str, Any]:
@@ -1068,48 +1123,68 @@ def oses_for_cpu(cpu: Any, os: ListOrString) -> ListOrString:
     return os if isinstance(os, str) else fits
 
 
-SOCKS5_DEFAULT_PORT = 1080
+# A proxy server without a scheme is an HTTP proxy, to Playwright and Chromium.
+PROXY_DEFAULT_PORTS = {'socks5': 1080, 'http': 80, 'https': 443}
+
+# The config key the browser reads a proxy's credentials from, by scheme.
+PROXY_CREDENTIAL_KEYS = {
+    'socks5': 'proxy:socks5Credentials',
+    'http': 'proxy:httpCredentials',
+    'https': 'proxy:httpCredentials',
+}
 
 
-def socks5_proxy_key(server: str) -> str:
-    """The "host:port" the browser looks a SOCKS5 proxy's credentials up by:
-    the proxy's canonical host and port, as net::HostPortPair prints them."""
-    _, host, port = Proxy.parse_server(server)
+def proxy_key(server: str) -> str:
+    """The "host:port" the browser looks a proxy's credentials up by: the
+    proxy's canonical host and port, as net::HostPortPair prints them."""
+    scheme, host, port = Proxy.parse_server(server)
     host = host.strip('[]').lower()
     try:
         host = ipaddress.ip_address(host).compressed
     except ValueError:
         pass
     host = f'[{host}]' if ':' in host else host
-    return f'{host}:{port or SOCKS5_DEFAULT_PORT}'
+    return f'{host}:{port or PROXY_DEFAULT_PORTS[(scheme or "http").lower()]}'
 
 
-def split_socks5_credentials(
-    proxy: Optional[Dict[str, str]],
-) -> Tuple[Optional[Dict[str, str]], Optional[Dict[str, Dict[str, str]]]]:
-    """A socks5 proxy without its credentials, for Playwright (which refuses
-    them for Chromium), and the credentials as proxy:socks5Credentials, which
-    the browser reads from its config rather than from argv."""
-    if not proxy or not proxy.get('username') or Proxy.parse_server(proxy['server'])[0] != 'socks5':
-        return proxy, None
+# The first browser interface that reads proxy:httpCredentials. An older
+# build ignores the key, so its HTTP proxy's challenge is left to Playwright.
+HTTP_PROXY_CREDENTIALS_INTERFACE = 3
+
+
+def split_proxy_credentials(
+    proxy: Optional[Dict[str, str]], interface: int,
+) -> Tuple[Optional[Dict[str, str]], Dict[str, Dict[str, Dict[str, str]]]]:
+    """A proxy without its credentials, for Playwright, and the config that
+    gives them to the browser instead. Playwright refuses SOCKS5 credentials
+    for Chromium, and answers an HTTP proxy's challenge by intercepting every
+    request, which turns the cache off; a browser of `interface` 3 or newer
+    answers it itself."""
+    if not proxy or not proxy.get('username'):
+        return proxy, {}
+    scheme = (Proxy.parse_server(proxy['server'])[0] or 'http').lower()
+    if scheme not in PROXY_CREDENTIAL_KEYS:
+        return proxy, {}
+    if scheme != 'socks5' and interface < HTTP_PROXY_CREDENTIALS_INTERFACE:
+        return proxy, {}
     username, password = proxy['username'], proxy.get('password') or ''
-    for field, value in (('username', username), ('password', password)):
-        if not 1 <= len(value.encode()) <= 255:
-            raise ValueError(f'A SOCKS5 {field} is 1 to 255 bytes (RFC 1929)')
+    if scheme == 'socks5':
+        for field, value in (('username', username), ('password', password)):
+            if not 1 <= len(value.encode()) <= 255:
+                raise ValueError(f'A SOCKS5 {field} is 1 to 255 bytes (RFC 1929)')
     stripped = {k: v for k, v in proxy.items() if k not in ('username', 'password')}
-    return stripped, {socks5_proxy_key(proxy['server']): {'username': username, 'password': password}}
+    credentials = {proxy_key(proxy['server']): {'username': username, 'password': password}}
+    return stripped, {PROXY_CREDENTIAL_KEYS[scheme]: credentials}
 
 
 def masked_config(config: Dict[str, Any]) -> Dict[str, Any]:
     """The config with proxy credentials masked, for printing."""
-    credentials = config.get('proxy:socks5Credentials')
-    if not credentials:
-        return config
-    return {
-        **config,
-        'proxy:socks5Credentials': {key: {'username': entry['username'], 'password': '***'}
-                                    for key, entry in credentials.items()},
-    }
+    masked = dict(config)
+    for key in set(PROXY_CREDENTIAL_KEYS.values()):
+        if config.get(key):
+            masked[key] = {proxy: {'username': entry['username'], 'password': '***'}
+                           for proxy, entry in config[key].items()}
+    return masked
 
 
 _PEM_CERTIFICATE = re.compile(r'-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----', re.S)
@@ -1149,7 +1224,6 @@ def draw_fingerprint(
     webgl_config: Optional[Tuple[str, str]],
     language: Optional[str] = None,
     cpu: Optional[Dict[str, str]] = None,
-    host_canvas: Optional[Callable[[], Optional[Tuple[str, str]]]] = None,
     cores: Optional[Callable[[Any], Optional[int]]] = None,
     fixed_cores: Optional[int] = None,
 ) -> Dict[str, Any]:
@@ -1164,28 +1238,12 @@ def draw_fingerprint(
     With it, a record of exactly that device: its limits, screen and fonts are
     then the ones a machine with that GPU reported.
 
-    `host_canvas` reads the GPU this host's canvas renders on. A draw on this
-    host's OS then claims it where fpgen recorded it beside the other
-    constraints, so the canvas is the claimed machine's and needs no farbling
-    (draw_identity).
-
     `cores` maps a record's hardwareConcurrency to the count the launch will
     report (the host's, unless pinned). A Mac's GPU is checked against that
     count, not the record's: an Apple Silicon GPU on a 4-core host would claim
     a Mac no one makes. `fixed_cores` is that count when no record changes it
     (the host's, unpinned); fpgen then samples only Mac GPUs that fit it.
     """
-    if host_canvas and not webgl_config:
-        fingerprint = draw_fingerprint(os, screen, window, None, language, cpu, cores=cores, fixed_cores=fixed_cores)
-        host = host_canvas() if fingerprint_os(fingerprint) == OS_NAME else None
-        if host not in chrome_gpus(OS_NAMES[OS_NAME]):
-            return fingerprint
-        # fpgen may have the host's GPU but no machine with it that also fits
-        # the screen, window or CPU; the first draw then stands, farbled.
-        try:
-            return draw_fingerprint(OS_NAMES[OS_NAME], screen, window, host, language, cpu, cores=cores, fixed_cores=fixed_cores)
-        except NO_RECORDED_MACHINE:
-            return fingerprint
     names = [os] if isinstance(os, str) else list(os or [])
     if webgl_config:
         vendor, renderer = webgl_config
@@ -1290,6 +1348,10 @@ def draw_fingerprint(
 LAUNCH_GEOMETRY = ('screen.', 'window.')
 
 
+def host_is_arm() -> bool:
+    return platform.machine().lower() in ('arm64', 'aarch64')
+
+
 def draw_identity(
     config: Dict[str, Any],
     *,
@@ -1307,7 +1369,6 @@ def draw_identity(
     custom_fonts_only: Optional[bool],
     pin_cpu_cores: Optional[bool],
     full_version: str,
-    allow_os_mismatch: Optional[bool],
     i_know_what_im_doing: Optional[bool],
     browser_binary: str,
     display_bound: Optional[Screen] = None,
@@ -1316,7 +1377,7 @@ def draw_identity(
     cpu: Optional[Dict[str, str]] = None,
     recorded: Optional[Dict[str, Any]] = None,
     canvas_noise: Optional[bool] = None,
-    host_canvas: Optional[Callable[[], Optional[Tuple[str, str]]]] = None,
+    rendering: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Optional[List[str]], str]:
     """A whole identity: the config, its language list, and its OS.
 
@@ -1327,8 +1388,12 @@ def draw_identity(
     the core count.
 
     The canvas is farbled when `canvas_noise` says so or, left None, when the
-    identity is on another OS than this host. `host_canvas` reads the host's
-    GPU, which an identity on the host's OS claims where fpgen recorded it.
+    identity is on another OS than this host.
+
+    `rendering` is launch_options'. An identity on the host's OS whose hardware
+    the caller left open claims no GPU: the browser reports the one it renders
+    on, which its pixels, limits and speed match by construction. 'spoofed'
+    claims a recorded GPU there too.
     """
     _caller_keys = frozenset(config)
     _user_set_screen_window = is_domain_set(config, 'screen.', 'window.')
@@ -1388,7 +1453,8 @@ def draw_identity(
             min_height=launch.get('screen.height'), max_height=launch.get('screen.height'),
         )
         window = None
-    if fingerprint is None and 'navigator.userAgent' not in config:
+    drawn = fingerprint is None and 'navigator.userAgent' not in config
+    if drawn:
         # The core count the identity ends up reporting (below), which a drawn
         # Mac's GPU has to fit.
         from camoucore.cpu_affinity import supported as can_pin
@@ -1409,8 +1475,7 @@ def draw_identity(
 
         draw = partial(
             draw_fingerprint, os, window=window, webgl_config=webgl_config,
-            language=languages[0] if languages else None, cpu=cpu, host_canvas=host_canvas,
-            cores=final_cores,
+            language=languages[0] if languages else None, cpu=cpu, cores=final_cores,
             fixed_cores=fixed_cores if isinstance(fixed_cores, int) and not isinstance(fixed_cores, bool) else None,
         )
         try:
@@ -1434,6 +1499,15 @@ def draw_identity(
     elif webgl_config:
         raise ValueError('webgl_config draws the fingerprint; it cannot be combined with a user agent in `config`')
 
+    native = (
+        drawn and rendering != 'spoofed' and not webgl_config and cpu is None
+        and not is_domain_set(config, 'webGl:', 'webGl2:', 'webGpu:') and fingerprint_os(fingerprint) == OS_NAME
+    )
+    if native:
+        fingerprint = {k: v for k, v in fingerprint.items() if k not in ('gpu', 'gpuInfo', 'webgl', 'webgl2')}
+        # The CPU beside the browser's own GPU is the host's too.
+        config.setdefault('userAgentData.architecture', 'arm' if host_is_arm() else 'x86')
+
     if fingerprint is not None:
         merge_into(
             config,
@@ -1451,7 +1525,8 @@ def draw_identity(
     config.setdefault('voices', [])
 
     target_os = get_target_os(config)
-    check_os_policy([OS_NAMES[target_os]], allow_os_mismatch, browser_binary)
+    if launch is None:  # a context's OS is its launch's, which passed
+        check_os_policy([OS_NAMES[target_os]], i_know_what_im_doing, browser_binary)
 
     config.setdefault(
         'navigator.userAgent',
@@ -1502,7 +1577,9 @@ def draw_identity(
         config.setdefault('keyboard.layoutMap', layout)
     colors = SYSTEM_COLORS.get(OS_NAMES[target_os])
     if colors:
-        config.setdefault('systemColors', dict(colors))
+        # Windows changed its highlight colour in the builds that report 19.
+        major = str(config.get('userAgentData.platformVersion') or '').split('.')[0]
+        config.setdefault('systemColors', {**colors, **SYSTEM_COLORS.get(f'{OS_NAMES[target_os]}-{major}', {})})
 
     # ---- canvas ------------------------------------------------------------
     # Canvas pixels are the host's rendering. On another OS Brave's farbling
@@ -1558,10 +1635,10 @@ def draw_identity(
         config.get('webGl:renderer'), config.get('navigator.hardwareConcurrency'), target_os,
         config.get('userAgentData.architecture'), cpu_claim[1] if cpu_claim else None,
     )
-    if identity_cpu:
+    if identity_cpu and not native:
         config.setdefault('cpu:identity', identity_cpu)
     # The architecture, not cpu:identity: that is unset where any x86 maker fits.
-    if config.get('userAgentData.architecture') == 'x86' and platform.machine().lower() in ('arm64', 'aarch64'):
+    if config.get('userAgentData.architecture') == 'x86' and host_is_arm():
         LeakWarning.warn(WARNINGS_DATA['x86_identity_on_arm'], i_know_what_im_doing)
 
     validate_config(config, path=browser_binary)
@@ -1613,7 +1690,7 @@ def launch_options(
     virtual_display_size: Optional[Tuple[int, int]] = None,
     pin_cpu_cores: Optional[bool] = None,
     canvas_noise: Optional[bool] = None,
-    allow_os_mismatch: Optional[bool] = None,
+    rendering: Optional[str] = None,
     passthrough: Optional[bool] = None,
     telemetry: Optional[bool] = None,
     **launch_options: Any,
@@ -1726,9 +1803,12 @@ def launch_options(
         proxy (Optional[Dict[str, str]]):
             Proxy to use for the browser.
             Note: If geoip is True, a request will be sent through this proxy to find the target IP.
-            A socks5:// proxy may carry a username and password: the browser
-            answers the proxy's RFC 1929 challenge with them. They travel in
-            the config's environment variables, never on the command line.
+            A proxy's username and password go to the browser, which answers
+            the proxy's challenge itself (RFC 1929 for socks5://, a 407 for
+            http:// and https://). They travel in the config's environment
+            variables, never on the command line, and Playwright never sees
+            them, so it does not intercept requests (and turn the cache off)
+            to answer the challenge.
         enable_cache (Optional[bool]):
             Keep the HTTP cache. On by default: every real browser has one, and
             a page sees a missing cache in what it re-fetches and revalidates.
@@ -1765,15 +1845,19 @@ def launch_options(
         canvas_noise (Optional[bool]):
             Farble canvas readback as Brave does (canvas:farblingToken). Left
             None, it is on, with a warning, only when the identity is on
-            another OS than this host. On the host's OS the identity claims
-            the host's GPU where fpgen recorded it, which the launcher reads
-            by starting the browser once (not for a headless='virtual' or
-            'virtual-gpu' display, which starts only after the draw).
-        allow_os_mismatch (Optional[bool]):
-            Allow an identity on an OS this host cannot pass for.
+            another OS than this host.
+        rendering (Optional[str]):
+            What draws WebGL, WebGPU and canvas, and which GPU a page is told of.
+            'host': this machine's own GPU, or software rendering where it has
+            none, under its real name. Needs an identity on this host's OS.
+            'spoofed': rendered the same way, but named as a GPU recorded from
+            another machine; a page that tests that GPU's limits or speed can
+            tell. 'pro': a real GPU in the render farm; Camouwolf Pro only, so
+            it raises ProNotAvailable. Left None, it is 'host' for an identity
+            on this host's OS that names no GPU or CPU, else 'spoofed'.
         i_know_what_im_doing (Optional[bool]):
             Silence warnings, and drop conflicting switches instead of refusing them.
-            Also accepts what allow_os_mismatch does.
+            Also accepts an identity on another OS than this machine's.
         passthrough (Optional[bool]):
             Launch with this machine's own fingerprint: no identity is drawn and
             no identity config, font set, timezone, window size or language is
@@ -1789,6 +1873,10 @@ def launch_options(
     if passthrough:
         options = locals()
         check_passthrough(PRODUCT, {name: options[name] for name in IDENTITY_OPTIONS})
+    check_rendering(rendering, passthrough=bool(passthrough), names_hardware={
+        'webgl_config': webgl_config, 'cpu': cpu, 'fingerprint': fingerprint, 'fingerprint_preset': fingerprint_preset,
+        'config': is_domain_set(config or {}, 'navigator.userAgent', 'userAgentData.architecture', 'cpu:', 'webGl:', 'webGl2:', 'webGpu:'),
+    })
 
     # ---- options with no Chromium equivalent ------------------------------
     if firefox_user_prefs:
@@ -1813,7 +1901,6 @@ def launch_options(
     config = dict(config or {})
     addons = list(addons or [])
     args = list(args or [])
-    browser_proxy, socks5_credentials = split_socks5_credentials(proxy)
     read_certificate_paths(config)
 
     if headless is None:
@@ -1846,7 +1933,20 @@ def launch_options(
         executable_path = Path(abspath(str(executable_path)))
     # launch_path() downloads the browser when none is installed.
     browser_binary = str(executable_path) if executable_path else launch_path()
+    browser_proxy, proxy_credentials = split_proxy_credentials(proxy, browser_interface(browser_binary))
     warn_if_package_outdated()
+
+    # ---- headless rendering ------------------------------------------------
+    # Headed renders on the host's GPU where it has one; so does headless, when a
+    # launch through EGL reads a hardware renderer. Without one, Chrome turns
+    # WebGL off on EGL rather than fall back, so headless keeps SwiftShader.
+    if (
+        headless is True
+        and OS_NAME == 'lin'
+        and not any(a.startswith(('--use-angle=', '--use-gl=')) for a in args)
+        and renders_on_hardware(host_gpu(browser_binary, True, env, [HEADLESS_GPU_SWITCH, *args]))
+    ):
+        args.insert(0, HEADLESS_GPU_SWITCH)
 
     # ---- display -----------------------------------------------------------
     owned_display = virtual_display if isinstance(virtual_display, VirtualDisplay) else None
@@ -1875,20 +1975,24 @@ def launch_options(
                                  'webgl_config or fingerprint')
             os, webgl_config = preset.os, preset.webgl_config
         host, pro_build = OS_NAMES[OS_NAME], is_pro_build(browser_binary)
-        # Accepting the leaks of an OS the browser does not render is one choice, under either name.
-        allow_os_mismatch = allow_os_mismatch or i_know_what_im_doing
         if os:
             check_valid_os(os)
         elif webgl_config and cpu is None:
             raise ValueError('OS must be set when using webgl_config')
+        if rendering == 'host':
+            if os and os not in (host, [host]):
+                raise ValueError(f"rendering='host' needs an identity on this host's OS, {host}; got os={os!r}")
+            os = host
+        elif rendering == 'spoofed':
+            LeakWarning.warn(WARNINGS_DATA['spoofed_gpu'], i_know_what_im_doing)
         os_asked = bool(os)
         if cpu is not None:
             os = oses_for_cpu(cpu, os or pro_renders(host))
         if pro_build:
             os = os or pro_renders(host)
-            check_os_policy([os] if isinstance(os, str) else list(os), allow_os_mismatch, browser_binary)
+            check_os_policy([os] if isinstance(os, str) else list(os), i_know_what_im_doing, browser_binary)
         else:
-            os = standard_identity_os(os, host, WARNINGS_DATA, allow_os_mismatch, asked=os_asked)
+            os = standard_identity_os(os, host, WARNINGS_DATA, i_know_what_im_doing, asked=os_asked)
 
         # The identity has to match the Chromium that actually runs.
         full_version = resolve_version(browser_binary)
@@ -1924,7 +2028,6 @@ def launch_options(
             custom_fonts_only=custom_fonts_only,
             pin_cpu_cores=pin_cpu_cores,
             full_version=full_version,
-            allow_os_mismatch=allow_os_mismatch,
             i_know_what_im_doing=i_know_what_im_doing,
             browser_binary=browser_binary,
             display_bound=display_bound,
@@ -1932,11 +2035,7 @@ def launch_options(
             cpu=cpu,
             recorded=preset.config if preset else None,
             canvas_noise=canvas_noise,
-            # A display the launcher owns is sized to the identity, so it cannot
-            # render the probe before the draw.
-            host_canvas=None if canvas_noise is not None or owned_display else (
-                lambda: host_gpu(browser_binary, headless is True, env, args)
-            ),
+            rendering=rendering,
         )
 
     # ---- browser behaviour ------------------------------------------------
@@ -1946,8 +2045,7 @@ def launch_options(
         config['instantAnimations'] = True
     if show_cursor:
         config['showcursor'] = True
-    if socks5_credentials:
-        config['proxy:socks5Credentials'] = socks5_credentials
+    config.update(proxy_credentials)
 
     # ---- switches ----------------------------------------------------------
     if block_images:
@@ -1968,8 +2066,10 @@ def launch_options(
         confirm_paths(addons)
         args.append('--load-extension=' + ','.join(abspath(path) for path in addons))
     # A repeated --disable-features replaces Playwright's own list (Chromium
-    # reads the last one), so that list is restated with the launcher's.
-    disabled = [*PLAYWRIGHT_DISABLED_FEATURES, *LAUNCHER_DISABLED_FEATURES]
+    # reads the last one): only the launcher's own features are disabled, so
+    # Playwright's defaults (ThirdPartyStoragePartitioning, ...) stay on as in
+    # stock Chrome.
+    disabled = [*LAUNCHER_DISABLED_FEATURES]
     if disable_coop:
         LeakWarning.warn(WARNINGS_DATA['disable_coop'], i_know_what_im_doing)
         disabled.append('CrossOriginOpenerPolicy')
@@ -2004,6 +2104,8 @@ def launch_options(
             launch_args.append(f'--window-position={x},{y}')
     elif screen_x is not None and screen_y is not None:
         launch_args.append(f'--window-position={int(screen_x)},{int(screen_y)}')
+    if headless is True and (info := headless_screen_info(config)):
+        launch_args.append(info)
     if languages:
         launch_args.append(f'--lang={languages[0]}')
         launch_args.append(f'--accept-lang={",".join(languages)}')
@@ -2043,7 +2145,8 @@ def launch_options(
         ignore_default_args: Any = True
     else:
         ignore_default_args = list(dict.fromkeys([
-            *IGNORED_DEFAULT_ARGS, *([PLAYWRIGHT_HEADLESS_BLINK_SETTINGS] if headless is True else []), *(ignored or [])
+            *IGNORED_DEFAULT_ARGS, *(PLAYWRIGHT_HEADLESS_ARGS if headless is True else ()),
+            *((SOFTWARE_WEBGL_SWITCH,) if passthrough else ()), *(ignored or [])
         ]))
 
     if telemetry is False:

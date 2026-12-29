@@ -124,11 +124,29 @@ function fakePage(url = "about:blank", context) {
 			note({ action: "fill", selector: "password field", argument: value });
 			page.login.pass = value;
 		},
+		// A sign-in that asks for the password on its next page hides the field.
+		isVisible: async () => !page.login.passwordHidden,
+		click: async () => note({ action: "click", selector: "password field" }),
+		pressSequentially: async (value) => {
+			note({
+				action: "pressSequentially",
+				selector: "password field",
+				argument: value,
+			});
+			page.login.pass += value;
+		},
+		press: async (key) =>
+			note({ action: "press", selector: "password field", argument: key }),
 	};
 	const fieldsFor = (selector) => {
 		note({ action: "frameLocator", css: selector });
 		if (selector === "input[type=password]") {
-			return page.login ? [passwordField] : [];
+			if (!page.login) return [];
+			// `newPass` is a second password field, as a form that changes one has.
+			const { newPass } = page.login;
+			return newPass === undefined
+				? [passwordField]
+				: [passwordField, { inputValue: async () => newPass }];
 		}
 		if (selector === "input:not([type=password]), textarea") {
 			return page.fields.map((value) => ({ inputValue: async () => value }));
@@ -250,6 +268,7 @@ function fakePage(url = "about:blank", context) {
 			hover: act("hover"),
 			pressSequentially: async (text) => {
 				await act("pressSequentially")(text);
+				if (page.login && field[selector]) page.login[field[selector]] += text;
 				for (let typed = 1; page.keyMs && typed <= text.length; typed++) {
 					const part = text.slice(0, typed);
 					if (page.login && field[selector] && !page.unmasked)
@@ -318,6 +337,8 @@ function fakePage(url = "about:blank", context) {
 			await page.duringScreenshot?.(navigate);
 			return page.image;
 		},
+		// The only thing the server evaluates on a page: the viewport's size.
+		evaluate: async () => ({ width: 1280, height: 720 }),
 		mouse: {
 			wheel: async (x, y) => note({ action: "wheel", x, y }),
 			// Humanize moves the pointer to the point before it presses.

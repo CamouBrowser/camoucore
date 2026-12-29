@@ -75,7 +75,7 @@ describe.skipIf(!MODEL.ok)("telemetry", () => {
 		const browser = new Browser();
 		const launched: any = await launch(browser, {
 			os: "windows",
-			allow_os_mismatch: true,
+			i_know_what_im_doing: true,
 		});
 		const context = await launched.newContext();
 		const page = await launched.newPage();

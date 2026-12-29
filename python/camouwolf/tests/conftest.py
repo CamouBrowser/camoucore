@@ -19,6 +19,7 @@ import json
 import random
 import stat
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -27,13 +28,15 @@ FAKE_VERSION = '152.0.7977.42'
 FAKE_RELEASE = 'alpha.1'
 
 
-def make_bundle(directory: Path, version: str = FAKE_VERSION, release: str = FAKE_RELEASE) -> Path:
+def make_bundle(directory: Path, version: str = FAKE_VERSION, release: str = FAKE_RELEASE,
+                interface: Optional[int] = None) -> Path:
     """A browser bundle with no browser in it: the files launch_options reads
     beside the executable. Returns the executable's path."""
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / 'version.json').write_text(
-        json.dumps({'version': version, 'release': release, 'milestone': int(version.split('.')[0])})
-    )
+    metadata = {'version': version, 'release': release, 'milestone': int(version.split('.')[0])}
+    if interface is not None:
+        metadata['interface'] = interface
+    (directory / 'version.json').write_text(json.dumps(metadata))
     binary = directory / 'camouwolf'
     binary.write_text('#!/bin/sh\nexit 0\n')
     binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
@@ -82,6 +85,20 @@ def isolated_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(utils, 'host_gpu', lambda *args: None)
 
 
+@pytest.fixture(autouse=True)
+def os_policy(monkeypatch):
+    """What an identity holds is tested on any host, so any OS may be claimed; test_identity_os.py
+    replaces this fixture and tests which one may."""
+    from camoucore.camouwolf import utils
+
+    real = utils.standard_identity_os
+    monkeypatch.setattr(utils, 'check_os_policy', lambda *args: None)
+    monkeypatch.setattr(
+        utils, 'standard_identity_os',
+        lambda os, host, messages, accepted, asked=True: real(os, host, messages, True, asked),
+    )
+
+
 @pytest.fixture
 def bundle(tmp_path) -> Path:
     """The executable of a fake browser bundle (see make_bundle)."""
@@ -98,9 +115,6 @@ def options(bundle):
         kwargs.setdefault('executable_path', bundle)
         kwargs.setdefault('exclude_addons', [DefaultAddons.UBO])
         kwargs.setdefault('headless', True)
-        if not kwargs.get('passthrough'):
-            # What an identity holds is tested on any host; which OS it may claim, in test_identity_os.py.
-            kwargs.setdefault('allow_os_mismatch', True)
         return launch_options(**kwargs)
 
     return build

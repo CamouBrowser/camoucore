@@ -35,6 +35,12 @@ export const ADDON_PINS: Readonly<Record<DefaultAddon, string>> = {
 	UBO: "ubo.json",
 };
 
+/**
+ * What an install changes of the pinned release (dropPageVisibleRules). An
+ * install made before the change is fetched again.
+ */
+export const INSTALL_FORMAT = 2;
+
 export interface AddonPin {
 	name: string;
 	version: string;
@@ -89,8 +95,45 @@ export function isInstalled(addon: DefaultAddon): boolean {
 	}
 	return (
 		fs.existsSync(path.join(dir, "manifest.json")) &&
-		installed?.sha256 === addonPin(addon).sha256
+		installed?.sha256 === addonPin(addon).sha256 &&
+		installed?.format === INSTALL_FORMAT
 	);
+}
+
+/**
+ * Take the Permissions-Policy headers out of an addon's static rules.
+ *
+ * uBlock Origin Lite adds one to every page, turning off features such as
+ * idle-detection: a page reads "denied" where Chrome answers "prompt", and
+ * the header blocks nothing.
+ */
+export function dropPageVisibleRules(dir: string): void {
+	const root = path.join(dir, "rulesets");
+	if (!fs.existsSync(root)) return;
+	const files = (
+		fs.readdirSync(root, { recursive: true, encoding: "utf8" }) as string[]
+	).filter((name) => name.endsWith(".json"));
+	for (const name of files) {
+		const file = path.join(root, name);
+		const rules = JSON.parse(fs.readFileSync(file, "utf8"));
+		if (!Array.isArray(rules)) continue;
+		const kept = [];
+		let changed = false;
+		for (const rule of rules) {
+			const action = rule && typeof rule === "object" ? rule.action : null;
+			const headers: any[] = action?.responseHeaders ?? [];
+			const others = headers.filter(
+				(h) => String(h?.header ?? "").toLowerCase() !== "permissions-policy",
+			);
+			if (others.length !== headers.length) {
+				changed = true;
+				if (!others.length && !action.requestHeaders?.length) continue;
+				action.responseHeaders = others;
+			}
+			kept.push(rule);
+		}
+		if (changed) fs.writeFileSync(file, JSON.stringify(kept));
+	}
 }
 
 /** Download, verify and unpack every default addon. Returns their paths. */
@@ -110,9 +153,14 @@ export async function fetchDefaultAddons(replace = false): Promise<string[]> {
 			fs.mkdirSync(staging, { recursive: true });
 			// Verified against the pinned sha256.
 			unzip(archive, staging, undefined, false);
+			dropPageVisibleRules(staging);
 			fs.writeFileSync(
 				path.join(staging, ".camouwolf-addon.json"),
-				JSON.stringify({ version: pin.version, sha256: pin.sha256 }),
+				JSON.stringify({
+					version: pin.version,
+					sha256: pin.sha256,
+					format: INSTALL_FORMAT,
+				}),
 			);
 			fs.rmSync(dir, { recursive: true, force: true });
 			fs.renameSync(staging, dir);

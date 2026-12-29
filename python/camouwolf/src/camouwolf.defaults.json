@@ -37,7 +37,7 @@
   },
   "os": {
     "default": null,
-    "about": "Operating system of the identity: \"windows\", \"macos\", \"linux\", or a list to choose from. null is this machine's own OS (Pro on Linux also draws Windows). Another OS needs Camouwolf Pro, or i_know_what_im_doing or allow_os_mismatch to accept its leaks.",
+    "about": "Operating system of the identity: \"windows\", \"macos\", \"linux\", or a list to choose from. null is this machine's own OS (Pro on Linux also draws Windows). Another OS needs Camouwolf Pro, or i_know_what_im_doing to accept its leaks.",
     "examples": ["windows", ["windows", "linux"]]
   },
   "proxy": {
@@ -82,17 +82,17 @@
   },
   "canvas_noise": {
     "default": null,
-    "about": "Brave's per-site canvas farbling. null farbles (with a warning) when the identity's canvas is not this host's: another OS, or a GPU this host does not render on. true or false forces it.",
+    "about": "Brave's per-site canvas farbling. null farbles (with a warning) when the identity is on another OS than this host. true or false forces it.",
     "examples": [true, false]
+  },
+  "rendering": {
+    "default": null,
+    "about": "What draws WebGL, WebGPU and canvas, and which GPU a page is told of. \"host\": this machine's own GPU, or software rendering where it has none. \"spoofed\": a GPU recorded from another machine is named, which a page can disprove. \"pro\": a real GPU in the render farm (Camouwolf Pro, not released yet: it raises). null is \"host\" for an identity on this host's OS that names no hardware, else \"spoofed\".",
+    "examples": ["host", "spoofed"]
   },
   "pin_cpu_cores": {
     "default": false,
     "about": "Pin the browser to as many cores as the identity reports, instead of reporting the host's count. Costs real CPU; does nothing on macOS.",
-    "examples": [true]
-  },
-  "allow_os_mismatch": {
-    "default": false,
-    "about": "Allow an identity on an OS this host cannot render as. Its fonts and graphics then disagree with its user agent.",
     "examples": [true]
   },
   "allow_addon_new_tab": {
@@ -112,7 +112,7 @@
   },
   "i_know_what_im_doing": {
     "default": false,
-    "about": "Silence the launcher's warnings, and drop conflicting switches instead of refusing them. Also accepts what allow_os_mismatch does.",
+    "about": "Silence the launcher's warnings, and drop conflicting switches instead of refusing them. Also accepts an identity on another OS than this machine's.",
     "examples": [true]
   }
 }

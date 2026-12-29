@@ -14,11 +14,14 @@ from camoucore.camouwolf.exceptions import (
     InvalidAddonPath,
     InvalidOS,
     NonChromeFingerprint,
+    ProNotAvailable,
     UnknownIPLocation,
     UnknownProperty,
 )
 from camoucore.camouwolf.fingerprints import Screen, chrome_viewport_width, chrome_window_reports
 from camoucore.camouwolf.webgl import chrome_gpus
+
+from conftest import make_bundle
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +66,7 @@ def test_the_environment_variable_names_the_binary(bundle, monkeypatch):
     ('windows', 'Win32', 'Windows'), ('linux', 'Linux x86_64', 'Linux'),
 ])
 def test_the_identity_is_chrome_on_the_asked_os_at_the_binarys_version(options, os_name, platform, ch_platform):
-    config = config_of(options(os=os_name))
+    config = config_of(options(os=os_name, rendering='spoofed', i_know_what_im_doing=True))
 
     assert 'Chrome/152.0.0.0' in config['navigator.userAgent']
     assert config['navigator.platform'] == platform
@@ -71,6 +74,15 @@ def test_the_identity_is_chrome_on_the_asked_os_at_the_binarys_version(options, 
     assert config['userAgentData.uaFullVersion'] == '152.0.7977.42'
     assert coherence.validate(config, utils.get_target_os(config)) == []
     assert webgl.usable_gpu({'vendor': config['webGl:vendor'], 'renderer': config['webGl:renderer']}, os_name)
+
+
+def test_the_default_os_is_a_setting(options, monkeypatch, tmp_path):
+    assert {utils.launch_os(options()) for _ in range(12)} == {'linux'}
+    own = tmp_path / 'defaults.json'
+    own.write_text('{"os": "windows", "i_know_what_im_doing": true}')
+    monkeypatch.setattr('camoucore.settings.user_defaults_path', lambda product: own)
+    assert utils.launch_os(options()) == 'windows'
+    assert utils.launch_os(options(os='linux')) == 'linux'
 
 
 def test_an_invalid_os_is_refused(options):
@@ -171,33 +183,76 @@ def test_the_reported_core_count_is_the_hosts_unless_pinned(options, monkeypatch
 
 
 LINUX_GPU = sorted(chrome_gpus('linux'))[0]
+GPU_KEYS = ('webGl:', 'webGl2:', 'webGpu:')
 
 
-def test_on_the_hosts_os_the_identity_claims_the_hosts_gpu_and_is_not_farbled(options, monkeypatch):
-    monkeypatch.setattr(utils, 'host_gpu', lambda *args: LINUX_GPU)
+def gpu_claims(config):
+    return [key for key in config if key.startswith(GPU_KEYS) and key != 'webGpu:preferredCanvasFormat']
+
+
+@pytest.mark.parametrize('rendering', [None, 'host'])
+def test_on_the_hosts_os_the_browser_reports_its_own_gpu(options, rendering):
+    # A recorded card's 32768-pixel textures, claimed here, failed on creation.
     with warnings.catch_warnings():
         warnings.simplefilter('error', LeakWarning)
-        config = config_of(options(os='linux'))
-    assert (config['webGl:vendor'], config['webGl:renderer']) == LINUX_GPU
+        launch = options(os='linux', rendering=rendering)
+    config = config_of(launch)
+    assert not gpu_claims(config)
     assert 'canvas:farblingToken' not in config
+    # The CPU is this machine's as well: none is reproduced.
+    assert config['userAgentData.architecture'] == 'x86' and 'cpu:identity' not in config
+    # A host with no GPU renders WebGL in software, under that name.
+    assert '--enable-unsafe-swiftshader' not in launch['ignore_default_args']
 
 
-@pytest.mark.parametrize('host', [None, ('Google Inc. (Example)', 'ANGLE (Example, unrecorded GPU)')])
-def test_on_the_hosts_os_a_gpu_fpgen_never_recorded_is_not_farbled(options, monkeypatch, host):
-    # A farbled canvas is caught client-side; a hash from another GPU needs a database.
-    monkeypatch.setattr(utils, 'host_gpu', lambda *args: host)
-    with warnings.catch_warnings():
-        warnings.simplefilter('error', LeakWarning)
-        config = config_of(options(os='linux'))
-    assert 'canvas:farblingToken' not in config
+def test_a_host_identity_is_on_the_hosts_os(options):
+    assert config_of(options(rendering='host'))['navigator.platform'] == 'Linux x86_64'
+    with pytest.raises(ValueError, match="needs an identity on this host's OS"):
+        options(os='windows', rendering='host')
 
 
-def test_a_host_gpu_fpgen_never_recorded_with_the_constraints_keeps_the_first_draw(options, monkeypatch):
-    intel = next(gpu for gpu in sorted(chrome_gpus('linux')) if 'Intel' in gpu[1])
-    monkeypatch.setattr(utils, 'host_gpu', lambda *args: intel)
-    config = config_of(options(os='linux', cpu={'manufacturer': 'amd'}))
-    assert (config['webGl:vendor'], config['webGl:renderer']) != intel
-    assert 'canvas:farblingToken' not in config
+@pytest.mark.parametrize('named', [{'os': 'linux', 'webgl_config': LINUX_GPU}, {'cpu': {'manufacturer': 'amd'}}])
+def test_a_named_gpu_or_cpu_is_claimed_and_not_the_hosts(options, named):
+    if 'cpu' in named:
+        named = {**named, 'os': 'linux'}
+    config = config_of(options(**named))
+    assert config['webGl:renderer'] and config['webGl:parameters']
+    with pytest.raises(ValueError, match='cannot be combined with'):
+        options(**named, rendering='host')
+
+
+@pytest.mark.parametrize('config', [
+    {'webGl:renderer': 'ANGLE (AMD, AMD Radeon Graphics, OpenGL ES 3.2)'},
+    {'webGpu:vendor': 'amd'},
+    {'userAgentData.architecture': 'arm'},
+    {'cpu:identity': 'amd'},
+    {'navigator.userAgent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36'},
+])
+def test_host_rendering_refuses_a_machine_named_in_config(options, config):
+    with pytest.raises(ValueError, match='cannot be combined with config'):
+        options(config=config, rendering='host', i_know_what_im_doing=True)
+
+
+def test_a_spoofed_gpu_is_a_recorded_one_and_warns(options):
+    with pytest.warns(LeakWarning, match="this host does not render on"):
+        config = config_of(options(os='linux', rendering='spoofed'))
+    assert (config['webGl:vendor'], config['webGl:renderer']) in chrome_gpus('linux')
+    assert config['webGl:parameters']
+
+
+def test_pro_rendering_says_what_it_needs(options):
+    with pytest.raises(ProNotAvailable, match='needs Camouwolf Pro.*not out yet.*subscription'):
+        options(rendering='pro')
+
+
+def test_an_unknown_rendering_is_refused(options):
+    with pytest.raises(ValueError, match="expected 'host', 'spoofed' or 'pro'"):
+        options(rendering='gpu')
+
+
+def test_passthrough_takes_no_rendering(options):
+    with pytest.raises(ValueError, match='passthrough'):
+        options(passthrough=True, rendering='host')
 
 
 def test_another_os_is_farbled_with_a_token_per_launch(options, monkeypatch):
@@ -210,7 +265,8 @@ def test_another_os_is_farbled_with_a_token_per_launch(options, monkeypatch):
 @pytest.mark.parametrize('canvas_noise', [True, False])
 def test_canvas_noise_forces_farbling_without_probing_the_host(options, monkeypatch, canvas_noise):
     monkeypatch.setattr(utils, 'host_gpu', lambda *args: pytest.fail('probed the host GPU'))
-    config = config_of(options(os='linux', canvas_noise=canvas_noise))
+    # Headed: a headless launch probes which renderer it runs on, not the canvas.
+    config = config_of(options(os='linux', headless=False, canvas_noise=canvas_noise))
     assert ('canvas:farblingToken' in config) is canvas_noise
 
 
@@ -231,13 +287,17 @@ def test_a_farbled_browsers_contexts_each_get_their_own_token(options):
     assert config_of(launch)['canvas:farblingToken'] not in tokens and len(tokens) == 2
 
 
-def test_an_unfarbled_browsers_contexts_claim_its_gpu(options, monkeypatch):
-    monkeypatch.setattr(utils, 'host_gpu', lambda *args: LINUX_GPU)
+def test_a_context_renders_as_its_browser_does(options):
     launch = options(os='linux')
     identity = utils.context_identity(launch, locale='en-US')[0]
-    assert (identity['webGl:vendor'], identity['webGl:renderer']) == LINUX_GPU
-    assert 'canvas:farblingToken' not in identity
-    other = next(gpu for gpu in sorted(chrome_gpus('linux')) if gpu != LINUX_GPU)
+    assert not gpu_claims(identity) and 'canvas:farblingToken' not in identity
+
+    launch = options(os='linux', rendering='spoofed', i_know_what_im_doing=True)
+    claimed = config_of(launch)
+    identity = utils.context_identity(launch, locale='en-US')[0]
+    assert identity['webGl:renderer'] == claimed['webGl:renderer']
+
+    other = next(gpu for gpu in sorted(chrome_gpus('linux')) if gpu[1] != claimed['webGl:renderer'])
     identity = utils.context_identity(launch, locale='en-US', webgl_config=other)[0]
     assert (identity['webGl:vendor'], identity['webGl:renderer']) == other
     assert 'canvas:farblingToken' not in identity
@@ -546,16 +606,58 @@ def test_a_headless_launch_states_no_pointer_on_the_command_line(options):
     # each context's own (patch 0024).
     launch = options(os='windows', headless=True)
     assert not any(a.startswith('--blink-settings=') for a in launch['args'])
-    assert switches.PLAYWRIGHT_HEADLESS_BLINK_SETTINGS in launch['ignore_default_args']
+    assert switches.PLAYWRIGHT_HEADLESS_ARGS[0] in launch['ignore_default_args']
     # Playwright drops every argument equal to an ignored default, the
     # launcher's own included: a mouse alone was dropped, (pointer: none).
     assert not set(launch['args']) & set(launch['ignore_default_args'])
 
 
+def test_a_headless_launch_keeps_the_scrollbars(options):
+    # Stock headless Chrome draws scrollbars; a page measures their width.
+    assert '--hide-scrollbars' in options(headless=True)['ignore_default_args']
+    assert '--hide-scrollbars' not in options(headless=False)['ignore_default_args']
+
+
+def test_a_linux_headless_launch_renders_on_the_hosts_gpu(options, monkeypatch):
+    # Headless Chromium falls back to SwiftShader, where headed renders WebGL and
+    # canvas on the host's GPU through EGL. On a host without one, EGL leaves
+    # WebGL off, so the switch waits on a hardware renderer through it.
+    from camoucore.camouwolf import utils
+
+    monkeypatch.setattr(utils, 'OS_NAME', 'lin')
+    monkeypatch.setattr(utils, 'host_gpu', lambda path, headless, env, args: LINUX_GPU if args[0] == switches.HEADLESS_GPU_SWITCH else None)
+    assert switches.HEADLESS_GPU_SWITCH in options(headless=True)['args']
+    assert switches.HEADLESS_GPU_SWITCH not in options(headless=False)['args']
+    chosen = options(headless=True, args=['--use-angle=swiftshader'])['args']
+    assert switches.HEADLESS_GPU_SWITCH not in chosen and '--use-angle=swiftshader' in chosen
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: ('Google Inc. (Mesa)', 'ANGLE (Mesa, llvmpipe (LLVM 21.1.8 256 bits), OpenGL ES 3.2)'))
+    assert switches.HEADLESS_GPU_SWITCH not in options(headless=True)['args']
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: None)
+    assert switches.HEADLESS_GPU_SWITCH not in options(headless=True)['args']
+    monkeypatch.setattr(utils, 'OS_NAME', 'win')
+    monkeypatch.setattr(utils, 'host_gpu', lambda *args: LINUX_GPU)
+    assert switches.HEADLESS_GPU_SWITCH not in options(headless=True)['args']
+
+
+def test_a_headless_launch_gives_the_browser_the_identitys_screen(options):
+    # Headless Chrome's own screen is 800x600, which its window manager fills on
+    # fullscreen; the page's screen is the identity's (patch 0004).
+    config = {'screen.width': 1536, 'screen.height': 864, 'screen.availWidth': 1536, 'screen.availHeight': 816,
+              'screen.availLeft': 0, 'screen.availTop': 0, 'screen.colorDepth': 24, 'window.devicePixelRatio': 1.25}
+    launch = options(os='windows', headless=True, config=config, i_know_what_im_doing=True)
+    assert '--screen-info={1920x1080 devicePixelRatio=1.25 colorDepth=24 workAreaBottom=60}' in launch['args']
+    assert not any(a.startswith('--screen-info=') for a in options(os='windows', headless=False)['args'])
+    # 1707 x 1.25 is 2133.75 pixels; Chrome rounds 2134 up to a 1708-wide window.
+    from camoucore.camouwolf.utils import headless_screen_info
+
+    odd = {'screen.width': 1707, 'screen.height': 1067, 'window.devicePixelRatio': 1.25}
+    assert headless_screen_info(odd) == '--screen-info={2133x1333 devicePixelRatio=1.25 colorDepth=24}'
+
+
 def test_a_headed_launch_leaves_the_pointer_to_the_browser(options):
     launch = options(os='windows', headless=False)
     assert not any(a.startswith('--blink-settings=') for a in launch['args'])
-    assert switches.PLAYWRIGHT_HEADLESS_BLINK_SETTINGS not in launch['ignore_default_args']
+    assert switches.PLAYWRIGHT_HEADLESS_ARGS[0] not in launch['ignore_default_args']
 
 
 def test_the_block_options_and_the_cache(options):
@@ -611,7 +713,7 @@ def _extension(path):
     return str(path)
 
 
-def test_addons_load_unpacked_and_restate_playwrights_disabled_features(options, tmp_path):
+def test_addons_load_unpacked_and_disable_only_the_launchers_features(options, tmp_path):
     first, second = _extension(tmp_path / 'a'), _extension(tmp_path / 'b')
     launch = options(os='linux', addons=[first, second])
 
@@ -620,7 +722,8 @@ def test_addons_load_unpacked_and_restate_playwrights_disabled_features(options,
     assert len(disabled) == 1
     features = disabled[0].split('=', 1)[1].split(',')
     assert 'DisableLoadExtensionCommandLineSwitch' in features
-    assert set(switches.PLAYWRIGHT_DISABLED_FEATURES) <= set(features)
+    assert 'HttpsFirstBalancedModeAutoEnable' in features
+    assert 'ThirdPartyStoragePartitioning' not in features
     assert '--disable-extensions' in launch['ignore_default_args']
 
 
@@ -632,9 +735,29 @@ def test_every_launch_turns_off_https_first_auto_enable(options):
     disabled = [a for a in args if a.startswith('--disable-features=')]
     assert len(disabled) == 1
     features = disabled[0].split('=', 1)[1].split(',')
-    assert 'HttpsFirstBalancedModeAutoEnable' in features
-    assert set(switches.PLAYWRIGHT_DISABLED_FEATURES) <= set(features)
+    assert features == list(switches.LAUNCHER_DISABLED_FEATURES)
+    assert 'ThirdPartyStoragePartitioning' not in features
     assert 'DisableLoadExtensionCommandLineSwitch' not in features
+
+
+def test_every_launch_has_chromiums_own_features(options):
+    # The identity claims Chromium, so no feature a page can see is switched.
+    args = options(os='linux')['args']
+    assert not [a for a in args if a.startswith('--enable-features=')]
+    assert [a for a in args if a.startswith('--disable-features=')] == [
+        '--disable-features=HttpsFirstBalancedModeAutoEnable'
+    ]
+
+
+def test_a_linux_identity_keeps_the_browsers_own_system_colours(options):
+    # Chromium on Linux answers rgb(255, 0, 0) for ActiveText, headed and headless.
+    assert 'systemColors' not in config_of(options(os='linux'))
+
+
+@pytest.mark.parametrize(('version', 'highlight'), [('15.0.0', 0x0078D7), ('19.0.0', 0x0078D4)])
+def test_the_highlight_colour_is_the_claimed_windows_versions(options, version, highlight):
+    launch = options(os='windows', config={'userAgentData.platformVersion': version}, i_know_what_im_doing=True)
+    assert config_of(launch)['systemColors']['highlight'] == highlight
 
 
 def test_a_path_that_is_not_an_unpacked_extension_is_refused(options, tmp_path):
@@ -693,6 +816,29 @@ def test_fetching_the_default_addon_verifies_and_unpacks_it(tmp_path, monkeypatc
     assert addons.is_installed(DefaultAddons.UBO)
 
 
+def test_an_installed_addon_adds_no_permissions_policy_to_pages(tmp_path):
+    # uBO Lite's generic rule turns idle-detection and others off on every
+    # page: a page reads "denied" where Chrome answers "prompt".
+    policy = {'header': 'permissions-policy', 'operation': 'append', 'value': 'idle-detection=()'}
+    other = {'header': 'x-other', 'operation': 'remove'}
+    block = {'id': 3, 'action': {'type': 'block'}, 'condition': {'urlFilter': 'ads'}}
+    ruleset = tmp_path / 'rulesets' / 'main' / 'filters.json'
+    ruleset.parent.mkdir(parents=True)
+    ruleset.write_text(json.dumps([
+        {'id': 1, 'action': {'type': 'modifyHeaders', 'responseHeaders': [policy]}, 'condition': {}},
+        {'id': 2, 'action': {'type': 'modifyHeaders', 'responseHeaders': [policy, other]}, 'condition': {}},
+        block,
+    ]))
+    details = tmp_path / 'rulesets' / 'ruleset-details.json'
+    details.write_text('{"id": "filters"}')
+    addons.drop_page_visible_rules(tmp_path)
+    assert json.loads(ruleset.read_text()) == [
+        {'id': 2, 'action': {'type': 'modifyHeaders', 'responseHeaders': [other]}, 'condition': {}},
+        block,
+    ]
+    assert details.read_text() == '{"id": "filters"}'
+
+
 # ---- options without a Chromium equivalent --------------------------------
 
 
@@ -733,15 +879,16 @@ def test_instant_animations_and_show_cursor_are_opt_in(options):
     assert config['instantAnimations'] is True and config['showcursor'] is True
 
 
-def test_debug_logs_to_stderr_and_masks_proxy_credentials(options, capsys):
-    proxy = {'server': 'socks5://127.0.0.1:1080', 'username': 'user', 'password': 'hunter2'}
-    launch = options(os='linux', debug=True, proxy=proxy)
+@pytest.mark.parametrize('scheme', ['socks5', 'http'])
+def test_debug_logs_to_stderr_and_masks_proxy_credentials(options, capsys, tmp_path, scheme):
+    proxy = {'server': f'{scheme}://127.0.0.1:1080', 'username': 'user', 'password': 'hunter2'}
+    launch = options(os='linux', debug=True, proxy=proxy, executable_path=make_bundle(tmp_path / 'b3', interface=3))
     assert '--enable-logging=stderr' in launch['args']
     printed = capsys.readouterr().out
     assert "'user'" in printed and 'hunter2' not in printed
 
 
-# ---- SOCKS5 credentials ----------------------------------------------------
+# ---- proxy credentials -----------------------------------------------------
 
 
 @pytest.mark.parametrize('server, key', [
@@ -757,10 +904,45 @@ def test_socks5_credentials_travel_in_the_config_not_argv(options, server, key):
     assert not any('p@ss word' in arg for arg in launch['args'])
 
 
-def test_http_proxy_credentials_stay_with_playwright(options):
-    proxy = {'server': 'http://127.0.0.1:3128', 'username': 'user', 'password': 'pass'}
+@pytest.mark.parametrize('server, key', [
+    ('http://Proxy.Example:3128', 'proxy.example:3128'),
+    ('127.0.0.1:8081', '127.0.0.1:8081'),
+    ('http://127.0.0.1', '127.0.0.1:80'),
+    ('https://[0:0::1]', '[::1]:443'),
+])
+def test_http_proxy_credentials_go_to_the_browser_not_playwright(options, tmp_path, server, key):
+    # Playwright answers an HTTP proxy's 407 by intercepting every request,
+    # which turns the cache off: a page sees that.
+    proxy = {'server': server, 'username': 'user', 'password': 'p@ss word'}
+    launch = options(os='linux', proxy=proxy, executable_path=make_bundle(tmp_path / 'b3', interface=3))
+    assert launch['proxy'] == {'server': server}
+    assert config_of(launch)['proxy:httpCredentials'] == {key: {'username': 'user', 'password': 'p@ss word'}}
+    assert 'proxy:socks5Credentials' not in config_of(launch)
+    assert not any('p@ss word' in arg for arg in launch['args'])
+
+
+@pytest.mark.parametrize('interface', [None, 1, 2])
+def test_a_browser_that_reads_no_http_credentials_leaves_them_with_playwright(options, tmp_path, interface):
+    # Released builds before interface 3 ignore proxy:httpCredentials: moved
+    # there, the credentials never reached the proxy and its 407 failed the page.
+    proxy = {'server': 'http://127.0.0.1:3128', 'username': 'user', 'password': 'p@ss word'}
+    launch = options(os='linux', proxy=proxy, executable_path=make_bundle(tmp_path / 'old', interface=interface))
+    assert launch['proxy'] == proxy
+    assert not {'proxy:httpCredentials', 'proxy:socks5Credentials'} & set(config_of(launch))
+
+
+def test_socks5_credentials_go_to_the_browser_of_every_interface(options, tmp_path):
+    proxy = {'server': 'socks5://127.0.0.1:1080', 'username': 'user', 'password': 'pw'}
+    launch = options(os='linux', proxy=proxy, executable_path=make_bundle(tmp_path / 'old', interface=1))
+    assert launch['proxy'] == {'server': 'socks5://127.0.0.1:1080'}
+    assert config_of(launch)['proxy:socks5Credentials']
+
+
+def test_a_proxy_without_credentials_is_left_alone(options):
+    proxy = {'server': 'http://127.0.0.1:3128'}
     launch = options(os='linux', proxy=proxy)
-    assert launch['proxy'] == proxy and 'proxy:socks5Credentials' not in config_of(launch)
+    assert launch['proxy'] == proxy
+    assert not {'proxy:httpCredentials', 'proxy:socks5Credentials'} & set(config_of(launch))
 
 
 def test_socks5_credentials_longer_than_rfc_1929_allows_are_refused(options):
@@ -805,7 +987,7 @@ def skip_unless_recorded(os_name, arch):
 ])
 def test_cpu_is_sec_ch_ua_arch_beside_a_gpu_that_machine_has(options, os_name, cpu, arch):
     skip_unless_recorded(os_name, arch)
-    config = config_of(options(os=os_name, cpu=cpu, allow_os_mismatch=True))
+    config = config_of(options(os=os_name, cpu=cpu))
     assert config['userAgentData.architecture'] == arch
     gpu_arch, makers = coherence.gpu_cpu(config['webGl:renderer'], utils.OS_KEYS[os_name])
     assert gpu_arch == arch
@@ -834,7 +1016,7 @@ def test_an_x86_identity_on_an_arm_host_warns(options, monkeypatch, machine, cpu
 
 
 @pytest.mark.parametrize('os_name, cpu, match', [
-    ('linux', {'arch': 'arm'}, 'no Linux identity has an arm CPU'),
+    ('linux', {'arch': 'arm'}, 'no Linux identity has an arm CPU; an ARM Linux machine reports its own with no cpu set'),
     ('macos', {'manufacturer': 'amd'}, "made by 'amd'"),
     ('windows', {'arch': 'arm', 'manufacturer': 'intel'}, 'arm CPU made by'),
     ('windows', {'arch': 'riscv'}, 'arch must be one of'),
@@ -842,12 +1024,12 @@ def test_an_x86_identity_on_an_arm_host_warns(options, monkeypatch, machine, cpu
 ])
 def test_a_cpu_no_machine_on_that_os_has_is_refused(options, os_name, cpu, match):
     with pytest.raises(ValueError, match=match):
-        options(os=os_name, cpu=cpu, allow_os_mismatch=True)
+        options(os=os_name, cpu=cpu)
 
 
 def test_cpu_narrows_the_os_list_to_those_with_that_cpu(options):
     config = config_of(
-        options(os=['windows', 'macos', 'linux'], cpu={'manufacturer': 'apple'}, allow_os_mismatch=True)
+        options(os=['windows', 'macos', 'linux'], cpu={'manufacturer': 'apple'})
     )
     assert utils.get_target_os(config) == 'mac'
 
@@ -855,7 +1037,7 @@ def test_cpu_narrows_the_os_list_to_those_with_that_cpu(options):
 def test_cpu_beside_a_gpu_another_cpu_has_is_refused(options):
     apple = next(pair for pair in sorted(webgl.chrome_gpus('macos')) if 'Apple M' in pair[1])
     with pytest.raises(ValueError, match='no machine has'):
-        options(os='macos', webgl_config=apple, cpu={'arch': 'x86'}, allow_os_mismatch=True)
+        options(os='macos', webgl_config=apple, cpu={'arch': 'x86'})
 
 
 # ---- fingerprint_preset -----------------------------------------------------
@@ -1056,7 +1238,7 @@ def test_a_mac_identity_fits_the_cores_the_host_reports(options, monkeypatch, ho
     monkeypatch.setattr(fingerprints, 'host_cpu_count', lambda: host_cores)
     for seed in range(12):
         random.seed(seed)
-        config = config_of(options(os='macos'))
+        config = config_of(options(os='macos', rendering='spoofed', i_know_what_im_doing=True))
         assert config['navigator.hardwareConcurrency'] == reported
         assert 'Apple M' not in config['webGl:renderer']
         assert 'mac-hardware' not in {v.rule for v in coherence.validate(config, 'mac')}

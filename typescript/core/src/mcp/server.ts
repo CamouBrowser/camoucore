@@ -36,6 +36,7 @@ import {
 	UrlPattern,
 } from "./secrets.js";
 import { findInTree, type RefTarget, refTargets } from "./tree.js";
+import { loginMatches, type Vault } from "./vaults.js";
 
 // The package's own package.json, by name: the same from dist/ and from the repo.
 const VERSION: string = createRequire(import.meta.url)(
@@ -103,6 +104,21 @@ interface ProfileEngine {
 	 * the browser's login dropdown. None where the browser cannot fill them.
 	 */
 	savedLogins?: { file: string; origin: string };
+	/**
+	 * What loads the profile's extensions, left out of the copy. A Firefox
+	 * profile names each add-on by its absolute path in the original, so a
+	 * copy would run them from there; and the person's own extensions are not
+	 * the session's: a password manager's locked inline panel takes the focus
+	 * from the browser's login dropdown, so fill_saved_login filled nothing.
+	 */
+	extensions: string[];
+	/**
+	 * Where the profile keeps each site's zoom, left out of the copy.
+	 * Playwright's Firefox mouse takes points in CSS pixels times the zoom,
+	 * and its locators measure in CSS pixels, so on a site the person zoomed
+	 * every click landed off its target, Playwright's own as well as myuri's.
+	 */
+	siteZoom?: string;
 }
 
 const PROFILE_ENGINE: Record<EngineName, ProfileEngine> = {
@@ -132,8 +148,16 @@ const PROFILE_ENGINE: Record<EngineName, ProfileEngine> = {
 				.join(""),
 		},
 		savedLogins: { file: "logins.json", origin: "hostname" },
+		extensions: [
+			"extensions",
+			"extensions.json",
+			"addonStartup.json.lz4",
+			"extension-preferences.json",
+			"extension-settings.json",
+		],
+		siteZoom: "content-prefs.sqlite",
 	},
-	chromium: { marker: "Local State" },
+	chromium: { marker: "Local State", extensions: ["Extensions"] },
 };
 
 /**
@@ -161,7 +185,9 @@ const PROFILE_SKIP = new Set([
  * launched; what the session changes is thrown away with the copy.
  */
 function copyProfile(source: string, engine: EngineName): string {
-	const { marker, forced } = PROFILE_ENGINE[engine];
+	const { marker, forced, extensions, siteZoom } = PROFILE_ENGINE[engine];
+	const skip = new Set([...PROFILE_SKIP, ...extensions]);
+	if (siteZoom) skip.add(siteZoom);
 	if (!fs.existsSync(path.join(source, marker))) {
 		throw new Error(
 			`${source} has no ${marker}, so it is not a ${engine} profile directory.`,
@@ -171,7 +197,7 @@ function copyProfile(source: string, engine: EngineName): string {
 	const copy = fs.mkdtempSync(path.join(os.tmpdir(), "camoucore-mcp-profile-"));
 	fs.cpSync(source, copy, {
 		recursive: true,
-		filter: (from) => !PROFILE_SKIP.has(path.basename(from)),
+		filter: (from) => !skip.has(path.basename(from)),
 	});
 	if (forced) {
 		const file = path.join(copy, forced.file);
@@ -511,6 +537,11 @@ export interface ServerOptions {
 	 * is no upload_file, since a page could otherwise be sent any file here.
 	 */
 	uploads?: string;
+	/**
+	 * The person's password manager, which fill_vault_login signs in from;
+	 * without one there is no fill_vault_login.
+	 */
+	vault?: Vault;
 	/** Serves each session as a page a person can watch it on (live-view.ts). */
 	liveView?: boolean;
 }
@@ -528,6 +559,7 @@ export function createServer(
 		allowedDomains = [],
 		profile,
 		uploads,
+		vault,
 		liveView = false,
 	}: ServerOptions = {},
 ): { server: McpServer; closeAll(): Promise<void> } {
@@ -663,7 +695,8 @@ export function createServer(
 		const { passwords, unfinished } = session;
 		for (const value of values) {
 			for (const part of unfinished) {
-				if (!value.startsWith(part)) continue;
+				// Still in a field of its own, it is a whole password.
+				if (!value.startsWith(part) || values.includes(part)) continue;
 				unfinished.delete(part);
 				passwords.delete(part);
 			}
@@ -1014,6 +1047,10 @@ export function createServer(
 					? " In a session opened with profile: true, sign in with fill_saved_login: the browser " +
 						"fills the person's saved login, and you never see its password."
 					: "") +
+				(vault
+					? ` Sign in with fill_vault_login, from the person's ${vault.title}: the login goes ` +
+						"into the page without your seeing its password or one-time code."
+					: "") +
 				(liveView
 					? " session_open gives each session a live_view URL, a page the person can watch it on: " +
 						"give it to them, or open it in a browser panel they can see if they ask, and close " +
@@ -1312,6 +1349,16 @@ export function createServer(
 		},
 		onSession(
 			async (session, args: { session_id: string; x: number; y: number }) => {
+				const { width, height } = await session.page.evaluate(() => ({
+					width: innerWidth,
+					height: innerHeight,
+				}));
+				// The browser drops a press outside the viewport without a word.
+				if (args.x >= width || args.y >= height) {
+					throw new Error(
+						`(${args.x}, ${args.y}) is outside the ${width}x${height} viewport, so nothing was clicked. Scroll it into view.`,
+					);
+				}
 				await settled(session.page, () => click(session, args));
 				return answer({
 					clicked: { x: args.x, y: args.y },
@@ -1515,6 +1562,150 @@ export function createServer(
 							`None of the ${count} saved logins for ${origin} is ${args.username}.`,
 						);
 					});
+				},
+			),
+		);
+	}
+
+	if (vault) {
+		server.registerTool(
+			"fill_vault_login",
+			{
+				title: "Fill a login from the password manager",
+				description:
+					`Sign in with a login from the person's ${vault.title}, matched to the site of the ` +
+					"field's frame: the server types it in, and the password and one-time code never " +
+					"reach you. `ref` is the username field: the password goes into the frame's " +
+					"password field too when the page shows one, and otherwise into `field: " +
+					'"password"` on the next step. A password field\'s ref types the password, and ' +
+					'`field: "otp"` types the current one-time code into `ref`. `username` picks one ' +
+					"of several logins for the site; with several and none picked, the result lists " +
+					"them. `submit` presses Enter after the last field.",
+				inputSchema: {
+					session_id: sessionId,
+					ref,
+					username: z.string().optional(),
+					field: z.enum(["username", "password", "otp"]).optional(),
+					submit: z.boolean().optional(),
+				},
+				annotations: {
+					title: "Fill a password manager login",
+					openWorldHint: true,
+				},
+			},
+			onSession(
+				async (
+					session,
+					args: {
+						session_id: string;
+						ref: string;
+						username?: string | undefined;
+						field?: "username" | "password" | "otp" | undefined;
+						submit?: boolean | undefined;
+					},
+				) => {
+					const target = await locate(session, args.ref);
+					const handle = await target.elementHandle();
+					const frame = await handle.ownerFrame();
+					await handle.dispose();
+					if (!frame) throw new Error(`${args.ref} is no longer in the page.`);
+					// Matched to the frame the keys go to, as type_secret is: a login
+					// form in a third-party iframe gets that site's logins, not the page's.
+					const url = frame.url();
+					const site = new URL(url).origin;
+					const here = (await vault.logins()).filter((login) =>
+						login.urls.some((saved) => loginMatches(saved, url)),
+					);
+					if (!here.length) {
+						throw new Error(
+							`${vault.title} has no login for ${site}. hand_off lets the person sign in.`,
+						);
+					}
+					const named =
+						args.username === undefined
+							? here
+							: here.filter(
+									(login) =>
+										login.username.toLowerCase() ===
+										(args.username as string).toLowerCase(),
+								);
+					const usernames = here.map((login) => login.username);
+					if (!named.length) {
+						throw new Error(
+							`None of the ${vault.title} logins for ${site} is ${args.username}: ${usernames.join(", ")}.`,
+						);
+					}
+					// Never a guess between accounts: the wrong one could lock the right one out.
+					if (named.length > 1) {
+						throw new Error(
+							`${vault.title} has ${named.length} logins for ${site}; pick one by username: ${usernames.join(", ")}.`,
+						);
+					}
+					const login = await vault.credentials(named[0].id);
+					// Noted before anything is typed, so a page that echoes a key as it
+					// arrives (a title, a URL, an error) has it hidden from the first result.
+					session.passwords.add(login.password);
+					if (login.otp) session.passwords.add(login.otp);
+
+					const isPassword = (await target.getAttribute("type")) === "password";
+					const field = args.field ?? (isPassword ? "password" : "username");
+					// The manager may have waited for the person to unlock it, and a
+					// username typed can move the page on: never into another site.
+					const into = async (input: Locator, value: string) => {
+						const now = frame.url();
+						if (!named[0].urls.some((saved) => loginMatches(saved, now))) {
+							throw new Error(
+								`The page left ${site} before the login was filled in.`,
+							);
+						}
+						await click(session, input);
+						if (await input.inputValue()) await input.fill("");
+						await input.pressSequentially(value);
+					};
+					const filled: Record<string, unknown> = {
+						filled: args.ref,
+						username: login.username,
+					};
+					// Its pixels are withheld throughout: half a password matches no check.
+					await settled(session.page, () =>
+						entering(session, async () => {
+							let last: Locator = target;
+							if (field === "otp") {
+								if (!login.otp) {
+									throw new Error(
+										`That ${vault.title} login has no one-time code.`,
+									);
+								}
+								await into(target, login.otp);
+								filled.otp = "typed";
+							} else if (field === "password") {
+								await into(target, login.password);
+								filled.password = "typed";
+							} else {
+								await into(target, login.username);
+								let password: Locator | undefined;
+								for (const candidate of await frame
+									.locator("input[type=password]")
+									.all()) {
+									if (await candidate.isVisible()) {
+										password = candidate;
+										break;
+									}
+								}
+								if (password) {
+									await into(password, login.password);
+									last = password;
+									filled.password = "typed";
+								} else {
+									// A sign-in that asks for the password on its next page.
+									filled.password =
+										'not on this page: fill_vault_login with field "password" on the next step';
+								}
+							}
+							if (args.submit) await last.press("Enter");
+						}),
+					);
+					return answer(filled);
 				},
 			),
 		);

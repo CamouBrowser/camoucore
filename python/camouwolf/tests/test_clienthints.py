@@ -73,3 +73,12 @@ def test_each_contradiction_is_reported(change, problem):
 
 def test_a_config_without_a_user_agent_has_nothing_to_contradict():
     assert ch.assert_coherent({'userAgentData.platform': 'Linux'}) == []
+
+
+def test_linux_reports_no_platform_version():
+    # Chromium's GetPlatformVersion() is empty on Linux; a kernel version there
+    # is an override a page reads as one.
+    config = ch.client_hint_config(ch.ChromeIdentity(152, '152.0.7977.42', 'lin'))
+    assert config['userAgentData.platformVersion'] == ''
+    assert ch.assert_coherent(config) == []
+    assert ch.assert_coherent({**config, 'userAgentData.platformVersion': '6.12.0'})

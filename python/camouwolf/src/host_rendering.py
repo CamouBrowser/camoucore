@@ -1,11 +1,8 @@
 """What this machine's own GPU reports through the browser.
 
-Camouwolf's identity names its GPU in webGl:vendor / webGl:renderer, which the
-browser reports whatever the host renders on. Canvas pixels are still the
-host's, so on the host's OS a launch claims this GPU where fpgen recorded it,
-and farbles the canvas otherwise (utils.draw_identity). The probe also answers
-a caller choosing between headless modes: does this display render on
-hardware, or on SwiftShader?
+A headless launch asks it whether the host's GPU is reachable through EGL
+(utils.launch_options), and so does a caller choosing between headless modes:
+does this display render on hardware, or on SwiftShader?
 
     from .host_rendering import host_gpu, renders_on_hardware
     gpu = host_gpu(executable_path, headless=True, env=os.environ, args=())

@@ -273,6 +273,18 @@ def test_a_linux_record_encodes_no_aac_and_an_old_record_claims_nothing():
 
 
 
+def test_the_webauthn_capabilities_are_the_records_without_a_bluetooth_adapter():
+    record = {**WINDOWS_FINGERPRINT, 'webauthnCapabilities': {
+        'extension:payment': True, 'hybridTransport': True, 'passkeyPlatformAuthenticator': True,
+        'userVerifyingPlatformAuthenticator': False, 'note': 'not a capability',
+    }}
+    assert from_fpgen(record)['webauthn:capabilities'] == {
+        'extension:payment': True, 'hybridTransport': False, 'passkeyPlatformAuthenticator': False,
+        'userVerifyingPlatformAuthenticator': False,
+    }
+    assert 'webauthn:capabilities' not in from_fpgen(WINDOWS_FINGERPRINT)
+
+
 def test_the_mac_screens_are_the_ones_fpgen_records_on_macs():
     # Recorded Chrome-on-macOS sizes, less the Windows-laptop panels a Mac
     # never has built in: 1366x768 and anything under the screen floor that is

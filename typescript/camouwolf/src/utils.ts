@@ -64,6 +64,7 @@ import {
 	InvalidPropertyType,
 	NonChromeFingerprint,
 	NotImplementedError,
+	ProNotAvailable,
 	RuntimeError,
 	UnknownIPLocation,
 	UnknownProperty,
@@ -93,7 +94,7 @@ import {
 	windowSwitchBounds,
 } from "./fingerprints.js";
 import { GPU_SWITCHES, GpuDisplay, selectGpu } from "./gpudisplay.js";
-import { hostGpu } from "./host_rendering.js";
+import { hostGpu, rendersOnHardware } from "./host_rendering.js";
 import { type HumanizeSetting, normalize } from "./humanize.js";
 import { DEFAULTS_FILE, INSTALL_DIR, loadDataFile, OS_NAME } from "./paths.js";
 import {
@@ -119,11 +120,12 @@ import {
 } from "./pycompat.js";
 import {
 	auditSwitches,
+	HEADLESS_GPU_SWITCH,
 	IGNORED_DEFAULT_ARGS,
 	LAUNCHER_DISABLED_FEATURES,
 	mergeListSwitches,
-	PLAYWRIGHT_DISABLED_FEATURES,
-	PLAYWRIGHT_HEADLESS_BLINK_SETTINGS,
+	PLAYWRIGHT_HEADLESS_ARGS,
+	SOFTWARE_WEBGL_SWITCH,
 } from "./switches.js";
 import { LeakWarning, loadWarnings, warn, warningText } from "./warnings.js";
 import { chromeGpus, readoutNames, usableGpu } from "./webgl.js";
@@ -579,10 +581,10 @@ export function checkValidOs(osValue: ListOrString): void {
 /** Refuse an identity on an OS the browser at `browserBinary` does not render here. */
 export function checkOsPolicy(
 	names: readonly string[],
-	allowOsMismatch: boolean | null | undefined,
+	accepted: boolean | null | undefined,
 	browserBinary: string,
 ): void {
-	if (allowOsMismatch) return;
+	if (accepted) return;
 	const host = OS_NAMES[utilsDeps.osName()];
 	const rendered = isProBuild(browserBinary) ? proRenders(host) : [host];
 	refuseOtherOs(
@@ -602,6 +604,40 @@ function setDefault(target: Config, key: string, value: unknown): void {
  * caller set the values involved. Camouwolf does not overwrite what the caller
  * passed, but an identity no real machine presents is detectable.
  */
+/** Refuse a `rendering` this build or this launch's other options rule out. */
+function checkRendering(
+	rendering: string | null | undefined,
+	passthrough: boolean,
+	namesHardware: Record<string, unknown>,
+): void {
+	if (rendering === undefined || rendering === null) return;
+	if (!["host", "spoofed", "pro"].includes(rendering)) {
+		throw new ValueError(
+			`rendering=${pyRepr(rendering)}: expected 'host', 'spoofed' or 'pro'`,
+		);
+	}
+	if (rendering === "pro") {
+		throw new ProNotAvailable(
+			"rendering='pro' draws on a real GPU in the render farm, which needs Camouwolf Pro. Camouwolf Pro " +
+				"is not out yet; it will need a subscription. Until then use rendering='host' (this machine's own " +
+				"GPU, or software rendering) or rendering='spoofed' (another GPU's name, which a page can disprove).",
+		);
+	}
+	if (passthrough) {
+		throw new ValueError(
+			`rendering=${pyRepr(rendering)} sets an identity, which passthrough=True launches without`,
+		);
+	}
+	const named = Object.keys(namesHardware).filter((name) =>
+		pyTruthy(namesHardware[name]),
+	);
+	if (rendering === "host" && named.length) {
+		throw new ValueError(
+			`rendering='host' claims this machine's own GPU; it cannot be combined with ${named.join(", ")}`,
+		);
+	}
+}
+
 /**
  * Draw navigator.deviceMemory again when the core count it was drawn beside
  * changed.
@@ -735,6 +771,19 @@ export function resolveVersion(executablePath?: string | null): string {
 		);
 	}
 	return match[0];
+}
+
+/**
+ * The browser interface of the build about to launch: its version.json's
+ * `interface`, which an install records from its release's manifest. A build
+ * that states none is interface 1, as a release from before manifests is.
+ */
+export function browserInterface(executablePath: string): number {
+	const versionFile = buildFile(executablePath, "version.json");
+	if (!fs.existsSync(versionFile)) return 1;
+	return Number(
+		JSON.parse(fs.readFileSync(versionFile, "utf8"))?.interface ?? 1,
+	);
 }
 
 /**
@@ -1007,8 +1056,9 @@ export function refusePerContextIdentity(options: Config): void {
  *   reports the viewport as the screen. Without it the page reads the real
  *   window. A caller's `viewport` wins.
  * - the host's own media features instead of Playwright's emulated ones.
- * - the launch's geolocation (geoip, or geolocation:* in config), granted, as
- *   a browser whose user chose "Always allow" has it.
+ * - the launch's geolocation (geoip, or geolocation:* in config) as the
+ *   position a grant answers with. The permission stays at "prompt", as in
+ *   a browser no site has asked yet; a granted one is a tell.
  * - a LeakWarning for an option its pages would answer with against the
  *   context's identity (NewContext refuses those outright), unless the
  *   launch is passthrough.
@@ -1044,9 +1094,6 @@ export function contextDefaults(
 		}
 		if (geolocation && !("geolocation" in out)) {
 			out.geolocation = { ...geolocation };
-			const permissions: string[] = [...(out.permissions ?? [])];
-			if (!permissions.includes("geolocation")) permissions.push("geolocation");
-			out.permissions = permissions;
 		}
 		return out;
 	};
@@ -1234,12 +1281,22 @@ export async function contextIdentity(
 		contextLocale = pyTruthy(locale) ? locale : launchLanguages(fromOptions);
 	}
 	const canvasNoise = "canvas:farblingToken" in launch;
-	// An unfarbled canvas is the host's, so a context claims the launch's GPU
-	// (the host's, where fpgen has it) as a launch claims the host's.
+	// A context renders as its browser does: natively where the launch claims no
+	// GPU, and beside an unfarbled canvas as the GPU the launch claims.
 	const launchGpu: [string, string] = [
 		launch["webGl:vendor"],
 		launch["webGl:renderer"],
 	];
+	if (
+		!canvasNoise &&
+		!pyTruthy(webgl_config) &&
+		(fingerprint === undefined || fingerprint === null) &&
+		utilsDeps
+			.chromeGpus(targetOs)
+			.some(([v, r]) => v === launchGpu[0] && r === launchGpu[1])
+	) {
+		webgl_config = launchGpu;
+	}
 	const { languages } = await drawIdentity(config, {
 		os: targetOs,
 		webgl_config,
@@ -1252,13 +1309,11 @@ export async function contextIdentity(
 		fonts,
 		custom_fonts_only,
 		fullVersion: launchFullVersion(fromOptions),
-		// The launch's OS already passed the policy.
-		allow_os_mismatch: true,
 		i_know_what_im_doing: Boolean(i_know_what_im_doing),
 		browserBinary: fromOptions.executablePath,
 		launch,
 		canvas_noise: canvasNoise,
-		hostCanvas: canvasNoise ? null : async () => launchGpu,
+		rendering: launchGpu.every(Boolean) ? "spoofed" : null,
 	});
 	for (const key of BROWSER_KEYS) {
 		if (key in launch) config[key] = launch[key];
@@ -1297,13 +1352,15 @@ export function newContextOptions(
 	}
 	const options: Config = { ...contextOptions };
 	if (proxy) options.proxy = proxy;
-	const place = geolocation ?? geolocationOf(identity);
-	if (place) {
-		options.geolocation = place;
+	// A position the caller gives is granted with it; the identity's own
+	// (geoip's) is not, as a browser no site has asked yet has none granted.
+	if (geolocation) {
 		const permissions: string[] = [...(options.permissions ?? [])];
 		if (!permissions.includes("geolocation")) permissions.push("geolocation");
 		options.permissions = permissions;
 	}
+	const place = geolocation ?? geolocationOf(identity);
+	if (place) options.geolocation = place;
 	return options;
 }
 
@@ -1448,6 +1505,44 @@ export function startTelemetry(
 	} catch {
 		// Telemetry never affects a launch.
 	}
+}
+
+/**
+ * Headless Chrome's --screen-info for the identity's screen, or null without
+ * one. Its own screen is 800x600, which its window manager fills on fullscreen
+ * and maximize; the page reads the identity's (patch 0004). Sizes and
+ * work-area insets are in device pixels.
+ */
+export function headlessScreenInfo(config: Config): string | null {
+	const width = num(config["screen.width"] || 0);
+	const height = num(config["screen.height"] || 0);
+	if (!width || !height) return null;
+	const dpr = num(config["window.devicePixelRatio"] || 1);
+	const left = num(config["screen.availLeft"] || 0);
+	const top = num(config["screen.availTop"] || 0);
+	const insets: [string, number][] = [
+		["workAreaLeft", left],
+		["workAreaTop", top],
+		[
+			"workAreaRight",
+			width - left - num(config["screen.availWidth"] || width - left),
+		],
+		[
+			"workAreaBottom",
+			height - top - num(config["screen.availHeight"] || height - top),
+		],
+	];
+	// Chrome rounds a window's DIP size up from pixels, so the screen's pixels
+	// are rounded down for a fullscreen window to measure the identity's screen.
+	const parts = [
+		`${Math.floor(width * dpr + 1e-6)}x${Math.floor(height * dpr + 1e-6)}`,
+		`devicePixelRatio=${dpr}`,
+		`colorDepth=${num(config["screen.colorDepth"] || 24)}`,
+		...insets
+			.filter(([, value]) => value)
+			.map(([name, value]) => `${name}=${Math.floor(value * dpr + 0.5)}`),
+	];
+	return `--screen-info={${parts.join(" ")}}`;
 }
 
 /** The launch options a Camouwolf browser was launched with. */
@@ -1630,62 +1725,94 @@ export function osesForCpu(cpu: unknown, os: ListOrString): ListOrString {
 	return typeof os === "string" ? os : fits;
 }
 
-export const SOCKS5_DEFAULT_PORT = 1080;
+/** A proxy server without a scheme is an HTTP proxy, to Playwright and Chromium. */
+export const PROXY_DEFAULT_PORTS: Record<string, number> = {
+	socks5: 1080,
+	http: 80,
+	https: 443,
+};
+
+/** The config key the browser reads a proxy's credentials from, by scheme. */
+export const PROXY_CREDENTIAL_KEYS: Record<string, string> = {
+	socks5: "proxy:socks5Credentials",
+	http: "proxy:httpCredentials",
+	https: "proxy:httpCredentials",
+};
 
 /**
- * The "host:port" the browser looks a SOCKS5 proxy's credentials up by: the
- * proxy's canonical host and port, as net::HostPortPair prints them.
+ * The "host:port" the browser looks a proxy's credentials up by: the proxy's
+ * canonical host and port, as net::HostPortPair prints them.
  */
-export function socks5ProxyKey(server: string): string {
-	const { url, port } = ProxyHelper.parseServer(server);
+export function proxyKey(server: string): string {
+	const { schema, url, port } = ProxyHelper.parseServer(server);
 	let host = url.replace(/^\[|\]$/g, "").toLowerCase();
 	// The URL parser writes an IPv6 address in its one canonical form.
 	if (host.includes(":")) host = new URL(`http://[${host}]`).hostname;
-	return `${host}:${port || SOCKS5_DEFAULT_PORT}`;
+	return `${host}:${port || PROXY_DEFAULT_PORTS[(schema || "http").toLowerCase()]}`;
 }
 
 /**
- * A socks5 proxy without its credentials, for Playwright (which refuses them
- * for Chromium), and the credentials as proxy:socks5Credentials, which the
- * browser reads from its config rather than from argv.
+ * The first browser interface that reads proxy:httpCredentials. An older build
+ * ignores the key, so its HTTP proxy's challenge is left to Playwright.
  */
-export function splitSocks5Credentials(
+export const HTTP_PROXY_CREDENTIALS_INTERFACE = 3;
+
+/**
+ * A proxy without its credentials, for Playwright, and the config that gives
+ * them to the browser instead. Playwright refuses SOCKS5 credentials for
+ * Chromium, and answers an HTTP proxy's challenge by intercepting every
+ * request, which turns the cache off; a browser of `browserInterface` 3 or
+ * newer answers it itself.
+ */
+export function splitProxyCredentials(
 	proxy: ProxyConfig | null | undefined,
-): [ProxyConfig | null | undefined, Config | null] {
+	browserInterface: number,
+): [ProxyConfig | null | undefined, Config] {
+	if (!proxy?.username) return [proxy, {}];
+	const scheme = (
+		ProxyHelper.parseServer(proxy.server).schema || "http"
+	).toLowerCase();
+	const key = PROXY_CREDENTIAL_KEYS[scheme];
+	if (!key) return [proxy, {}];
 	if (
-		!proxy?.username ||
-		ProxyHelper.parseServer(proxy.server).schema !== "socks5"
+		scheme !== "socks5" &&
+		browserInterface < HTTP_PROXY_CREDENTIALS_INTERFACE
 	) {
-		return [proxy, null];
+		return [proxy, {}];
 	}
 	const username = proxy.username;
 	const password = proxy.password || "";
-	for (const [field, value] of [
-		["username", username],
-		["password", password],
-	]) {
-		const bytes = Buffer.byteLength(value, "utf-8");
-		if (bytes < 1 || bytes > 255) {
-			throw new ValueError(`A SOCKS5 ${field} is 1 to 255 bytes (RFC 1929)`);
+	if (scheme === "socks5") {
+		for (const [field, value] of [
+			["username", username],
+			["password", password],
+		]) {
+			const bytes = Buffer.byteLength(value, "utf-8");
+			if (bytes < 1 || bytes > 255) {
+				throw new ValueError(`A SOCKS5 ${field} is 1 to 255 bytes (RFC 1929)`);
+			}
 		}
 	}
 	const { username: _u, password: _p, ...stripped } = proxy;
-	return [stripped, { [socks5ProxyKey(proxy.server)]: { username, password } }];
+	return [
+		stripped,
+		{ [key]: { [proxyKey(proxy.server)]: { username, password } } },
+	];
 }
 
 /** The config with proxy credentials masked, for printing. */
 export function maskedConfig(config: Config): Config {
-	const credentials = config["proxy:socks5Credentials"];
-	if (!pyTruthy(credentials)) return config;
-	return {
-		...config,
-		"proxy:socks5Credentials": Object.fromEntries(
-			Object.entries(credentials as Config).map(([key, entry]) => [
-				key,
+	const masked = { ...config };
+	for (const key of new Set(Object.values(PROXY_CREDENTIAL_KEYS))) {
+		if (!pyTruthy(config[key])) continue;
+		masked[key] = Object.fromEntries(
+			Object.entries(config[key] as Config).map(([proxy, entry]) => [
+				proxy,
 				{ username: entry.username, password: "***" },
 			]),
-		),
-	};
+		);
+	}
+	return masked;
 }
 
 const PEM_CERTIFICATE =
@@ -1743,11 +1870,6 @@ function noRecordedMachine(err: unknown): boolean {
  * With `language`, a record of Chrome in that language where fpgen has one:
  * a machine's voices and fonts follow the language its OS was installed in.
  *
- * `hostCanvas` reads the GPU this host's canvas renders on. A draw on this
- * host's OS then claims it where fpgen recorded it beside the other
- * constraints, so the canvas is the claimed machine's and needs no farbling
- * (drawIdentity).
- *
  * `cores` maps a record's hardwareConcurrency to the count the launch will
  * report (the host's, unless pinned). A Mac's GPU is checked against that
  * count, not the record's: an Apple Silicon GPU on a 4-core host would claim
@@ -1761,54 +1883,9 @@ export async function drawFingerprint(
 	webglConfig: readonly [string, string] | null | undefined,
 	language?: string,
 	cpu?: Record<string, string> | null,
-	hostCanvas?: HostCanvas | null,
 	cores?: ((drawn: unknown) => number | null) | null,
 	fixedCores?: number | null,
 ): Promise<Config> {
-	if (hostCanvas && !webglConfig?.length) {
-		const fingerprint = await drawFingerprint(
-			os,
-			screen,
-			window,
-			null,
-			language,
-			cpu,
-			null,
-			cores,
-			fixedCores,
-		);
-		const host =
-			fingerprintOs(fingerprint) === utilsDeps.osName()
-				? await hostCanvas()
-				: null;
-		const hostOs = OS_NAMES[utilsDeps.osName()];
-		if (
-			!host ||
-			!utilsDeps
-				.chromeGpus(hostOs)
-				.some(([v, r]) => v === host[0] && r === host[1])
-		) {
-			return fingerprint;
-		}
-		// fpgen may have the host's GPU but no machine with it that also fits
-		// the screen, window or CPU; the first draw then stands, farbled.
-		try {
-			return await drawFingerprint(
-				hostOs,
-				screen,
-				window,
-				host,
-				language,
-				cpu,
-				null,
-				cores,
-				fixedCores,
-			);
-		} catch (err) {
-			if (noRecordedMachine(err)) return fingerprint;
-			throw err;
-		}
-	}
 	await utilsDeps.ensureModel();
 	const names: string[] = typeof os === "string" ? [os] : [...(os ?? [])];
 	let gpu: (value: unknown) => boolean;
@@ -1983,8 +2060,7 @@ export interface LaunchOptions {
 	 * to choose from. Defaults to this machine's own OS; a Pro build on Linux
 	 * also draws Windows. Another OS needs Camouwolf Pro, which renders it: a
 	 * standard build throws UnsupportedOSSpoof unless `i_know_what_im_doing`
-	 * (or `allow_os_mismatch`) is true, and takes this machine's OS from a
-	 * list that names it. */
+	 * is true, and takes this machine's OS from a list that names it. */
 	os?: string | string[];
 	/** Whether to block all images. */
 	block_images?: boolean;
@@ -2073,10 +2149,12 @@ export interface LaunchOptions {
 	chromium_prefs?: Record<string, any>;
 	/** Camoucat's option; throws NotImplementedError. */
 	firefox_user_prefs?: Record<string, any>;
-	/** Proxy to use for the browser. A socks5:// proxy may carry a username
-	 * and password: the browser answers the proxy's RFC 1929 challenge with
-	 * them. They travel in the config's environment variables, never on the
-	 * command line. */
+	/** Proxy to use for the browser. A proxy's username and password go to
+	 * the browser, which answers the proxy's challenge itself (RFC 1929 for
+	 * socks5://, a 407 for http:// and https://). They travel in the config's
+	 * environment variables, never on the command line, and Playwright never
+	 * sees them, so it does not intercept requests (and turn the cache off)
+	 * to answer the challenge. */
 	proxy?: ProxyConfig;
 	/** Keep the HTTP cache. On by default: a page sees a missing cache in what it re-fetches. */
 	enable_cache?: boolean;
@@ -2105,14 +2183,20 @@ export interface LaunchOptions {
 	/**
 	 * Farble canvas readback as Brave does (canvas:farblingToken). Left
 	 * unset, it is on, with a warning, only when the identity is on another
-	 * OS than this host. On the host's OS the identity claims the host's GPU
-	 * where fpgen recorded it, which the launcher reads by starting the
-	 * browser once (not for a headless="virtual" or "virtual-gpu" display,
-	 * which starts only after the draw).
+	 * OS than this host.
 	 */
 	canvas_noise?: boolean | null;
-	/** Allow an identity on an OS this host cannot pass for. */
-	allow_os_mismatch?: boolean;
+	/**
+	 * What draws WebGL, WebGPU and canvas, and which GPU a page is told of.
+	 * "host": this machine's own GPU, or software rendering where it has none,
+	 * under its real name. Needs an identity on this host's OS. "spoofed":
+	 * rendered the same way, but named as a GPU recorded from another machine; a
+	 * page that tests that GPU's limits or speed can tell. "pro": a real GPU in
+	 * the render farm; Camouwolf Pro only, so it throws ProNotAvailable. Unset, it
+	 * is "host" for an identity on this host's OS that names no GPU or CPU, else
+	 * "spoofed".
+	 */
+	rendering?: Rendering | null;
 	/** Launch with this machine's own fingerprint: no identity is drawn and no
 	 * identity config, font set, timezone, window size or language is sent.
 	 * Behaviour options still apply. An identity option (os, locale, geoip,
@@ -2150,7 +2234,6 @@ export interface DrawIdentityOptions {
 	custom_fonts_only?: boolean | null;
 	pin_cpu_cores?: boolean | null;
 	fullVersion: string;
-	allow_os_mismatch?: boolean;
 	i_know_what_im_doing?: boolean;
 	browserBinary: string;
 	displayBound?: Screen | null;
@@ -2162,11 +2245,11 @@ export interface DrawIdentityOptions {
 	recorded?: Config | null;
 	/** Farble the canvas; null decides by whether the canvas is the host's. */
 	canvas_noise?: boolean | null;
-	hostCanvas?: HostCanvas | null;
+	rendering?: Rendering | null;
 }
 
-/** Reads the (vendor, renderer) this host's canvas renders on. */
-export type HostCanvas = () => Promise<readonly [string, string] | null>;
+/** What draws WebGL, WebGPU and canvas (LaunchOptions.rendering). */
+export type Rendering = "host" | "spoofed" | "pro";
 
 /**
  * A whole identity, drawn into `config`: its language list and its OS.
@@ -2176,8 +2259,12 @@ export type HostCanvas = () => Promise<readonly [string, string] | null>;
  * and core count are the launch's, which one browser process cannot vary.
  *
  * The canvas is farbled when `canvas_noise` says so or, left null, when the
- * identity is on another OS than this host. `hostCanvas` reads the host's
- * GPU, which an identity on the host's OS claims where fpgen recorded it.
+ * identity is on another OS than this host.
+ *
+ * `rendering` is launchOptions'. An identity on the host's OS whose hardware
+ * the caller left open claims no GPU: the browser reports the one it renders
+ * on, which its pixels, limits and speed match by construction. "spoofed"
+ * claims a recorded GPU there too.
  */
 export async function drawIdentity(
 	config: Config,
@@ -2196,7 +2283,6 @@ export async function drawIdentity(
 		custom_fonts_only,
 		pin_cpu_cores,
 		fullVersion,
-		allow_os_mismatch,
 		i_know_what_im_doing,
 		browserBinary,
 		displayBound = null,
@@ -2205,7 +2291,7 @@ export async function drawIdentity(
 		cpu,
 		recorded,
 		canvas_noise,
-		hostCanvas,
+		rendering,
 	}: DrawIdentityOptions,
 ): Promise<{ languages: string[] | null; targetOs: clienthints.OsKey }> {
 	const callerKeys = new Set(Object.keys(config));
@@ -2278,10 +2364,10 @@ export async function drawIdentity(
 		window = undefined;
 	}
 	// A caller who names the user agent themselves has pinned the identity.
-	if (
+	const drawn =
 		(fingerprint === undefined || fingerprint === null) &&
-		!("navigator.userAgent" in config)
-	) {
+		!("navigator.userAgent" in config);
+	if (drawn) {
 		// The core count the identity ends up reporting (below), which a drawn
 		// Mac's GPU has to fit.
 		const hostCpu = utilsDeps.hostCpu();
@@ -2309,7 +2395,6 @@ export async function drawIdentity(
 				webgl_config,
 				languages?.[0],
 				cpu,
-				hostCanvas,
 				finalCores,
 				typeof fixedCores === "number" && Number.isInteger(fixedCores)
 					? fixedCores
@@ -2347,6 +2432,24 @@ export async function drawIdentity(
 		);
 	}
 
+	const native =
+		drawn &&
+		rendering !== "spoofed" &&
+		!pyTruthy(webgl_config) &&
+		(cpu === undefined || cpu === null) &&
+		!isDomainSet(config, "webGl:", "webGl2:", "webGpu:") &&
+		fingerprintOs(fingerprint as Config) === utilsDeps.osName();
+	if (native) {
+		const { gpu, gpuInfo, webgl, webgl2, ...rest } = fingerprint as Config;
+		fingerprint = rest;
+		// The CPU beside the browser's own GPU is the host's too.
+		setDefault(
+			config,
+			"userAgentData.architecture",
+			utilsDeps.hostArch() === "arm64" ? "arm" : "x86",
+		);
+	}
+
 	if (fingerprint !== undefined && fingerprint !== null) {
 		mergeInto(
 			config,
@@ -2372,7 +2475,10 @@ export async function drawIdentity(
 	if (!("voices" in config)) config.voices = [];
 
 	const targetOs = getTargetOs(config);
-	checkOsPolicy([OS_NAMES[targetOs]], allow_os_mismatch, browserBinary);
+	// A context's OS is its launch's, which passed.
+	if (!launch) {
+		checkOsPolicy([OS_NAMES[targetOs]], i_know_what_im_doing, browserBinary);
+	}
 
 	setDefault(
 		config,
@@ -2435,7 +2541,16 @@ export async function drawIdentity(
 	const layout = keyboardLayoutMap(targetOs);
 	if (layout) setDefault(config, "keyboard.layoutMap", layout);
 	const colors = SYSTEM_COLORS[OS_NAMES[targetOs]];
-	if (pyTruthy(colors)) setDefault(config, "systemColors", { ...colors });
+	if (pyTruthy(colors)) {
+		// Windows changed its highlight colour in the builds that report 19.
+		const major = String(config["userAgentData.platformVersion"] ?? "").split(
+			".",
+		)[0];
+		setDefault(config, "systemColors", {
+			...colors,
+			...SYSTEM_COLORS[`${OS_NAMES[targetOs]}-${major}`],
+		});
+	}
 
 	// ---- canvas ------------------------------------------------------------
 	// Canvas pixels are the host's rendering. On another OS Brave's farbling
@@ -2513,7 +2628,7 @@ export async function drawIdentity(
 		config["userAgentData.architecture"],
 		cpuClaim ? cpuClaim[1] : null,
 	);
-	if (identityCpu) setDefault(config, "cpu:identity", identityCpu);
+	if (identityCpu && !native) setDefault(config, "cpu:identity", identityCpu);
 	// The architecture, not cpu:identity: that is unset where any x86 maker fits.
 	if (
 		config["userAgentData.architecture"] === "x86" &&
@@ -2581,7 +2696,7 @@ async function buildLaunchOptions({
 	virtual_display_size,
 	pin_cpu_cores,
 	canvas_noise,
-	allow_os_mismatch,
+	rendering,
 	passthrough,
 	telemetry,
 	...playwrightOptions
@@ -2602,11 +2717,26 @@ async function buildLaunchOptions({
 			geoip,
 			canvas_noise,
 			pin_cpu_cores,
-			allow_os_mismatch,
 			ff_version,
 			chrome_version,
 		});
 	}
+
+	checkRendering(rendering, Boolean(passthrough), {
+		webgl_config,
+		cpu,
+		fingerprint,
+		fingerprint_preset,
+		config: isDomainSet(
+			(config ?? {}) as Config,
+			"navigator.userAgent",
+			"userAgentData.architecture",
+			"cpu:",
+			"webGl:",
+			"webGl2:",
+			"webGpu:",
+		),
+	});
 
 	// ---- options with no Chromium equivalent ------------------------------
 	if (pyTruthy(firefox_user_prefs)) {
@@ -2639,7 +2769,6 @@ async function buildLaunchOptions({
 	config = { ...config };
 	addons = [...(addons ?? [])];
 	args = [...(args ?? [])];
-	const [browserProxy, socks5Credentials] = splitSocks5Credentials(proxy);
 	readCertificatePaths(config);
 
 	headless ??= false;
@@ -2678,7 +2807,31 @@ async function buildLaunchOptions({
 		await utilsDeps.ensureCamouwolfInstalled();
 		browserBinary = utilsDeps.launchPath();
 	}
+	const [browserProxy, proxyCredentials] = splitProxyCredentials(
+		proxy,
+		browserInterface(browserBinary),
+	);
 	utilsDeps.warnIfPackageOutdated();
+
+	// ---- headless rendering ------------------------------------------------
+	// Headed renders on the host's GPU where it has one; so does headless, when a
+	// launch through EGL reads a hardware renderer. Without one, Chrome turns
+	// WebGL off on EGL rather than fall back, so headless keeps SwiftShader.
+	if (
+		headless === true &&
+		utilsDeps.osName() === "lin" &&
+		!args.some(
+			(a) => a.startsWith("--use-angle=") || a.startsWith("--use-gl="),
+		) &&
+		rendersOnHardware(
+			await utilsDeps.hostGpu(browserBinary, true, env, [
+				HEADLESS_GPU_SWITCH,
+				...args,
+			]),
+		)
+	) {
+		args.unshift(HEADLESS_GPU_SWITCH);
+	}
 
 	// ---- display -----------------------------------------------------------
 	const ownedDisplay =
@@ -2720,15 +2873,23 @@ async function buildLaunchOptions({
 			webgl_config = preset.webglConfig;
 		}
 		const host = OS_NAMES[utilsDeps.osName()];
-		// Accepting the leaks of an OS the browser does not render is one
-		// choice, under either name.
-		allow_os_mismatch ||= i_know_what_im_doing;
-		const osAsked = pyTruthy(osOption);
-		if (osAsked) {
+		if (pyTruthy(osOption)) {
 			checkValidOs(osOption as ListOrString);
 		} else if (pyTruthy(webgl_config) && (cpu === undefined || cpu === null)) {
 			throw new ValueError("OS must be set when using webgl_config");
 		}
+		if (rendering === "host") {
+			const asked = [osOption].flat();
+			if (pyTruthy(osOption) && (asked.length !== 1 || asked[0] !== host)) {
+				throw new ValueError(
+					`rendering='host' needs an identity on this host's OS, ${host}; got os=${pyRepr(osOption)}`,
+				);
+			}
+			osOption = host;
+		} else if (rendering === "spoofed") {
+			LeakWarning.warn(loadWarnings().spoofed_gpu, i_know_what_im_doing);
+		}
+		const osAsked = pyTruthy(osOption);
 		if (cpu !== undefined && cpu !== null) {
 			osOption = osesForCpu(
 				cpu,
@@ -2739,7 +2900,7 @@ async function buildLaunchOptions({
 			if (!pyTruthy(osOption)) osOption = proRenders(host);
 			checkOsPolicy(
 				typeof osOption === "string" ? [osOption] : [...(osOption as string[])],
-				allow_os_mismatch,
+				i_know_what_im_doing,
 				browserBinary,
 			);
 		} else {
@@ -2747,7 +2908,7 @@ async function buildLaunchOptions({
 				osOption,
 				host,
 				warningText,
-				allow_os_mismatch,
+				i_know_what_im_doing,
 				osAsked,
 			);
 		}
@@ -2798,7 +2959,6 @@ async function buildLaunchOptions({
 			custom_fonts_only,
 			pin_cpu_cores,
 			fullVersion,
-			allow_os_mismatch,
 			i_know_what_im_doing,
 			browserBinary,
 			displayBound,
@@ -2806,13 +2966,7 @@ async function buildLaunchOptions({
 			cpu,
 			recorded: preset?.config,
 			canvas_noise,
-			// A display the launcher owns is sized to the identity, so it cannot
-			// render the probe before the draw.
-			hostCanvas:
-				(canvas_noise !== undefined && canvas_noise !== null) || ownedDisplay
-					? null
-					: () =>
-							utilsDeps.hostGpu(browserBinary, headless === true, env, args),
+			rendering,
 		}));
 	}
 
@@ -2823,7 +2977,7 @@ async function buildLaunchOptions({
 		config.instantAnimations = true;
 	}
 	if (show_cursor) config.showcursor = true;
-	if (socks5Credentials) config["proxy:socks5Credentials"] = socks5Credentials;
+	Object.assign(config, proxyCredentials);
 
 	// ---- switches ----------------------------------------------------------
 	if (block_images) {
@@ -2849,11 +3003,10 @@ async function buildLaunchOptions({
 		);
 	}
 	// A repeated --disable-features replaces Playwright's own list (Chromium
-	// reads the last one), so that list is restated with the launcher's.
-	const disabled = [
-		...PLAYWRIGHT_DISABLED_FEATURES,
-		...LAUNCHER_DISABLED_FEATURES,
-	];
+	// reads the last one): only the launcher's own features are disabled, so
+	// Playwright's defaults (ThirdPartyStoragePartitioning, ...) stay on as in
+	// stock Chrome.
+	const disabled = [...LAUNCHER_DISABLED_FEATURES];
 	if (disable_coop) {
 		LeakWarning.warn(loadWarnings().disable_coop, i_know_what_im_doing);
 		disabled.push("CrossOriginOpenerPolicy");
@@ -2904,6 +3057,8 @@ async function buildLaunchOptions({
 			`--window-position=${Math.trunc(num(screenX))},${Math.trunc(num(screenY))}`,
 		);
 	}
+	const screenInfo = headless === true ? headlessScreenInfo(config) : null;
+	if (screenInfo) launchArgs.push(screenInfo);
 	if (languages && pyTruthy(languages)) {
 		launchArgs.push(`--lang=${languages[0]}`);
 		launchArgs.push(`--accept-lang=${languages.join(",")}`);
@@ -2965,7 +3120,8 @@ async function buildLaunchOptions({
 			: [
 					...new Set<string>([
 						...IGNORED_DEFAULT_ARGS,
-						...(headless === true ? [PLAYWRIGHT_HEADLESS_BLINK_SETTINGS] : []),
+						...(headless === true ? PLAYWRIGHT_HEADLESS_ARGS : []),
+						...(passthrough ? [SOFTWARE_WEBGL_SWITCH] : []),
 						...(ignored || []),
 					]),
 				];

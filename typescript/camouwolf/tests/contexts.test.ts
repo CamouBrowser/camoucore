@@ -19,6 +19,7 @@ import {
 	ValueError,
 } from "../src/exceptions.js";
 import { Screen } from "../src/fingerprints.js";
+import { HEADLESS_GPU_SWITCH } from "../src/switches.js";
 import { chromeGpus } from "../src/webgl.js";
 import { MODEL } from "./fpgen-setup.js";
 import {
@@ -151,7 +152,7 @@ describe.skipIf(!MODEL.ok)("NewBrowser", () => {
 		expect(third.reducedMotion).toBeNull();
 	});
 
-	it("grants the launch's geolocation to every context", async () => {
+	it("gives every context the launch's position, ungranted", async () => {
 		const type = new FakeBrowserType();
 		const browser = await NewBrowser(type as any, {
 			...base(),
@@ -164,7 +165,8 @@ describe.skipIf(!MODEL.ok)("NewBrowser", () => {
 			longitude: 13.4105,
 			accuracy: 25.5,
 		});
-		expect(options.permissions).toEqual(["notifications", "geolocation"]);
+		// Stock Chrome answers "prompt" until a site has asked; IPHey flags a grant.
+		expect(options.permissions).toEqual(["notifications"]);
 	});
 
 	it("puts the defaults in a persistent context's launch", async () => {
@@ -476,7 +478,7 @@ describe.skipIf(!MODEL.ok)("NewContext behind a proxy", () => {
 		for (const [, options] of browser.calls) {
 			expect(options.proxy).toEqual(proxy);
 			expect(options.geolocation).toEqual({ latitude: 35.7, longitude: 139.7 });
-			expect(options.permissions).toContain("geolocation");
+			expect(options.permissions ?? []).not.toContain("geolocation");
 		}
 	});
 
@@ -572,7 +574,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
-				allow_os_mismatch: true,
+				i_know_what_im_doing: true,
 				fingerprint,
 				window: [1200, 800],
 			}),
@@ -592,7 +594,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
-				allow_os_mismatch: true,
+				i_know_what_im_doing: true,
 				fingerprint,
 			}),
 		);
@@ -603,7 +605,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
-				allow_os_mismatch: true,
+				i_know_what_im_doing: true,
 				config: { "navigator.userAgent": ua },
 			}),
 		);
@@ -623,7 +625,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
-				allow_os_mismatch: true,
+				i_know_what_im_doing: true,
 				fingerprint,
 			}),
 		);
@@ -691,7 +693,13 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			for (let seed = 0; seed < 12; seed++) {
 				random.seed(seed);
 				const config = configOf(
-					await quietly(() => utils.launchOptions({ ...base(), os: "macos" })),
+					await quietly(() =>
+						utils.launchOptions({
+							...base(),
+							os: "macos",
+							rendering: "spoofed",
+						}),
+					),
 				);
 				expect(config["navigator.hardwareConcurrency"]).toBe(reported);
 				expect(config["webGl:renderer"]).not.toContain("Apple M");
@@ -704,33 +712,104 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		}
 	});
 
-	it("claims the host's GPU on the host's OS and does not farble", async () => {
-		const gpu = utils.utilsDeps.chromeGpus("linux")[0];
-		utils.utilsDeps.hostGpu = async () => gpu;
+	const gpuClaims = (config: Record<string, any>) =>
+		Object.keys(config).filter(
+			(key) =>
+				/^web(Gl|Gl2|Gpu):/.test(key) && key !== "webGpu:preferredCanvasFormat",
+		);
+
+	it.each([
+		undefined,
+		"host",
+	] as const)("lets the browser report its own GPU on the host's OS (rendering %s)", async (rendering) => {
+		// A recorded card's 32768-pixel textures, claimed here, failed on creation.
 		const { result, warnings: caught } = await warnings.recordWarnings(() =>
-			utils.launchOptions(base()),
+			utils.launchOptions({ ...base(), rendering }),
 		);
 		const config = configOf(result as any);
-		expect([config["webGl:vendor"], config["webGl:renderer"]]).toEqual(gpu);
+		expect(gpuClaims(config)).toEqual([]);
 		expect(config).not.toHaveProperty("canvas:farblingToken");
+		expect(config).not.toHaveProperty("cpu:identity");
 		expect(caught.filter((w) => w.message.includes("farbled"))).toEqual([]);
-
 		const { identity } = await utils.contextIdentity(result as any, {
 			locale: "en-US",
 		});
-		expect([identity["webGl:vendor"], identity["webGl:renderer"]]).toEqual(gpu);
+		expect(gpuClaims(identity)).toEqual([]);
 		expect(identity).not.toHaveProperty("canvas:farblingToken");
+	});
+
+	it("claims the host's own OS unless told otherwise", async () => {
+		const platforms = async (options: object) => {
+			const seen = new Set<string>();
+			for (let i = 0; i < 24; i++) {
+				const launch = await quietly(() =>
+					utils.launchOptions({ ...base(), os: undefined, ...options }),
+				);
+				seen.add(configOf(launch as any)["navigator.platform"]);
+			}
+			return [...seen].sort();
+		};
+		expect(await platforms({})).toEqual(["Linux x86_64"]);
+		expect(
+			await platforms({ os: "windows", i_know_what_im_doing: true }),
+		).toEqual(["Win32"]);
+	});
+
+	it("claims a recorded GPU when asked to, in every context", async () => {
+		const { result, warnings: caught } = await warnings.recordWarnings(() =>
+			utils.launchOptions({ ...base(), rendering: "spoofed" }),
+		);
+		expect(
+			caught.some((w) => w.message.includes("this host does not render on")),
+		).toBe(true);
+		const config = configOf(result as any);
+		const claimed = [config["webGl:vendor"], config["webGl:renderer"]];
+		expect(utils.utilsDeps.chromeGpus("linux")).toContainEqual(claimed);
+		expect(config).toHaveProperty("webGl:parameters");
+		const { identity } = await utils.contextIdentity(result as any, {
+			locale: "en-US",
+		});
+		expect(identity["webGl:renderer"]).toBe(claimed[1]);
 		const other = utils.utilsDeps
 			.chromeGpus("linux")
-			.find(([v, r]) => v !== gpu[0] || r !== gpu[1]) as [string, string];
-		const claimed = (
+			.find(([, r]) => r !== claimed[1]) as [string, string];
+		const named = (
 			await utils.contextIdentity(result as any, {
 				locale: "en-US",
 				webgl_config: other,
 			})
 		).identity;
-		expect([claimed["webGl:vendor"], claimed["webGl:renderer"]]).toEqual(other);
-		expect(claimed).not.toHaveProperty("canvas:farblingToken");
+		expect([named["webGl:vendor"], named["webGl:renderer"]]).toEqual(other);
+	});
+
+	it.each([
+		[{ rendering: "pro" }, /needs Camouwolf Pro.*not out yet.*subscription/],
+		[{ rendering: "gpu" }, /expected 'host', 'spoofed' or 'pro'/],
+		[{ os: "windows", rendering: "host" }, /identity on this host's OS/],
+		[
+			{ cpu: { manufacturer: "amd" }, rendering: "host" },
+			/cannot be combined with cpu/,
+		],
+		[
+			{ config: { "userAgentData.architecture": "arm" }, rendering: "host" },
+			/cannot be combined with config/,
+		],
+		[
+			{ config: { "cpu:identity": "amd" }, rendering: "host" },
+			/cannot be combined with config/,
+		],
+		[
+			{ config: { "webGpu:vendor": "amd" }, rendering: "host" },
+			/cannot be combined with config/,
+		],
+		[
+			{ config: { "navigator.userAgent": "x" }, rendering: "host" },
+			/cannot be combined with config/,
+		],
+	])("refuses %j", async (options, message) => {
+		await expect(
+			utils.launchOptions({ ...base(), ...options } as any),
+		).rejects.toThrow(message);
 	});
 
 	it("draws a context on a launch screen no recorded machine has", async () => {
@@ -784,26 +863,20 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			);
 			return value;
 		};
-		utils.utilsDeps.hostGpu = async () =>
-			utils.utilsDeps.chromeGpus("linux")[0];
-		expect(await token({ os: "windows", allow_os_mismatch: true })).toBe(
-			"ab".repeat(16),
-		);
-		// A farbled canvas is caught client-side; a hash from another GPU needs a database.
-		utils.utilsDeps.hostGpu = async () => [
-			"Example",
-			"ANGLE (Example, unrecorded GPU)",
-		];
+		// A Pro build claims Windows on Linux without the option that silences the warning.
+		const pro = fs.mkdtempSync(path.join(os.tmpdir(), "camouwolf-pro-"));
+		try {
+			fs.cpSync(path.dirname(BUNDLE_EXE), pro, { recursive: true });
+			fs.writeFileSync(path.join(pro, "pro-build.json"), "{}");
+			const executable_path = path.join(pro, path.basename(BUNDLE_EXE));
+			expect(await token({ os: "windows", executable_path })).toBe(
+				"ab".repeat(16),
+			);
+		} finally {
+			fs.rmSync(pro, { recursive: true });
+		}
 		expect(await token({})).toBeUndefined();
-		const intel = utils.utilsDeps
-			.chromeGpus("linux")
-			.sort()
-			.find(([, r]) => r.includes("Intel")) as [string, string];
-		utils.utilsDeps.hostGpu = async () => intel;
 		expect(await token({ cpu: { manufacturer: "amd" } })).toBeUndefined();
-		utils.utilsDeps.hostGpu = async () => {
-			throw new Error("probed before the display started");
-		};
 		const display = new VirtualDisplay(PRODUCT);
 		display.get = async () => ":99";
 		expect(
@@ -811,13 +884,52 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		).toBeUndefined();
 	});
 
+	it("a Linux headless launch renders on the host's GPU", async () => {
+		// Headless Chromium falls back to SwiftShader, where headed renders WebGL and
+		// canvas on the host's GPU through EGL. On a host without one, EGL leaves
+		// WebGL off, so the switch waits on a hardware renderer through it.
+		const hardware: [string, string] = [
+			"Google Inc. (AMD)",
+			"ANGLE (AMD, AMD Radeon Graphics, OpenGL ES 3.2)",
+		];
+		const software: [string, string] = [
+			"Google Inc. (Mesa)",
+			"ANGLE (Mesa, llvmpipe (LLVM 21.1.8 256 bits), OpenGL ES 3.2)",
+		];
+		const argsOf = async (opts: object) =>
+			(
+				(await quietly(() => utils.launchOptions({ ...base(), ...opts }))) as {
+					args: string[];
+				}
+			).args;
+		utils.utilsDeps.hostGpu = async (_path, _headless, _env, args) =>
+			args?.[0] === HEADLESS_GPU_SWITCH ? hardware : null;
+		expect(await argsOf({})).toContain(HEADLESS_GPU_SWITCH);
+		expect(await argsOf({ headless: false })).not.toContain(
+			HEADLESS_GPU_SWITCH,
+		);
+		const chosen = await argsOf({ args: ["--use-angle=swiftshader"] });
+		expect(chosen).not.toContain(HEADLESS_GPU_SWITCH);
+		expect(chosen).toContain("--use-angle=swiftshader");
+		utils.utilsDeps.hostGpu = async () => software;
+		expect(await argsOf({})).not.toContain(HEADLESS_GPU_SWITCH);
+		utils.utilsDeps.hostGpu = async () => null;
+		expect(await argsOf({})).not.toContain(HEADLESS_GPU_SWITCH);
+		stubHost("win");
+		utils.utilsDeps.hostGpu = async () => hardware;
+		expect(await argsOf({ os: "windows" })).not.toContain(HEADLESS_GPU_SWITCH);
+	});
+
 	it("canvas_noise forces farbling either way without a probe", async () => {
 		utils.utilsDeps.hostGpu = async () => {
 			throw new Error("probed the host GPU");
 		};
+		// Headed: a headless launch probes which renderer it runs on, not the canvas.
 		for (const canvas_noise of [true, false]) {
 			const config = configOf(
-				await quietly(() => utils.launchOptions({ ...base(), canvas_noise })),
+				await quietly(() =>
+					utils.launchOptions({ ...base(), headless: false, canvas_noise }),
+				),
 			);
 			expect("canvas:farblingToken" in config).toBe(canvas_noise);
 		}
@@ -844,7 +956,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			await utils.launchOptions({
 				...base(),
 				os: "windows",
-				allow_os_mismatch: true,
+				i_know_what_im_doing: true,
 				cpu,
 			});
 			expect(
@@ -874,7 +986,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 				await utils.launchOptions({
 					...base(),
 					os: "windows",
-					allow_os_mismatch: true,
+					i_know_what_im_doing: true,
 					webgl_config: pair,
 					config: { "navigator.hardwareConcurrency": 8 },
 				}),
@@ -1071,7 +1183,7 @@ describe.skipIf(!MODEL.ok)("drawFingerprint", () => {
 		await utils.launchOptions({
 			...base(),
 			os: "windows",
-			allow_os_mismatch: true,
+			i_know_what_im_doing: true,
 			locale: "de-DE",
 		});
 		const speaks = asked[0] as (value: unknown) => boolean;
@@ -1089,5 +1201,26 @@ describe.skipIf(!MODEL.ok)("drawFingerprint", () => {
 		expect(
 			await utils.drawFingerprint("windows", null, null, null, "ja-JP"),
 		).toBe(real);
+	});
+});
+
+describe("newContextOptions", () => {
+	it("grants a position the caller gives, and not the identity's", () => {
+		const identity = {
+			"geolocation:latitude": 35.7,
+			"geolocation:longitude": 139.7,
+		};
+		expect(utils.newContextOptions({}, identity)).toEqual({
+			geolocation: { latitude: 35.7, longitude: 139.7 },
+		});
+		expect(
+			utils.newContextOptions({}, identity, null, {
+				latitude: 1,
+				longitude: 2,
+			}),
+		).toEqual({
+			geolocation: { latitude: 1, longitude: 2 },
+			permissions: ["geolocation"],
+		});
 	});
 });

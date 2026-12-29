@@ -621,6 +621,30 @@ export const RTC_DECODE_FORMATS: Record<string, string[]> = {
 };
 
 /**
+ * The identity's PublicKeyCredential.getClientCapabilities() answers, as webauthn:capabilities.
+ *
+ * The browser answers Web Bluetooth as a machine with no adapter, and hybrid
+ * transport needs one, so it is claimed off and the passkey platform
+ * authenticator, which Chrome computes as either, follows Windows Hello alone.
+ */
+export function webauthnCapabilities(
+	fingerprint: Record<string, any>,
+): Record<string, any> {
+	const recorded = fingerprint.webauthnCapabilities;
+	if (!recorded || typeof recorded !== "object" || Array.isArray(recorded))
+		return {};
+	const capabilities: Record<string, boolean> = {};
+	for (const [name, value] of Object.entries(recorded))
+		if (typeof value === "boolean") capabilities[name] = value;
+	if (!Object.keys(capabilities).length) return {};
+	capabilities.hybridTransport = false;
+	if ("passkeyPlatformAuthenticator" in capabilities)
+		capabilities.passkeyPlatformAuthenticator =
+			capabilities.userVerifyingPlatformAuthenticator === true;
+	return { "webauthn:capabilities": capabilities };
+}
+
+/**
  * The identity's hardware codecs, as the media:* keys.
  *
  * A decoder is the GPU's when the record decoded it with prefer-hardware. The
@@ -829,6 +853,7 @@ export function fromFpgen(
 			targetOs,
 		),
 		platformCodecs(fingerprint, targetOs),
+		webauthnCapabilities(fingerprint),
 	);
 	const devices = mediaDevices(fingerprint.devices);
 	if (devices) camouwolfData["mediaDevices:enumerated"] = devices;
