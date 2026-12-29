@@ -695,7 +695,8 @@ export function createServer(
 		const { passwords, unfinished } = session;
 		for (const value of values) {
 			for (const part of unfinished) {
-				if (!value.startsWith(part)) continue;
+				// Still in a field of its own, it is a whole password.
+				if (!value.startsWith(part) || values.includes(part)) continue;
 				unfinished.delete(part);
 				passwords.delete(part);
 			}

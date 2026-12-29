@@ -864,12 +864,16 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			return value;
 		};
 		// A Pro build claims Windows on Linux without the option that silences the warning.
-		const pro = path.join(path.dirname(BUNDLE_EXE), "pro-build.json");
-		fs.writeFileSync(pro, "{}");
+		const pro = fs.mkdtempSync(path.join(os.tmpdir(), "camouwolf-pro-"));
 		try {
-			expect(await token({ os: "windows" })).toBe("ab".repeat(16));
+			fs.cpSync(path.dirname(BUNDLE_EXE), pro, { recursive: true });
+			fs.writeFileSync(path.join(pro, "pro-build.json"), "{}");
+			const executable_path = path.join(pro, path.basename(BUNDLE_EXE));
+			expect(await token({ os: "windows", executable_path })).toBe(
+				"ab".repeat(16),
+			);
 		} finally {
-			fs.rmSync(pro);
+			fs.rmSync(pro, { recursive: true });
 		}
 		expect(await token({})).toBeUndefined();
 		expect(await token({ cpu: { manufacturer: "amd" } })).toBeUndefined();

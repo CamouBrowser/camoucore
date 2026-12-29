@@ -141,7 +141,12 @@ function fakePage(url = "about:blank", context) {
 	const fieldsFor = (selector) => {
 		note({ action: "frameLocator", css: selector });
 		if (selector === "input[type=password]") {
-			return page.login ? [passwordField] : [];
+			if (!page.login) return [];
+			// `newPass` is a second password field, as a form that changes one has.
+			const { newPass } = page.login;
+			return newPass === undefined
+				? [passwordField]
+				: [passwordField, { inputValue: async () => newPass }];
 		}
 		if (selector === "input:not([type=password]), textarea") {
 			return page.fields.map((value) => ({ inputValue: async () => value }));

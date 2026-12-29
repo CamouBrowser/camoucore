@@ -1943,6 +1943,23 @@ describe("camoucore-mcp tools", () => {
 		);
 	});
 
+	it("keeps hiding a password when another field holds a longer one that starts with it", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		await mcp.tool("navigate", { session_id, url: "https://example.com/" });
+		fake.page.login = {
+			...fake.loginForm(),
+			pass: "Summer2025",
+			newPass: "Summer2025!!",
+		};
+		await mcp.tool("snapshot", { session_id });
+		fake.page.login = undefined;
+		fake.page.tree = "- text: Summer2025 is now Summer2025!!";
+		expect((await mcp.tool("snapshot", { session_id })).json.snapshot).toBe(
+			"- text: <hidden password> is now <hidden password>",
+		);
+	});
+
 	it("forgets the part of a password it read while it was typed", async () => {
 		const mcp = await connect({}, { liveView: true });
 		const { session_id, live_view } = (await mcp.tool("session_open")).json;
