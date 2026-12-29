@@ -337,7 +337,8 @@ describe.runIf(
 		await stream.until(frame);
 		// Nothing while it goes in, key by key, to a field that shows it: the
 		// field holds only part of it until the last key.
-		const typed = tool("type_secret", {
+		// Typed at a person's pace, 3 to 12 s, so its events are read once it is in.
+		await tool("type_secret", {
 			session_id,
 			ref: refOf(snapshot, 'textbox "Recovery phrase"'),
 			name: "password",
@@ -347,7 +348,6 @@ describe.runIf(
 			typing.push(event);
 			return secret(event);
 		});
-		await typed;
 		expect(typing.filter(frame)).toEqual([]);
 		// Saved: out of the field and into the page's text.
 		await tool("click", { session_id, ref: refOf(snapshot, 'button "Save"') });
