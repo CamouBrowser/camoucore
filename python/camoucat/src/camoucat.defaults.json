@@ -62,7 +62,7 @@
   },
   "proxy_dns": {
     "default": null,
-    "about": "Who resolves names behind a socks5:// proxy: \"exit\", the proxy (what null does), or \"doh\", the browser by DNS over HTTPS through the proxy. \"doh\" needs a browser that carries HTTP/3 over SOCKS5, which no released Camoucat does yet. An HTTP proxy is always given names.",
+    "about": "Who resolves names behind a socks5:// proxy: \"exit\", the proxy (what null does), or \"doh\", the browser by DNS over HTTPS through the proxy. Both use HTTP/3 where the proxy grants UDP ASSOCIATE, in a Camoucat newer than 159.0-beta.52. An HTTP proxy is always given names.",
     "examples": ["exit", "doh"]
   },
   "managed": {

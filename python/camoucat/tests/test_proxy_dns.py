@@ -3,8 +3,8 @@ Who resolves names behind a proxy.
 
 The proxy does unless the caller picks `proxy_dns='doh'` behind a SOCKS5 proxy:
 then the browser resolves by DoH through the proxy. An HTTP proxy is always
-given names. The default is 'exit' because no released browser yet carries
-HTTP/3 over SOCKS5, the half that makes 'doh' match a Firefox at the exit.
+given names. The default is 'exit' because a SOCKS5 proxy that refuses the DoH
+host leaves 'doh' with no resolver, and HTTP/3 works with either.
 """
 
 import pytest
