@@ -55,6 +55,7 @@ export async function events(url: string): Promise<EventStream> {
 
 	// One read at a time, kept across a timeout, so a later call gets its event.
 	let reading: Promise<LiveEvent | undefined> | undefined;
+	const names: string[] = [];
 	async function next(ms = 10_000): Promise<LiveEvent> {
 		reading ??= read().finally(() => {
 			reading = undefined;
@@ -62,13 +63,19 @@ export async function events(url: string): Promise<EventStream> {
 		let timer: NodeJS.Timeout | undefined;
 		const timeout = new Promise<never>((_, reject) => {
 			timer = setTimeout(
-				() => reject(new Error(`no event from ${url} in ${ms} ms`)),
+				() =>
+					reject(
+						new Error(
+							`no event from ${url} in ${ms} ms, after ${names.join(", ") || "none"}`,
+						),
+					),
 				ms,
 			);
 		});
 		try {
 			const event = await Promise.race([reading, timeout]);
 			if (!event) throw new Error(`${url} ended`);
+			names.push(event.event);
 			return event;
 		} finally {
 			clearTimeout(timer);

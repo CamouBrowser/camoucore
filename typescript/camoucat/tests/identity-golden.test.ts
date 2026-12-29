@@ -228,12 +228,20 @@ describe("font draws", () => {
 describe("voice draws", () => {
 	const fx = load("voices.json.gz");
 	it(`reproduces ${fx.cases.length} voice lists`, () => {
+		// Linux has ~15000 voices but few different lists: hash each list once.
+		const hashes = new Map<string, string>();
+		const hashOf = (voices: unknown) => {
+			const json = JSON.stringify(voices);
+			const hash = hashes.get(json) ?? h(voices);
+			hashes.set(json, hash);
+			return hash;
+		};
 		for (const c of fx.cases) {
 			const voices = fp.generateRandomVoiceSubset(c.os, c.locale, c.seed);
 			const label = `${c.os} ${c.locale} seed ${c.seed}`;
 			if (c.voices) expect(voices, label).toEqual(c.voices);
 			expect(voices.length, label).toBe(c.len);
-			expect(h(voices), label).toBe(c.hash);
+			expect(hashOf(voices), label).toBe(c.hash);
 		}
 	});
 	it("voice URIs", () => {

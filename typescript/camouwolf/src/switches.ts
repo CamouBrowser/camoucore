@@ -43,9 +43,9 @@ export const AUTOMATION_SWITCHES: ReadonlySet<string> = new Set([
  * which stock Chrome blocks and a page can test; --disable-ipc-flooding-protection
  * lets a page call history.replaceState past the 200 in 10 s Chrome ignores the
  * rest of; the three background switches keep a hidden page's timers at full
- * rate, where Chrome throttles them; and --disable-field-trial-config turns off
- * the field-trial config stock starts with, which takes away features a page
- * sees (navigator.globalPrivacyControl among them).
+ * rate, where Chrome throttles them. --disable-field-trial-config stays: the
+ * config is for Chromium's own tests, Debian, Arch and Fedora build without it,
+ * and it changes what a page sees.
  */
 export const IGNORED_DEFAULT_ARGS: readonly string[] = [
 	"--enable-automation",
@@ -55,7 +55,6 @@ export const IGNORED_DEFAULT_ARGS: readonly string[] = [
 	"--disable-background-timer-throttling",
 	"--disable-backgrounding-occluded-windows",
 	"--disable-renderer-backgrounding",
-	"--disable-field-trial-config",
 ];
 
 /**

@@ -97,8 +97,11 @@ describe("switches", () => {
 				"--disable-background-timer-throttling",
 				"--disable-backgrounding-occluded-windows",
 				"--disable-renderer-backgrounding",
-				"--disable-field-trial-config",
 			]),
+		);
+		// Chromium's test configuration, which the distributions build without.
+		expect(switches.IGNORED_DEFAULT_ARGS).not.toContain(
+			"--disable-field-trial-config",
 		);
 	});
 });

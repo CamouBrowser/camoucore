@@ -70,7 +70,11 @@ def test_playwright_defaults_that_mark_automation_are_left_out():
         '--disable-background-timer-throttling',
         '--disable-backgrounding-occluded-windows',
         '--disable-renderer-backgrounding',
-        '--disable-field-trial-config',
     } <= set(switches.IGNORED_DEFAULT_ARGS)
+
+
+def test_chromiums_test_configuration_stays_off():
+    # The distributions build Chromium without it, and a page sees the difference.
+    assert '--disable-field-trial-config' not in switches.IGNORED_DEFAULT_ARGS
 
 
