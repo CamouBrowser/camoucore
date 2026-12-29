@@ -24,6 +24,10 @@ canvas_noise: >-
     it: per site, stable within a launch. A page that draws the same thing twice and compares
     can see the farbling. Launch on the identity's OS to draw unfarbled.
 
+spoofed_gpu: >-
+    `rendering='spoofed'` names a GPU this host does not render on. A page that tests that GPU's
+    limits, speed or pixels can tell. Leave `rendering` unset to claim this machine's own GPU.
+
 per_context_identity: >-
     LEAK: {problem}. The browser has one identity per process: workers, request headers and the
     GPU process still answer as the launch identity, so a page can compare the two.

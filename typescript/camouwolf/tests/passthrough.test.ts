@@ -53,14 +53,14 @@ describe.skipIf(!MODEL.ok)("passthrough", () => {
 		expect(utils.launchIsPassthrough(launch)).toBe(true);
 	});
 
-	it("keeps the software WebGL fallback only for a claimed renderer", async () => {
-		// Stock has no WebGL on a host without a GPU; a claimed renderer must have it.
+	it("drops the software WebGL fallback for passthrough alone", async () => {
+		// Stock has no WebGL on a host without a GPU; every identity has it.
 		const drawn = await utils.launchOptions({
 			...base(),
 			passthrough: false,
 			os: "linux",
 		});
-		expect(configOf(drawn)).toHaveProperty(["webGl:renderer"]);
+		expect(configOf(drawn)).not.toHaveProperty(["webGl:renderer"]);
 		expect(drawn.ignoreDefaultArgs).not.toContain(SOFTWARE_WEBGL_SWITCH);
 		const host = await utils.launchOptions({
 			...base(),
