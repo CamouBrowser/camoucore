@@ -3827,7 +3827,7 @@
    },
    "error": {
     "type": "ValueError",
-    "message": "cpu={'arch': 'arm'}: no Linux identity has an arm CPU"
+    "message": "cpu={'arch': 'arm'}: no Linux identity has an arm CPU; an ARM Linux machine reports its own with no cpu set"
    },
    "warnings": [],
    "stdout": []

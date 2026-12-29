@@ -2737,6 +2737,7 @@ async function buildLaunchOptions({
 			(config ?? {}) as Config,
 			"navigator.userAgent",
 			"userAgentData.architecture",
+			"cpu:",
 			"webGl:",
 			"webGl2:",
 			"webGpu:",

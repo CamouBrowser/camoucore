@@ -240,7 +240,11 @@ export function resolveCpu(
 		}
 		arch = arches[0];
 	} else if (arch !== null && !(table[arch] ?? []).length) {
-		throw new ValueError(`no ${name} identity has an ${arch} CPU`);
+		const own =
+			targetOs === "lin"
+				? "; an ARM Linux machine reports its own with no cpu set"
+				: "";
+		throw new ValueError(`no ${name} identity has an ${arch} CPU${own}`);
 	}
 	return [arch ?? "x86", maker];
 }

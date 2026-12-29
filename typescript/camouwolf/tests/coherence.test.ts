@@ -279,7 +279,7 @@ describe("coherence", () => {
 		]);
 		expect(coherence.resolveCpu({}, "win")).toEqual(["x86", null]);
 		expect(() => coherence.resolveCpu({ arch: "arm" }, "lin")).toThrow(
-			"no Linux identity has an arm CPU",
+			"no Linux identity has an arm CPU; an ARM Linux machine reports its own with no cpu set",
 		);
 		expect(() => coherence.resolveCpu({ manufacturer: "amd" }, "mac")).toThrow(
 			"no macOS identity has a CPU made by 'amd'",

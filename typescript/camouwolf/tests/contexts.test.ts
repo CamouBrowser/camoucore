@@ -795,6 +795,10 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			/cannot be combined with config/,
 		],
 		[
+			{ config: { "cpu:identity": "amd" }, rendering: "host" },
+			/cannot be combined with config/,
+		],
+		[
 			{ config: { "webGpu:vendor": "amd" }, rendering: "host" },
 			/cannot be combined with config/,
 		],

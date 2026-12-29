@@ -225,6 +225,7 @@ def test_a_named_gpu_or_cpu_is_claimed_and_not_the_hosts(options, named):
     {'webGl:renderer': 'ANGLE (AMD, AMD Radeon Graphics, OpenGL ES 3.2)'},
     {'webGpu:vendor': 'amd'},
     {'userAgentData.architecture': 'arm'},
+    {'cpu:identity': 'amd'},
     {'navigator.userAgent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36'},
 ])
 def test_host_rendering_refuses_a_machine_named_in_config(options, config):
@@ -1015,7 +1016,7 @@ def test_an_x86_identity_on_an_arm_host_warns(options, monkeypatch, machine, cpu
 
 
 @pytest.mark.parametrize('os_name, cpu, match', [
-    ('linux', {'arch': 'arm'}, 'no Linux identity has an arm CPU'),
+    ('linux', {'arch': 'arm'}, 'no Linux identity has an arm CPU; an ARM Linux machine reports its own with no cpu set'),
     ('macos', {'manufacturer': 'amd'}, "made by 'amd'"),
     ('windows', {'arch': 'arm', 'manufacturer': 'intel'}, 'arm CPU made by'),
     ('windows', {'arch': 'riscv'}, 'arch must be one of'),

@@ -1880,7 +1880,7 @@ def launch_options(
         check_passthrough(PRODUCT, {name: options[name] for name in IDENTITY_OPTIONS})
     check_rendering(rendering, passthrough=bool(passthrough), names_hardware={
         'webgl_config': webgl_config, 'cpu': cpu, 'fingerprint': fingerprint, 'fingerprint_preset': fingerprint_preset,
-        'config': is_domain_set(config or {}, 'navigator.userAgent', 'userAgentData.architecture', 'webGl:', 'webGl2:', 'webGpu:'),
+        'config': is_domain_set(config or {}, 'navigator.userAgent', 'userAgentData.architecture', 'cpu:', 'webGl:', 'webGl2:', 'webGpu:'),
     })
 
     # ---- options with no Chromium equivalent ------------------------------
