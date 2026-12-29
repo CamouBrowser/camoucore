@@ -2741,6 +2741,13 @@ async function buildLaunchOptions({
 		cpu,
 		fingerprint,
 		fingerprint_preset,
+		config: isDomainSet(
+			(config ?? {}) as Config,
+			"navigator.userAgent",
+			"webGl:",
+			"webGl2:",
+			"webGpu:",
+		),
 	});
 
 	// ---- options with no Chromium equivalent ------------------------------

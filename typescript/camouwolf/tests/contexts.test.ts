@@ -779,6 +779,14 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			{ cpu: { manufacturer: "amd" }, rendering: "host" },
 			/cannot be combined with cpu/,
 		],
+		[
+			{ config: { "webGpu:vendor": "amd" }, rendering: "host" },
+			/cannot be combined with config/,
+		],
+		[
+			{ config: { "navigator.userAgent": "x" }, rendering: "host" },
+			/cannot be combined with config/,
+		],
 	])("refuses %j", async (options, message) => {
 		await expect(
 			utils.launchOptions({ ...base(), ...options } as any),

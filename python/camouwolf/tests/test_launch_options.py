@@ -241,6 +241,16 @@ def test_a_named_gpu_or_cpu_is_claimed_and_not_the_hosts(options, named):
         options(**named, rendering='host')
 
 
+@pytest.mark.parametrize('config', [
+    {'webGl:renderer': 'ANGLE (AMD, AMD Radeon Graphics, OpenGL ES 3.2)'},
+    {'webGpu:vendor': 'amd'},
+    {'navigator.userAgent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36'},
+])
+def test_host_rendering_refuses_a_machine_named_in_config(options, config):
+    with pytest.raises(ValueError, match='cannot be combined with config'):
+        options(config=config, rendering='host', i_know_what_im_doing=True)
+
+
 def test_a_spoofed_gpu_is_a_recorded_one_and_warns(options):
     with pytest.warns(LeakWarning, match="this host does not render on"):
         config = config_of(options(os='linux', rendering='spoofed'))

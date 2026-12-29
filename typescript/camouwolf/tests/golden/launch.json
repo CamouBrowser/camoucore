@@ -2391,7 +2391,7 @@
    "warnings": [
     [
      "LeakWarning",
-     "`rendering='spoofed'` names a GPU this host does not render on. A page that tests that GPU's limits, speed or pixels can tell. Leave `rendering` unset to claim this machine's own GPU.\nIf this is intentional, pass `i_know_what_im_doing=True`."
+     "`rendering='spoofed'` names a GPU this host does not render on. A page that tests that GPU's limits, speed or pixels can tell. Use `rendering='host'`, on this host's own OS, to claim its own GPU.\nIf this is intentional, pass `i_know_what_im_doing=True`."
     ],
     [
      "RuntimeWarning",
