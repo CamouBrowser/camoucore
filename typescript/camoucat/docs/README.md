@@ -343,6 +343,18 @@ The launch checks that the browser renders on the card, and the identity claims
 that card. The Python README explains the selectors, the checks and the
 errors: [The GPU display](https://github.com/CamouBrowser/camoucore/blob/main/python/camoucat/docs/README.md#the-gpu-display).
 
+### Without internet
+
+Only visiting a site needs the internet. Install once with `camoucat fetch`, or,
+where a package manager supplies the browser, point `executable_path` or
+`CAMOUCAT_EXECUTABLE_PATH` at its binary: nothing is downloaded then, and the
+browser's directory can be read-only. The home directory has to be writable.
+
+What does need it raises an error instead of guessing: looking up where a proxy
+exits or this machine's public IP (`geoip: true`; pass `geoip` an IP to skip it),
+the GeoIP database if `camoucat fetch` has not installed it, and a browser that is
+not installed.
+
 ### Remote server
 
 ```javascript

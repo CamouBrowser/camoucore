@@ -36,6 +36,18 @@ const NETWORK_RETRY_DELAYS_MS = [1000, 2000];
  */
 export const READ_TIMEOUT_MS = 30_000;
 
+/** What request() throws when no response came: no network, or no server. */
+export class NoResponse extends Error {}
+
+/** The request never left: with no network, asking again only takes longer. */
+const NO_NETWORK = new Set([
+	"EAI_AGAIN",
+	"ENETDOWN",
+	"ENETUNREACH",
+	"EHOSTUNREACH",
+	"ENOTFOUND",
+]);
+
 /**
  * fetch(), retried when the request fails without any response, and naming
  * the URL and cause when it gives up. Node's own error is only "fetch failed",
@@ -57,19 +69,27 @@ export async function request(
 		try {
 			return await fetch(url, init);
 		} catch (error) {
-			if (init.signal?.aborted) throw error;
-			if (attempt < NETWORK_RETRY_DELAYS_MS.length) {
+			if (init.signal?.aborted) {
+				if ((error as Error)?.name !== "TimeoutError") throw error;
+				throw new NoResponse(`Could not download ${url}: no answer in time`, {
+					cause: error,
+				});
+			}
+			const cause = (error as { cause?: { code?: string; message?: string } })
+				.cause;
+			if (
+				attempt < NETWORK_RETRY_DELAYS_MS.length &&
+				!NO_NETWORK.has(cause?.code ?? "")
+			) {
 				await new Promise((resolve) =>
 					setTimeout(resolve, NETWORK_RETRY_DELAYS_MS[attempt]),
 				);
 				continue;
 			}
-			const cause = (error as { cause?: { code?: string; message?: string } })
-				.cause;
 			const detail = cause
 				? `${cause.code ?? ""} ${cause.message ?? ""}`.trim()
 				: "";
-			throw new Error(
+			throw new NoResponse(
 				`Could not download ${url}: ${(error as Error).message}${detail ? ` (${detail})` : ""}`,
 				{ cause: error },
 			);
@@ -125,32 +145,36 @@ export type ProgressCallback = (downloaded: number, total: number) => void;
  *
  * An HTTP error raises requests' "<status> Client Error: ... for url: ..."
  * message, like the Python twin; see request() for network failures. A
- * response that does not start, or stops arriving, for READ_TIMEOUT_MS fails.
+ * response that does not start for `startTimeoutMs`, or stops arriving for
+ * READ_TIMEOUT_MS, fails.
  */
 export async function webdl(
 	url: string,
 	desc?: string,
 	bar: boolean = true,
 	buffer: Writable | null = null,
-	{ progressCallback }: { progressCallback?: ProgressCallback } = {},
+	{
+		progressCallback,
+		startTimeoutMs = READ_TIMEOUT_MS,
+	}: { progressCallback?: ProgressCallback; startTimeoutMs?: number } = {},
 ): Promise<Buffer> {
 	// The time the disk takes to accept a chunk is not the server's silence,
 	// so the wait runs only while the next piece is being waited for.
 	const stalled = new AbortController();
 	let timer: NodeJS.Timeout | undefined;
 	const arrived = () => clearTimeout(timer);
-	const wait = () => {
+	const wait = (timeoutMs = READ_TIMEOUT_MS) => {
 		timer = setTimeout(
 			() =>
 				stalled.abort(
 					new Error(
-						`Could not download ${url}: no data for ${READ_TIMEOUT_MS / 1000} s`,
+						`Could not download ${url}: no data for ${timeoutMs / 1000} s`,
 					),
 				),
-			READ_TIMEOUT_MS,
+			timeoutMs,
 		);
 	};
-	wait();
+	wait(startTimeoutMs);
 	let response: Response;
 	try {
 		response = await request(url, {

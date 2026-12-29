@@ -24,7 +24,7 @@ from typing import Any, Callable, ClassVar, Dict, List, Optional, Tuple, Type, U
 
 import requests
 
-from ..download import GITHUB_TOKEN, DownloadBuffer, load_yaml, rprint, webdl
+from ..download import GITHUB_TOKEN, DownloadBuffer, load_yaml, request, rprint, webdl
 from ..exceptions import (
     BrowserNotInstalled,
     MissingRelease,
@@ -369,7 +369,7 @@ def github_api(path: str) -> Any:
     GET a GitHub REST API path, authenticated with GITHUB_TOKEN when it is set
     """
     headers = {"Authorization": f"Bearer {GITHUB_TOKEN}"} if GITHUB_TOKEN else {}
-    resp = requests.get(f"https://api.github.com/{path}", timeout=20, headers=headers)
+    resp = request(f"https://api.github.com/{path}", start_timeout=20, timeout=20, headers=headers)
     resp.raise_for_status()
     return resp.json()
 
@@ -556,7 +556,7 @@ class Pkgman:
             return 1
         key = manifest.get('id') or manifest['browser_download_url']
         if key not in self.release_interfaces:
-            resp = requests.get(manifest['browser_download_url'], timeout=20)
+            resp = request(manifest['browser_download_url'], start_timeout=20, timeout=20)
             resp.raise_for_status()
             self.release_interfaces[key] = int(resp.json().get('interface', 1))
         return self.release_interfaces[key]
@@ -774,7 +774,13 @@ class Pkgman:
                     raise self.not_installed(self.not_installed_message())
                 raise UnsupportedVersion(f"{self.product.title} executable is outdated.")
 
-        self.new_fetcher().install()
+        try:
+            self.new_fetcher().install()
+        except requests.ConnectionError as error:
+            raise self.not_installed(
+                f"{self.product.title} is not installed, and it could not be downloaded: {error}. "
+                f"Run `{self.product.name} fetch` once with internet access, or pass executable_path."
+            ) from error
 
         # Re-check rather than recurse.
         #

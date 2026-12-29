@@ -289,6 +289,10 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -I scripts/smoke/smoke.py "$L"
           cp scripts/smoke/smoke.mjs scripts/smoke/page.html "$RUNNER_TEMP/npm/"
           node "$RUNNER_TEMP/npm/smoke.mjs" "$L"
+      - name: They launch, visit a local page and close with no network
+        run: |
+          cp scripts/smoke/offline.mjs "$RUNNER_TEMP/npm/"
+          scripts/smoke/offline.sh "$L" "$RUNNER_TEMP/venv" "$RUNNER_TEMP/npm"
       - name: Every drawn value reaches the page, on a launch and on NewContext
         if: matrix.launcher == 'camoucat'
         run: '"$RUNNER_TEMP/venv/bin/python" -I scripts/smoke/identity.py "$L"'

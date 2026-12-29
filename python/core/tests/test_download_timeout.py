@@ -47,5 +47,5 @@ def stalling_server():
 )
 def test_a_download_that_stops_arriving_times_out(stalling_server, monkeypatch, response):
     monkeypatch.setattr(download, "READ_TIMEOUT_S", 0.5)
-    with pytest.raises(requests.exceptions.RequestException, match="Read timed out"):
+    with pytest.raises(requests.exceptions.RequestException, match="Read timed out|no answer within"):
         download.webdl(stalling_server(response), bar=False)

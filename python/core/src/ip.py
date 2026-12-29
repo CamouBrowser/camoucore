@@ -4,6 +4,7 @@ Helpers to find the user's public IP address for geolocation.
 
 import ipaddress
 import re
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Dict, NamedTuple, Optional, Tuple
@@ -12,6 +13,7 @@ from urllib.parse import quote
 import requests
 
 from .exceptions import InvalidIP, InvalidProxy
+from .network import within
 
 
 @dataclass
@@ -90,6 +92,10 @@ def validate_ip(ip: str) -> None:
 # fails the whole launch. Direct probes keep 5 s.
 DIRECT_IP_TIMEOUT = 5
 PROXIED_IP_TIMEOUT = 15
+# The most a whole lookup takes, over every service it asks: long enough for one
+# that hangs and then another, not for each to hang in turn on a dead network.
+DIRECT_LOOKUP_LIMIT = 10
+PROXIED_LOOKUP_LIMIT = 20
 
 
 class ExitGeo(NamedTuple):
@@ -109,14 +115,14 @@ def proxy_exit_geo(proxy: str) -> ExitGeo:
     timezone behind a proxy would be a leak.
     """
     try:
-        resp = requests.get(
+        resp = within(PROXIED_LOOKUP_LIMIT, lambda: requests.get(
             "http://ip-api.com/json?fields=status,message,query,timezone,countryCode,lat,lon",
             proxies=Proxy.as_requests_proxy(proxy),
             timeout=PROXIED_IP_TIMEOUT,
-        )
+        ))
         resp.raise_for_status()
         data = resp.json()
-    except requests.RequestException as exception:
+    except (requests.RequestException, TimeoutError) as exception:
         raise InvalidIP(f"{PROXY_LOOKUP_FAILED}: {exception}") from exception
     if data.get("status") != "success" or not all(
         data.get(key) is not None
@@ -147,9 +153,9 @@ def public_ipv6() -> Optional[str]:
     """
     for url in ("https://api6.ipify.org", "https://v6.ident.me"):
         try:
-            resp = requests.get(url, timeout=DIRECT_IP_TIMEOUT, verify=True)
+            resp = within(DIRECT_IP_TIMEOUT, lambda: requests.get(url, timeout=DIRECT_IP_TIMEOUT, verify=True))
             resp.raise_for_status()
-        except requests.RequestException:
+        except (requests.RequestException, TimeoutError):
             continue
         ip = resp.text.strip()
         if valid_ipv6(ip):
@@ -174,18 +180,25 @@ def public_ip(proxy: Optional[str] = None) -> str:
     ]
 
     end_exception = None
+    deadline = time.monotonic() + (PROXIED_LOOKUP_LIMIT if proxy else DIRECT_LOOKUP_LIMIT)
     for url in URLS:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
         try:
-            resp = requests.get(
+            resp = within(left, lambda: requests.get(
                 url,
                 proxies=Proxy.as_requests_proxy(proxy) if proxy else None,
                 timeout=PROXIED_IP_TIMEOUT if proxy else DIRECT_IP_TIMEOUT,
                 verify=True,
-            )
+            ))
             resp.raise_for_status()
             ip = resp.text.strip()
             validate_ip(ip)
             return ip
-        except (requests.exceptions.ProxyError, requests.RequestException, InvalidIP) as exception:
+        except (requests.RequestException, TimeoutError, InvalidIP) as exception:
             end_exception = exception
-    raise InvalidIP(f"Failed to get IP address: {end_exception}")
+    raise InvalidIP(
+        f"Failed to get IP address: {end_exception}. Finding the public IP needs the internet; "
+        "pass geoip the IP address the browser exits from to skip the lookup."
+    )

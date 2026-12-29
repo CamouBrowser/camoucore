@@ -26,6 +26,11 @@ const UPDATE_DAYS = 8;
 /** ...but at most once a day, so a source that stops publishing costs one
  * download a day rather than one per launch. */
 const RECHECK_DAYS = 1;
+/**
+ * How long a refresh waits for its source to answer. The launch it holds up has
+ * a database already, and may be on a machine with no network.
+ */
+const REFRESH_START_MS = 5_000;
 /** A freshly downloaded build older than this means its source is frozen. */
 const FROZEN_DAYS = 30;
 
@@ -95,8 +100,8 @@ export const geoipDeps = {
 		});
 		return reader;
 	},
-	downloadMmdb: (source?: string) =>
-		downloadMmdb(source, undefined, source === undefined),
+	downloadMmdb: (source?: string, startTimeoutMs?: number) =>
+		downloadMmdb(source, undefined, source === undefined, startTimeoutMs),
 };
 
 /**
@@ -245,12 +250,14 @@ export function geoipAllowed(): void {
 
 /**
  * Downloads the GeoIP database(s) to geoip/mmdb/. A named `source` becomes
- * the user's explicit choice unless `activate` is false.
+ * the user's explicit choice unless `activate` is false. `startTimeoutMs` is
+ * webdl()'s.
  */
 export async function downloadMmdb(
 	source?: string,
 	progressCallback?: (downloaded: number, total: number) => void,
 	activate = true,
+	startTimeoutMs?: number,
 ): Promise<void> {
 	geoipAllowed();
 	const { unzip, webdl } = await import("./download.js");
@@ -287,7 +294,7 @@ export async function downloadMmdb(
 					dlDesc,
 					progressCallback === undefined,
 					null,
-					{ progressCallback },
+					{ progressCallback, startTimeoutMs },
 				);
 				// Staged beside the database and moved in one step: a write cut
 				// short would leave half a database where the lookups read it.
@@ -454,7 +461,7 @@ export async function getGeolocation(
 		await geoipDeps.downloadMmdb(geoipDb);
 	} else if (await needsUpdate(config)) {
 		try {
-			await geoipDeps.downloadMmdb(geoipDb);
+			await geoipDeps.downloadMmdb(geoipDb, REFRESH_START_MS);
 		} catch (error) {
 			// An outage at the source must not stop a launch that has a database
 			markChecked(config);

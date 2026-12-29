@@ -11,6 +11,7 @@
  *
  * Off with `telemetry: false`, `<NAME>_TELEMETRY=0`, or `DO_NOT_TRACK=1`.
  */
+import * as dns from "node:dns";
 import * as net from "node:net";
 import { loadDataFile } from "./data.js";
 import type { Product } from "./product.js";
@@ -22,7 +23,12 @@ export const OUTCOMES = ["success", "challenge", "block", "unknown"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 export type Counts = Record<string, Record<Outcome, number>>;
 export const FLUSH_INTERVAL_MS = 600_000;
-export const SEND_TIMEOUT_MS = 3_000;
+/**
+ * How long a report may take, and so the most an exit waits for the last one.
+ * Only a network that swallows packets takes it all: with none, sending fails
+ * at once.
+ */
+export const SEND_TIMEOUT_MS = 1_000;
 export const BODY_LIMIT = 65536;
 const OFF = new Set(["0", "false", "off", "no"]);
 
@@ -431,13 +437,40 @@ function visitSite(response: any, page: any): string {
 
 export type Sender = (url: string, payload: object) => Promise<void>;
 
-async function post(url: string, payload: object): Promise<void> {
+/**
+ * Whether a resolver answers for `host`, whatever it says. fetch() looks names
+ * up with getaddrinfo(), which nothing can stop: asking a resolver that never
+ * answers keeps the process from exiting for 20 seconds, process.exit() included.
+ */
+async function resolverAnswers(
+	host: string,
+	timeoutMs: number,
+): Promise<boolean> {
+	if (net.isIP(host.replace(/^\[(.*)\]$/, "$1")) || host === "localhost")
+		return true;
+	const resolver = new dns.promises.Resolver();
+	const timer = setTimeout(() => resolver.cancel(), timeoutMs);
 	try {
+		await resolver.resolve4(host);
+		return true;
+	} catch (error) {
+		const { code } = error as NodeJS.ErrnoException;
+		return code === dns.NOTFOUND || code === dns.NODATA;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+async function post(url: string, payload: object): Promise<void> {
+	const signal = AbortSignal.timeout(SEND_TIMEOUT_MS);
+	try {
+		if (!(await resolverAnswers(new URL(url).hostname, SEND_TIMEOUT_MS)))
+			return;
 		await fetch(url, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(payload),
-			signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+			signal,
 		});
 	} catch {
 		// Telemetry never affects a launch: an unreachable endpoint loses the report.

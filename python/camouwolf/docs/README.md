@@ -33,6 +33,20 @@ the browser camoucore's CI tested it with.
 the BrowserForge model (it ships inside the `browserforge` package), the GeoIP database, and the default addon (uBlock Origin Lite,
 from the release pinned in `python/camouwolf/src/data/ubo.json`).
 
+### Without internet
+
+Only visiting a site needs the internet. Install once with `camouwolf fetch`, or,
+where a package manager supplies the browser, point `executable_path` or
+`CAMOUWOLF_EXECUTABLE_PATH` at its binary: nothing is downloaded then, and the
+browser's directory can be read-only. The home directory has to be writable.
+`camouwolf fetch` also installs the default addon; without it, pass its unpacked
+directory in `addons` and `exclude_addons=[DefaultAddons.UBO]`. Telemetry that cannot be sent is dropped.
+
+What does need it raises an error instead of guessing: looking up where a proxy
+exits or this machine's public IP (`geoip=True`; pass `geoip` an IP to skip it),
+the GeoIP database if `camouwolf fetch` has not installed it, and a browser that is
+not installed.
+
 The parts that do not depend on the browser engine -- locales, GeoIP, proxy
 lookup, the BrowserForge data package, the virtual display -- come from
 [camoucore](https://github.com/CamouBrowser/camoucore), which the Camoucat

@@ -7,7 +7,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NoResponse } from "../src/download.js";
 import {
+	BrowserNotInstalled,
 	FileNotFoundError,
 	ProfileDirectoryError,
 	UnsupportedVersion,
@@ -281,6 +283,17 @@ describe.each(ENGINES)("%s", (name, engine) => {
 		it("the root probe reports false, rather than raising, with no root file", () => {
 			fs.mkdirSync(l.root, { recursive: true });
 			expect(l.pkgman.rootInstallSupported()).toBe(false);
+		});
+
+		it("says so when nothing is installed and nothing answers", async () => {
+			l.pkgman.deps.newFetcher = async () => {
+				throw new NoResponse("Could not download https://api.github.com/x");
+			};
+			const failed = l.pkgman.ensureInstalled();
+			await expect(failed).rejects.toBeInstanceOf(BrowserNotInstalled);
+			await expect(failed).rejects.toThrow(
+				/is not installed, and it could not be downloaded.*api\.github\.com/,
+			);
 		});
 
 		it("an unsatisfiable floor reports instead of recursing", async () => {
