@@ -59,8 +59,8 @@ export const IGNORED_DEFAULT_ARGS: readonly string[] = [
 
 /**
  * Playwright turns on Chrome's software WebGL fallback, which a person's Chrome
- * has off: on a host with no usable GPU, stock has no WebGL. It stays on only
- * for an identity that claims a WebGL renderer, which must then have WebGL.
+ * has off: on a host with no usable GPU, stock has no WebGL. An identity keeps
+ * it, so sites that need WebGL work there; a passthrough launch does as stock.
  */
 export const SOFTWARE_WEBGL_SWITCH = "--enable-unsafe-swiftshader";
 

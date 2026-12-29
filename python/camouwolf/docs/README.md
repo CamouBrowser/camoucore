@@ -63,7 +63,7 @@ instance you own, and `launch_options(...)` returns the options for
 
 | Option | What it does |
 |---|---|
-| `os` | `"windows"`, `"macos"`, `"linux"`, or a list. Default: what the host can pass for (its own OS; on Linux also Windows). Another pairing raises `UnsupportedOSSpoof` unless `allow_os_mismatch=True`. |
+| `os` | `"windows"`, `"macos"`, `"linux"`, or a list. Default: the host's own; set another default for yourself with `camouwolf defaults`. A Linux host can also pass for Windows, with a spoofed GPU. Another pairing raises `UnsupportedOSSpoof` unless `allow_os_mismatch=True`. |
 | `screen`, `window` | Constrain the drawn screen (`camouwolf.fingerprints.Screen`); fix the outer window size. |
 | `fingerprint` | An fpgen Chrome fingerprint to use instead of drawing one. |
 | `webgl_config` | A `(vendor, renderer)` pair fpgen has recorded from Chrome on `os`; the identity is drawn from a machine with that GPU. |
@@ -82,7 +82,8 @@ instance you own, and `launch_options(...)` returns the options for
 | `config={"certificates": [...]}`, `config={"certificatePaths": [...]}` | CA certificates (base64 DER, or PEM or DER files) trusted for this launch, for a proxy that terminates TLS. |
 | `chromium_prefs` | Merged into the profile's `Preferences`; needs `persistent_context=True` and `user_data_dir`. |
 | `chrome_version` | Claim another Chromium milestone than the browser's (warns). |
-| `canvas_noise` | Brave's canvas farbling. Unset, it is on (with a warning) when the identity's canvas is not this host's: another OS, or a GPU this host does not render on. On the host's OS the launcher claims the host's GPU where fpgen recorded it, by starting the browser once, and leaves the canvas alone. That read has 30 s (`CAMOUWOLF_GPU_PROBE_TIMEOUT_S` sets another number of seconds for a slow or loaded machine), and one that runs out of time fails the launch. A `headless='virtual'` or `'virtual-gpu'` display is started after the draw, so those launches are farbled. `True` or `False` forces it. |
+| `canvas_noise` | Brave's canvas farbling. Unset, it is on (with a warning) when the identity is on another OS than this host. `True` or `False` forces it. |
+| `rendering` | What draws WebGL, WebGPU and canvas, and which GPU a page is told of. `"host"`: this machine's own GPU, or software rendering where it has none, under its real name. `"spoofed"`: rendered the same way, but named as a GPU recorded from another machine; a page that tests that GPU's limits or speed can tell, so it warns. `"pro"`: a real GPU in the render farm; Camouwolf Pro only, which is not released yet, so it raises `ProNotAvailable`. Unset, it is `"host"` for an identity on this host's OS that names no GPU or CPU, else `"spoofed"`. |
 | `pin_cpu_cores` | Pin the browser to as many cores as the identity reports. A pin the OS refuses (a restricted container) is a `LeakWarning`. |
 | `args`, `env` | Extra switches and environment. |
 | `executable_path` | A specific build; `CAMOUWOLF_EXECUTABLE_PATH` does the same. |
@@ -103,8 +104,8 @@ geolocation.
 `camouwolf.switches` audits the command line: automation markers
 (`--enable-automation`) and switches a page can measure (`--disable-web-security`)
 are dropped, Playwright's software WebGL fallback (`--enable-unsafe-swiftshader`)
-is kept only for an identity that claims a WebGL renderer (a person's Chrome on a
-host with no GPU has no WebGL), and a switch that would contradict the identity (`--user-agent`,
+is kept except with `passthrough` (a person's Chrome on a host with no GPU has no
+WebGL, but sites that need it would then fail), and a switch that would contradict the identity (`--user-agent`,
 `--lang`, `--window-size`, ...) raises, naming the option to use instead.
 `camouwolf.clienthints` derives the user agent and every `Sec-CH-UA-*` value
 from one identity and refuses a launch where they disagree.

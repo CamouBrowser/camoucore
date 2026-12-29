@@ -681,7 +681,13 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			for (let seed = 0; seed < 12; seed++) {
 				random.seed(seed);
 				const config = configOf(
-					await quietly(() => utils.launchOptions({ ...base(), os: "macos" })),
+					await quietly(() =>
+						utils.launchOptions({
+							...base(),
+							os: "macos",
+							rendering: "spoofed",
+						}),
+					),
 				);
 				expect(config["navigator.hardwareConcurrency"]).toBe(reported);
 				expect(config["webGl:renderer"]).not.toContain("Apple M");
@@ -694,33 +700,101 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		}
 	});
 
-	it("claims the host's GPU on the host's OS and does not farble", async () => {
-		const gpu = utils.utilsDeps.chromeGpus("linux")[0];
-		utils.utilsDeps.hostGpu = async () => gpu;
+	const gpuClaims = (config: Record<string, any>) =>
+		Object.keys(config).filter(
+			(key) =>
+				/^web(Gl|Gl2|Gpu):/.test(key) && key !== "webGpu:preferredCanvasFormat",
+		);
+
+	it.each([
+		undefined,
+		"host",
+	] as const)("lets the browser report its own GPU on the host's OS (rendering %s)", async (rendering) => {
+		// A recorded card's 32768-pixel textures, claimed here, failed on creation.
 		const { result, warnings: caught } = await warnings.recordWarnings(() =>
-			utils.launchOptions(base()),
+			utils.launchOptions({ ...base(), rendering }),
 		);
 		const config = configOf(result as any);
-		expect([config["webGl:vendor"], config["webGl:renderer"]]).toEqual(gpu);
+		expect(gpuClaims(config)).toEqual([]);
 		expect(config).not.toHaveProperty("canvas:farblingToken");
+		expect(config).not.toHaveProperty("cpu:identity");
 		expect(caught.filter((w) => w.message.includes("farbled"))).toEqual([]);
-
 		const { identity } = await utils.contextIdentity(result as any, {
 			locale: "en-US",
 		});
-		expect([identity["webGl:vendor"], identity["webGl:renderer"]]).toEqual(gpu);
+		expect(gpuClaims(identity)).toEqual([]);
 		expect(identity).not.toHaveProperty("canvas:farblingToken");
+	});
+
+	it("claims the host's own OS unless told otherwise", async () => {
+		const platforms = async (options: object) => {
+			const seen = new Set<string>();
+			for (let i = 0; i < 24; i++) {
+				const launch = await quietly(() =>
+					utils.launchOptions({ ...base(), os: undefined, ...options }),
+				);
+				seen.add(configOf(launch as any)["navigator.platform"]);
+			}
+			return [...seen].sort();
+		};
+		expect(await platforms({})).toEqual(["Linux x86_64"]);
+		expect(await platforms({ os: ["linux", "windows"] })).toEqual([
+			"Linux x86_64",
+			"Win32",
+		]);
+	});
+
+	it("claims a recorded GPU when asked to, in every context", async () => {
+		const { result, warnings: caught } = await warnings.recordWarnings(() =>
+			utils.launchOptions({ ...base(), rendering: "spoofed" }),
+		);
+		expect(
+			caught.some((w) => w.message.includes("this host does not render on")),
+		).toBe(true);
+		const config = configOf(result as any);
+		const claimed = [config["webGl:vendor"], config["webGl:renderer"]];
+		expect(utils.utilsDeps.chromeGpus("linux")).toContainEqual(claimed);
+		expect(config).toHaveProperty("webGl:parameters");
+		const { identity } = await utils.contextIdentity(result as any, {
+			locale: "en-US",
+		});
+		expect(identity["webGl:renderer"]).toBe(claimed[1]);
 		const other = utils.utilsDeps
 			.chromeGpus("linux")
-			.find(([v, r]) => v !== gpu[0] || r !== gpu[1]) as [string, string];
-		const claimed = (
+			.find(([, r]) => r !== claimed[1]) as [string, string];
+		const named = (
 			await utils.contextIdentity(result as any, {
 				locale: "en-US",
 				webgl_config: other,
 			})
 		).identity;
-		expect([claimed["webGl:vendor"], claimed["webGl:renderer"]]).toEqual(other);
-		expect(claimed).not.toHaveProperty("canvas:farblingToken");
+		expect([named["webGl:vendor"], named["webGl:renderer"]]).toEqual(other);
+	});
+
+	it.each([
+		[{ rendering: "pro" }, /needs Camouwolf Pro.*not out yet.*subscription/],
+		[{ rendering: "gpu" }, /expected 'host', 'spoofed' or 'pro'/],
+		[{ os: "windows", rendering: "host" }, /identity on this host's OS/],
+		[
+			{ cpu: { manufacturer: "amd" }, rendering: "host" },
+			/cannot be combined with cpu/,
+		],
+		[
+			{ config: { "userAgentData.architecture": "arm" }, rendering: "host" },
+			/cannot be combined with config/,
+		],
+		[
+			{ config: { "webGpu:vendor": "amd" }, rendering: "host" },
+			/cannot be combined with config/,
+		],
+		[
+			{ config: { "navigator.userAgent": "x" }, rendering: "host" },
+			/cannot be combined with config/,
+		],
+	])("refuses %j", async (options, message) => {
+		await expect(
+			utils.launchOptions({ ...base(), ...options } as any),
+		).rejects.toThrow(message);
 	});
 
 	it("draws a context on a launch screen no recorded machine has", async () => {
@@ -774,24 +848,9 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			);
 			return value;
 		};
-		utils.utilsDeps.hostGpu = async () =>
-			utils.utilsDeps.chromeGpus("linux")[0];
 		expect(await token({ os: "windows" })).toBe("ab".repeat(16));
-		// A farbled canvas is caught client-side; a hash from another GPU needs a database.
-		utils.utilsDeps.hostGpu = async () => [
-			"Example",
-			"ANGLE (Example, unrecorded GPU)",
-		];
 		expect(await token({})).toBeUndefined();
-		const intel = utils.utilsDeps
-			.chromeGpus("linux")
-			.sort()
-			.find(([, r]) => r.includes("Intel")) as [string, string];
-		utils.utilsDeps.hostGpu = async () => intel;
 		expect(await token({ cpu: { manufacturer: "amd" } })).toBeUndefined();
-		utils.utilsDeps.hostGpu = async () => {
-			throw new Error("probed before the display started");
-		};
 		const display = new VirtualDisplay(PRODUCT);
 		display.get = async () => ":99";
 		expect(

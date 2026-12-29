@@ -58,6 +58,7 @@ import {
 	InvalidPropertyType,
 	NonChromeFingerprint,
 	NotImplementedError,
+	ProNotAvailable,
 	RuntimeError,
 	UnknownIPLocation,
 	UnknownProperty,
@@ -613,6 +614,40 @@ function setDefault(target: Config, key: string, value: unknown): void {
  * caller set the values involved. Camouwolf does not overwrite what the caller
  * passed, but an identity no real machine presents is detectable.
  */
+/** Refuse a `rendering` this build or this launch's other options rule out. */
+function checkRendering(
+	rendering: string | null | undefined,
+	passthrough: boolean,
+	namesHardware: Record<string, unknown>,
+): void {
+	if (rendering === undefined || rendering === null) return;
+	if (!["host", "spoofed", "pro"].includes(rendering)) {
+		throw new ValueError(
+			`rendering=${pyRepr(rendering)}: expected 'host', 'spoofed' or 'pro'`,
+		);
+	}
+	if (rendering === "pro") {
+		throw new ProNotAvailable(
+			"rendering='pro' draws on a real GPU in the render farm, which needs Camouwolf Pro. Camouwolf Pro " +
+				"is not out yet; it will need a subscription. Until then use rendering='host' (this machine's own " +
+				"GPU, or software rendering) or rendering='spoofed' (another GPU's name, which a page can disprove).",
+		);
+	}
+	if (passthrough) {
+		throw new ValueError(
+			`rendering=${pyRepr(rendering)} sets an identity, which passthrough=True launches without`,
+		);
+	}
+	const named = Object.keys(namesHardware).filter((name) =>
+		pyTruthy(namesHardware[name]),
+	);
+	if (rendering === "host" && named.length) {
+		throw new ValueError(
+			`rendering='host' claims this machine's own GPU; it cannot be combined with ${named.join(", ")}`,
+		);
+	}
+}
+
 /**
  * Draw navigator.deviceMemory again when the core count it was drawn beside
  * changed.
@@ -1256,12 +1291,22 @@ export async function contextIdentity(
 		contextLocale = pyTruthy(locale) ? locale : launchLanguages(fromOptions);
 	}
 	const canvasNoise = "canvas:farblingToken" in launch;
-	// An unfarbled canvas is the host's, so a context claims the launch's GPU
-	// (the host's, where fpgen has it) as a launch claims the host's.
+	// A context renders as its browser does: natively where the launch claims no
+	// GPU, and beside an unfarbled canvas as the GPU the launch claims.
 	const launchGpu: [string, string] = [
 		launch["webGl:vendor"],
 		launch["webGl:renderer"],
 	];
+	if (
+		!canvasNoise &&
+		!pyTruthy(webgl_config) &&
+		(fingerprint === undefined || fingerprint === null) &&
+		utilsDeps
+			.chromeGpus(targetOs)
+			.some(([v, r]) => v === launchGpu[0] && r === launchGpu[1])
+	) {
+		webgl_config = launchGpu;
+	}
 	const { languages } = await drawIdentity(config, {
 		os: targetOs,
 		webgl_config,
@@ -1280,7 +1325,7 @@ export async function contextIdentity(
 		browserBinary: fromOptions.executablePath,
 		launch,
 		canvas_noise: canvasNoise,
-		hostCanvas: canvasNoise ? null : async () => launchGpu,
+		rendering: launchGpu.every(Boolean) ? "spoofed" : null,
 	});
 	for (const key of BROWSER_KEYS) {
 		if (key in launch) config[key] = launch[key];
@@ -1837,11 +1882,6 @@ function noRecordedMachine(err: unknown): boolean {
  * With `language`, a record of Chrome in that language where fpgen has one:
  * a machine's voices and fonts follow the language its OS was installed in.
  *
- * `hostCanvas` reads the GPU this host's canvas renders on. A draw on this
- * host's OS then claims it where fpgen recorded it beside the other
- * constraints, so the canvas is the claimed machine's and needs no farbling
- * (drawIdentity).
- *
  * `cores` maps a record's hardwareConcurrency to the count the launch will
  * report (the host's, unless pinned). A Mac's GPU is checked against that
  * count, not the record's: an Apple Silicon GPU on a 4-core host would claim
@@ -1855,54 +1895,9 @@ export async function drawFingerprint(
 	webglConfig: readonly [string, string] | null | undefined,
 	language?: string,
 	cpu?: Record<string, string> | null,
-	hostCanvas?: HostCanvas | null,
 	cores?: ((drawn: unknown) => number | null) | null,
 	fixedCores?: number | null,
 ): Promise<Config> {
-	if (hostCanvas && !webglConfig?.length) {
-		const fingerprint = await drawFingerprint(
-			os,
-			screen,
-			window,
-			null,
-			language,
-			cpu,
-			null,
-			cores,
-			fixedCores,
-		);
-		const host =
-			fingerprintOs(fingerprint) === utilsDeps.osName()
-				? await hostCanvas()
-				: null;
-		const hostOs = OS_NAMES[utilsDeps.osName()];
-		if (
-			!host ||
-			!utilsDeps
-				.chromeGpus(hostOs)
-				.some(([v, r]) => v === host[0] && r === host[1])
-		) {
-			return fingerprint;
-		}
-		// fpgen may have the host's GPU but no machine with it that also fits
-		// the screen, window or CPU; the first draw then stands, farbled.
-		try {
-			return await drawFingerprint(
-				hostOs,
-				screen,
-				window,
-				host,
-				language,
-				cpu,
-				null,
-				cores,
-				fixedCores,
-			);
-		} catch (err) {
-			if (noRecordedMachine(err)) return fingerprint;
-			throw err;
-		}
-	}
 	await utilsDeps.ensureModel();
 	const names: string[] = typeof os === "string" ? [os] : [...(os ?? [])];
 	let gpu: (value: unknown) => boolean;
@@ -2074,9 +2069,9 @@ export interface LaunchOptions {
 	 * key throws UnknownProperty (see data/properties.json). */
 	config?: Record<string, any>;
 	/** Operating system of the identity: "windows", "macos", "linux", or a list
-	 * to choose from. Defaults to what this host can pass for: its own OS, and
-	 * Windows on a Linux host. Another OS throws UnsupportedOSSpoof unless
-	 * `allow_os_mismatch` is true. */
+	 * to choose from. Defaults to this host's own. A Linux host can also pass for
+	 * Windows (`rendering: "spoofed"`); any other OS throws UnsupportedOSSpoof
+	 * unless `allow_os_mismatch` is true. */
 	os?: string | string[];
 	/** Whether to block all images. */
 	block_images?: boolean;
@@ -2199,12 +2194,20 @@ export interface LaunchOptions {
 	/**
 	 * Farble canvas readback as Brave does (canvas:farblingToken). Left
 	 * unset, it is on, with a warning, only when the identity is on another
-	 * OS than this host. On the host's OS the identity claims the host's GPU
-	 * where fpgen recorded it, which the launcher reads by starting the
-	 * browser once (not for a headless="virtual" or "virtual-gpu" display,
-	 * which starts only after the draw).
+	 * OS than this host.
 	 */
 	canvas_noise?: boolean | null;
+	/**
+	 * What draws WebGL, WebGPU and canvas, and which GPU a page is told of.
+	 * "host": this machine's own GPU, or software rendering where it has none,
+	 * under its real name. Needs an identity on this host's OS. "spoofed":
+	 * rendered the same way, but named as a GPU recorded from another machine; a
+	 * page that tests that GPU's limits or speed can tell. "pro": a real GPU in
+	 * the render farm; Camouwolf Pro only, so it throws ProNotAvailable. Unset, it
+	 * is "host" for an identity on this host's OS that names no GPU or CPU, else
+	 * "spoofed".
+	 */
+	rendering?: Rendering | null;
 	/** Allow an identity on an OS this host cannot pass for. */
 	allow_os_mismatch?: boolean;
 	/** Launch with this machine's own fingerprint: no identity is drawn and no
@@ -2256,11 +2259,11 @@ export interface DrawIdentityOptions {
 	recorded?: Config | null;
 	/** Farble the canvas; null decides by whether the canvas is the host's. */
 	canvas_noise?: boolean | null;
-	hostCanvas?: HostCanvas | null;
+	rendering?: Rendering | null;
 }
 
-/** Reads the (vendor, renderer) this host's canvas renders on. */
-export type HostCanvas = () => Promise<readonly [string, string] | null>;
+/** What draws WebGL, WebGPU and canvas (LaunchOptions.rendering). */
+export type Rendering = "host" | "spoofed" | "pro";
 
 /**
  * A whole identity, drawn into `config`: its language list and its OS.
@@ -2270,8 +2273,12 @@ export type HostCanvas = () => Promise<readonly [string, string] | null>;
  * and core count are the launch's, which one browser process cannot vary.
  *
  * The canvas is farbled when `canvas_noise` says so or, left null, when the
- * identity is on another OS than this host. `hostCanvas` reads the host's
- * GPU, which an identity on the host's OS claims where fpgen recorded it.
+ * identity is on another OS than this host.
+ *
+ * `rendering` is launchOptions'. An identity on the host's OS whose hardware
+ * the caller left open claims no GPU: the browser reports the one it renders
+ * on, which its pixels, limits and speed match by construction. "spoofed"
+ * claims a recorded GPU there too.
  */
 export async function drawIdentity(
 	config: Config,
@@ -2299,7 +2306,7 @@ export async function drawIdentity(
 		cpu,
 		recorded,
 		canvas_noise,
-		hostCanvas,
+		rendering,
 	}: DrawIdentityOptions,
 ): Promise<{ languages: string[] | null; targetOs: clienthints.OsKey }> {
 	const callerKeys = new Set(Object.keys(config));
@@ -2372,10 +2379,10 @@ export async function drawIdentity(
 		window = undefined;
 	}
 	// A caller who names the user agent themselves has pinned the identity.
-	if (
+	const drawn =
 		(fingerprint === undefined || fingerprint === null) &&
-		!("navigator.userAgent" in config)
-	) {
+		!("navigator.userAgent" in config);
+	if (drawn) {
 		// The core count the identity ends up reporting (below), which a drawn
 		// Mac's GPU has to fit.
 		const hostCpu = utilsDeps.hostCpu();
@@ -2403,7 +2410,6 @@ export async function drawIdentity(
 				webgl_config,
 				languages?.[0],
 				cpu,
-				hostCanvas,
 				finalCores,
 				typeof fixedCores === "number" && Number.isInteger(fixedCores)
 					? fixedCores
@@ -2438,6 +2444,24 @@ export async function drawIdentity(
 	} else if (pyTruthy(webgl_config)) {
 		throw new ValueError(
 			"webgl_config draws the fingerprint; it cannot be combined with a user agent in `config`",
+		);
+	}
+
+	const native =
+		drawn &&
+		rendering !== "spoofed" &&
+		!pyTruthy(webgl_config) &&
+		(cpu === undefined || cpu === null) &&
+		!isDomainSet(config, "webGl:", "webGl2:", "webGpu:") &&
+		fingerprintOs(fingerprint as Config) === utilsDeps.osName();
+	if (native) {
+		const { gpu, gpuInfo, webgl, webgl2, ...rest } = fingerprint as Config;
+		fingerprint = rest;
+		// The CPU beside the browser's own GPU is the host's too.
+		setDefault(
+			config,
+			"userAgentData.architecture",
+			utilsDeps.hostArch() === "arm64" ? "arm" : "x86",
 		);
 	}
 
@@ -2616,7 +2640,7 @@ export async function drawIdentity(
 		config["userAgentData.architecture"],
 		cpuClaim ? cpuClaim[1] : null,
 	);
-	if (identityCpu) setDefault(config, "cpu:identity", identityCpu);
+	if (identityCpu && !native) setDefault(config, "cpu:identity", identityCpu);
 	// The architecture, not cpu:identity: that is unset where any x86 maker fits.
 	if (
 		config["userAgentData.architecture"] === "x86" &&
@@ -2684,6 +2708,7 @@ async function buildLaunchOptions({
 	virtual_display_size,
 	pin_cpu_cores,
 	canvas_noise,
+	rendering,
 	allow_os_mismatch,
 	passthrough,
 	telemetry,
@@ -2710,6 +2735,21 @@ async function buildLaunchOptions({
 			chrome_version,
 		});
 	}
+
+	checkRendering(rendering, Boolean(passthrough), {
+		webgl_config,
+		cpu,
+		fingerprint,
+		fingerprint_preset,
+		config: isDomainSet(
+			(config ?? {}) as Config,
+			"navigator.userAgent",
+			"userAgentData.architecture",
+			"webGl:",
+			"webGl2:",
+			"webGpu:",
+		),
+	});
 
 	// ---- options with no Chromium equivalent ------------------------------
 	if (pyTruthy(firefox_user_prefs)) {
@@ -2845,25 +2885,31 @@ async function buildLaunchOptions({
 			osOption = preset.os;
 			webgl_config = preset.webglConfig;
 		}
+		const hostOs = OS_NAMES[utilsDeps.osName()];
+		if (!pyTruthy(osOption)) {
+			if (pyTruthy(webgl_config)) {
+				throw new ValueError("OS must be set when using webgl_config");
+			}
+			osOption = hostOs;
+		}
+		if (rendering === "host") {
+			const asked = [osOption].flat();
+			if (asked.length !== 1 || asked[0] !== hostOs) {
+				throw new ValueError(
+					`rendering='host' needs an identity on this host's OS, ${hostOs}; got os=${pyRepr(osOption)}`,
+				);
+			}
+		} else if (rendering === "spoofed") {
+			LeakWarning.warn(loadWarnings().spoofed_gpu, i_know_what_im_doing);
+		}
 		if (cpu !== undefined && cpu !== null) {
-			osOption = osesForCpu(
-				cpu,
-				pyTruthy(osOption)
-					? (osOption as ListOrString)
-					: [...ALLOWED_OS_TARGETS[utilsDeps.osName()]],
-			);
+			osOption = osesForCpu(cpu, osOption as ListOrString);
 		}
-		if (pyTruthy(osOption)) {
-			checkValidOs(osOption as ListOrString);
-			checkOsPolicy(
-				typeof osOption === "string" ? [osOption] : [...(osOption as string[])],
-				allow_os_mismatch,
-			);
-		} else if (pyTruthy(webgl_config)) {
-			throw new ValueError("OS must be set when using webgl_config");
-		} else if (!allow_os_mismatch) {
-			osOption = [...ALLOWED_OS_TARGETS[utilsDeps.osName()]];
-		}
+		checkValidOs(osOption as ListOrString);
+		checkOsPolicy(
+			typeof osOption === "string" ? [osOption] : [...(osOption as string[])],
+			allow_os_mismatch,
+		);
 
 		// The identity has to match the Chromium that actually runs.
 		let fullVersion = resolveVersion(browserBinary);
@@ -2919,13 +2965,7 @@ async function buildLaunchOptions({
 			cpu,
 			recorded: preset?.config,
 			canvas_noise,
-			// A display the launcher owns is sized to the identity, so it cannot
-			// render the probe before the draw.
-			hostCanvas:
-				(canvas_noise !== undefined && canvas_noise !== null) || ownedDisplay
-					? null
-					: () =>
-							utilsDeps.hostGpu(browserBinary, headless === true, env, args),
+			rendering,
 		}));
 	}
 
@@ -3080,7 +3120,7 @@ async function buildLaunchOptions({
 					...new Set<string>([
 						...IGNORED_DEFAULT_ARGS,
 						...(headless === true ? PLAYWRIGHT_HEADLESS_ARGS : []),
-						...("webGl:renderer" in config ? [] : [SOFTWARE_WEBGL_SWITCH]),
+						...(passthrough ? [SOFTWARE_WEBGL_SWITCH] : []),
 						...(ignored || []),
 					]),
 				];

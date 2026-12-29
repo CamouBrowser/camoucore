@@ -39,3 +39,11 @@ class UnsupportedOSSpoof(ValueError):
     """
 
     ...
+
+
+class ProNotAvailable(ValueError):
+    """
+    Raised when an option needs Camouwolf Pro, which is not released yet.
+    """
+
+    ...

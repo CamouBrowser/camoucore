@@ -36,3 +36,8 @@ export class IncoherentIdentity extends ValueError {
 export class UnsupportedOSSpoof extends ValueError {
 	name = "UnsupportedOSSpoof";
 }
+
+/** Raised when an option needs Camouwolf Pro, which is not released yet. */
+export class ProNotAvailable extends ValueError {
+	name = "ProNotAvailable";
+}

@@ -14,6 +14,7 @@ from camoucore.camouwolf.exceptions import (
     InvalidAddonPath,
     InvalidOS,
     NonChromeFingerprint,
+    ProNotAvailable,
     UnknownIPLocation,
     UnknownProperty,
     UnsupportedOSSpoof,
@@ -66,7 +67,7 @@ def test_the_environment_variable_names_the_binary(bundle, monkeypatch):
     ('windows', 'Win32', 'Windows'), ('linux', 'Linux x86_64', 'Linux'),
 ])
 def test_the_identity_is_chrome_on_the_asked_os_at_the_binarys_version(options, os_name, platform, ch_platform):
-    config = config_of(options(os=os_name))
+    config = config_of(options(os=os_name, rendering='spoofed', i_know_what_im_doing=True))
 
     assert 'Chrome/152.0.0.0' in config['navigator.userAgent']
     assert config['navigator.platform'] == platform
@@ -76,9 +77,20 @@ def test_the_identity_is_chrome_on_the_asked_os_at_the_binarys_version(options, 
     assert webgl.usable_gpu({'vendor': config['webGl:vendor'], 'renderer': config['webGl:renderer']}, os_name)
 
 
-def test_the_default_os_is_one_this_host_can_pass_for(options):
-    seen = {utils.launch_os(options()) for _ in range(12)}
-    assert seen <= {'linux', 'windows'}
+def test_the_default_os_is_the_hosts_own(options):
+    assert {utils.launch_os(options()) for _ in range(12)} == {'linux'}
+    # allow_os_mismatch permits another OS; it does not ask for one.
+    assert {utils.launch_os(options(allow_os_mismatch=True)) for _ in range(6)} == {'linux'}
+
+
+def test_the_default_os_is_a_setting(options, monkeypatch, tmp_path):
+    seen = {utils.launch_os(options(os=['linux', 'windows'])) for _ in range(24)}
+    assert seen == {'linux', 'windows'}
+    own = tmp_path / 'defaults.json'
+    own.write_text('{"os": "windows"}')
+    monkeypatch.setattr('camoucore.settings.user_defaults_path', lambda product: own)
+    assert utils.launch_os(options()) == 'windows'
+    assert utils.launch_os(options(os='linux')) == 'linux'
 
 
 def test_macos_from_linux_is_refused_unless_overridden(options):
@@ -191,33 +203,75 @@ def test_the_reported_core_count_is_the_hosts_unless_pinned(options, monkeypatch
 
 
 LINUX_GPU = sorted(chrome_gpus('linux'))[0]
+GPU_KEYS = ('webGl:', 'webGl2:', 'webGpu:')
 
 
-def test_on_the_hosts_os_the_identity_claims_the_hosts_gpu_and_is_not_farbled(options, monkeypatch):
-    monkeypatch.setattr(utils, 'host_gpu', lambda *args: LINUX_GPU)
+def gpu_claims(config):
+    return [key for key in config if key.startswith(GPU_KEYS) and key != 'webGpu:preferredCanvasFormat']
+
+
+@pytest.mark.parametrize('rendering', [None, 'host'])
+def test_on_the_hosts_os_the_browser_reports_its_own_gpu(options, rendering):
+    # A recorded card's 32768-pixel textures, claimed here, failed on creation.
     with warnings.catch_warnings():
         warnings.simplefilter('error', LeakWarning)
-        config = config_of(options(os='linux'))
-    assert (config['webGl:vendor'], config['webGl:renderer']) == LINUX_GPU
+        launch = options(os='linux', rendering=rendering)
+    config = config_of(launch)
+    assert not gpu_claims(config)
     assert 'canvas:farblingToken' not in config
+    # The CPU is this machine's as well: none is reproduced.
+    assert config['userAgentData.architecture'] == 'x86' and 'cpu:identity' not in config
+    # A host with no GPU renders WebGL in software, under that name.
+    assert '--enable-unsafe-swiftshader' not in launch['ignore_default_args']
 
 
-@pytest.mark.parametrize('host', [None, ('Google Inc. (Example)', 'ANGLE (Example, unrecorded GPU)')])
-def test_on_the_hosts_os_a_gpu_fpgen_never_recorded_is_not_farbled(options, monkeypatch, host):
-    # A farbled canvas is caught client-side; a hash from another GPU needs a database.
-    monkeypatch.setattr(utils, 'host_gpu', lambda *args: host)
-    with warnings.catch_warnings():
-        warnings.simplefilter('error', LeakWarning)
-        config = config_of(options(os='linux'))
-    assert 'canvas:farblingToken' not in config
+def test_a_host_identity_is_on_the_hosts_os(options):
+    assert config_of(options(rendering='host'))['navigator.platform'] == 'Linux x86_64'
+    with pytest.raises(ValueError, match="needs an identity on this host's OS"):
+        options(os='windows', rendering='host')
 
 
-def test_a_host_gpu_fpgen_never_recorded_with_the_constraints_keeps_the_first_draw(options, monkeypatch):
-    intel = next(gpu for gpu in sorted(chrome_gpus('linux')) if 'Intel' in gpu[1])
-    monkeypatch.setattr(utils, 'host_gpu', lambda *args: intel)
-    config = config_of(options(os='linux', cpu={'manufacturer': 'amd'}))
-    assert (config['webGl:vendor'], config['webGl:renderer']) != intel
-    assert 'canvas:farblingToken' not in config
+@pytest.mark.parametrize('named', [{'os': 'linux', 'webgl_config': LINUX_GPU}, {'cpu': {'manufacturer': 'amd'}}])
+def test_a_named_gpu_or_cpu_is_claimed_and_not_the_hosts(options, named):
+    if 'cpu' in named:
+        named = {**named, 'os': 'linux'}
+    config = config_of(options(**named))
+    assert config['webGl:renderer'] and config['webGl:parameters']
+    with pytest.raises(ValueError, match='cannot be combined with'):
+        options(**named, rendering='host')
+
+
+@pytest.mark.parametrize('config', [
+    {'webGl:renderer': 'ANGLE (AMD, AMD Radeon Graphics, OpenGL ES 3.2)'},
+    {'webGpu:vendor': 'amd'},
+    {'userAgentData.architecture': 'arm'},
+    {'navigator.userAgent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36'},
+])
+def test_host_rendering_refuses_a_machine_named_in_config(options, config):
+    with pytest.raises(ValueError, match='cannot be combined with config'):
+        options(config=config, rendering='host', i_know_what_im_doing=True)
+
+
+def test_a_spoofed_gpu_is_a_recorded_one_and_warns(options):
+    with pytest.warns(LeakWarning, match="this host does not render on"):
+        config = config_of(options(os='linux', rendering='spoofed'))
+    assert (config['webGl:vendor'], config['webGl:renderer']) in chrome_gpus('linux')
+    assert config['webGl:parameters']
+
+
+def test_pro_rendering_says_what_it_needs(options):
+    with pytest.raises(ProNotAvailable, match='needs Camouwolf Pro.*not out yet.*subscription'):
+        options(rendering='pro')
+
+
+def test_an_unknown_rendering_is_refused(options):
+    with pytest.raises(ValueError, match="expected 'host', 'spoofed' or 'pro'"):
+        options(rendering='gpu')
+
+
+def test_passthrough_takes_no_rendering(options):
+    with pytest.raises(ValueError, match='passthrough'):
+        options(passthrough=True, rendering='host')
 
 
 def test_another_os_is_farbled_with_a_token_per_launch(options, monkeypatch):
@@ -252,13 +306,17 @@ def test_a_farbled_browsers_contexts_each_get_their_own_token(options):
     assert config_of(launch)['canvas:farblingToken'] not in tokens and len(tokens) == 2
 
 
-def test_an_unfarbled_browsers_contexts_claim_its_gpu(options, monkeypatch):
-    monkeypatch.setattr(utils, 'host_gpu', lambda *args: LINUX_GPU)
+def test_a_context_renders_as_its_browser_does(options):
     launch = options(os='linux')
     identity = utils.context_identity(launch, locale='en-US')[0]
-    assert (identity['webGl:vendor'], identity['webGl:renderer']) == LINUX_GPU
-    assert 'canvas:farblingToken' not in identity
-    other = next(gpu for gpu in sorted(chrome_gpus('linux')) if gpu != LINUX_GPU)
+    assert not gpu_claims(identity) and 'canvas:farblingToken' not in identity
+
+    launch = options(os='linux', rendering='spoofed', i_know_what_im_doing=True)
+    claimed = config_of(launch)
+    identity = utils.context_identity(launch, locale='en-US')[0]
+    assert identity['webGl:renderer'] == claimed['webGl:renderer']
+
+    other = next(gpu for gpu in sorted(chrome_gpus('linux')) if gpu[1] != claimed['webGl:renderer'])
     identity = utils.context_identity(launch, locale='en-US', webgl_config=other)[0]
     assert (identity['webGl:vendor'], identity['webGl:renderer']) == other
     assert 'canvas:farblingToken' not in identity
@@ -1199,7 +1257,7 @@ def test_a_mac_identity_fits_the_cores_the_host_reports(options, monkeypatch, ho
     monkeypatch.setattr(fingerprints, 'host_cpu_count', lambda: host_cores)
     for seed in range(12):
         random.seed(seed)
-        config = config_of(options(os='macos'))
+        config = config_of(options(os='macos', rendering='spoofed', i_know_what_im_doing=True))
         assert config['navigator.hardwareConcurrency'] == reported
         assert 'Apple M' not in config['webGl:renderer']
         assert 'mac-hardware' not in {v.rule for v in coherence.validate(config, 'mac')}
