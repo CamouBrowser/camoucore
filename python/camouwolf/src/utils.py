@@ -1571,7 +1571,9 @@ def draw_identity(
         config.setdefault('keyboard.layoutMap', layout)
     colors = SYSTEM_COLORS.get(OS_NAMES[target_os])
     if colors:
-        config.setdefault('systemColors', dict(colors))
+        # Windows changed its highlight colour in the builds that report 19.
+        major = str(config.get('userAgentData.platformVersion') or '').split('.')[0]
+        config.setdefault('systemColors', {**colors, **SYSTEM_COLORS.get(f'{OS_NAMES[target_os]}-{major}', {})})
 
     # ---- canvas ------------------------------------------------------------
     # Canvas pixels are the host's rendering. On another OS Brave's farbling

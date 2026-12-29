@@ -2529,7 +2529,16 @@ export async function drawIdentity(
 	const layout = keyboardLayoutMap(targetOs);
 	if (layout) setDefault(config, "keyboard.layoutMap", layout);
 	const colors = SYSTEM_COLORS[OS_NAMES[targetOs]];
-	if (pyTruthy(colors)) setDefault(config, "systemColors", { ...colors });
+	if (pyTruthy(colors)) {
+		// Windows changed its highlight colour in the builds that report 19.
+		const major = String(config["userAgentData.platformVersion"] ?? "").split(
+			".",
+		)[0];
+		setDefault(config, "systemColors", {
+			...colors,
+			...SYSTEM_COLORS[`${OS_NAMES[targetOs]}-${major}`],
+		});
+	}
 
 	// ---- canvas ------------------------------------------------------------
 	// Canvas pixels are the host's rendering. On another OS Brave's farbling

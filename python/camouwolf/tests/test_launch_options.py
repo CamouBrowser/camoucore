@@ -701,6 +701,26 @@ def test_every_launch_turns_off_https_first_auto_enable(options):
     assert 'DisableLoadExtensionCommandLineSwitch' not in features
 
 
+def test_every_launch_has_chromiums_own_features(options):
+    # The identity claims Chromium, so no feature a page can see is switched.
+    args = options(os='linux')['args']
+    assert not [a for a in args if a.startswith('--enable-features=')]
+    assert [a for a in args if a.startswith('--disable-features=')] == [
+        '--disable-features=HttpsFirstBalancedModeAutoEnable'
+    ]
+
+
+def test_a_linux_identity_keeps_the_browsers_own_system_colours(options):
+    # Chromium on Linux answers rgb(255, 0, 0) for ActiveText, headed and headless.
+    assert 'systemColors' not in config_of(options(os='linux'))
+
+
+@pytest.mark.parametrize(('version', 'highlight'), [('15.0.0', 0x0078D7), ('19.0.0', 0x0078D4)])
+def test_the_highlight_colour_is_the_claimed_windows_versions(options, version, highlight):
+    launch = options(os='windows', config={'userAgentData.platformVersion': version}, i_know_what_im_doing=True)
+    assert config_of(launch)['systemColors']['highlight'] == highlight
+
+
 def test_a_path_that_is_not_an_unpacked_extension_is_refused(options, tmp_path):
     (tmp_path / 'x.crx').write_bytes(b'')
     (tmp_path / 'empty').mkdir()
