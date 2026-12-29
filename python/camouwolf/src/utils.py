@@ -367,9 +367,9 @@ def check_valid_os(os: ListOrString) -> None:
         raise InvalidOS(f"Camouwolf does not support the OS: '{os}'")
 
 
-def check_os_policy(names: List[str], allow_os_mismatch: Optional[bool], browser_binary: Union[str, Path]) -> None:
+def check_os_policy(names: List[str], accepted: Optional[bool], browser_binary: Union[str, Path]) -> None:
     """Refuse an identity on an OS the browser at `browser_binary` does not render here."""
-    if allow_os_mismatch:
+    if accepted:
         return
     host = OS_NAMES[OS_NAME]
     rendered = pro_renders(host) if is_pro_build(browser_binary) else [host]
@@ -844,8 +844,6 @@ def context_identity(
         custom_fonts_only=custom_fonts_only,
         pin_cpu_cores=None,
         full_version=launch_full_version(from_options),
-        # The launch's OS already passed the policy.
-        allow_os_mismatch=True,
         i_know_what_im_doing=i_know_what_im_doing,
         browser_binary=from_options['executable_path'],
         launch=launch,
@@ -1371,7 +1369,6 @@ def draw_identity(
     custom_fonts_only: Optional[bool],
     pin_cpu_cores: Optional[bool],
     full_version: str,
-    allow_os_mismatch: Optional[bool],
     i_know_what_im_doing: Optional[bool],
     browser_binary: str,
     display_bound: Optional[Screen] = None,
@@ -1528,7 +1525,8 @@ def draw_identity(
     config.setdefault('voices', [])
 
     target_os = get_target_os(config)
-    check_os_policy([OS_NAMES[target_os]], allow_os_mismatch, browser_binary)
+    if launch is None:  # a context's OS is its launch's, which passed
+        check_os_policy([OS_NAMES[target_os]], i_know_what_im_doing, browser_binary)
 
     config.setdefault(
         'navigator.userAgent',
@@ -1693,7 +1691,6 @@ def launch_options(
     pin_cpu_cores: Optional[bool] = None,
     canvas_noise: Optional[bool] = None,
     rendering: Optional[str] = None,
-    allow_os_mismatch: Optional[bool] = None,
     passthrough: Optional[bool] = None,
     telemetry: Optional[bool] = None,
     **launch_options: Any,
@@ -1858,11 +1855,9 @@ def launch_options(
             tell. 'pro': a real GPU in the render farm; Camouwolf Pro only, so
             it raises ProNotAvailable. Left None, it is 'host' for an identity
             on this host's OS that names no GPU or CPU, else 'spoofed'.
-        allow_os_mismatch (Optional[bool]):
-            Allow an identity on an OS this host cannot pass for.
         i_know_what_im_doing (Optional[bool]):
             Silence warnings, and drop conflicting switches instead of refusing them.
-            Also accepts what allow_os_mismatch does.
+            Also accepts an identity on another OS than this machine's.
         passthrough (Optional[bool]):
             Launch with this machine's own fingerprint: no identity is drawn and
             no identity config, font set, timezone, window size or language is
@@ -1980,8 +1975,6 @@ def launch_options(
                                  'webgl_config or fingerprint')
             os, webgl_config = preset.os, preset.webgl_config
         host, pro_build = OS_NAMES[OS_NAME], is_pro_build(browser_binary)
-        # Accepting the leaks of an OS the browser does not render is one choice, under either name.
-        allow_os_mismatch = allow_os_mismatch or i_know_what_im_doing
         if os:
             check_valid_os(os)
         elif webgl_config and cpu is None:
@@ -1997,9 +1990,9 @@ def launch_options(
             os = oses_for_cpu(cpu, os or pro_renders(host))
         if pro_build:
             os = os or pro_renders(host)
-            check_os_policy([os] if isinstance(os, str) else list(os), allow_os_mismatch, browser_binary)
+            check_os_policy([os] if isinstance(os, str) else list(os), i_know_what_im_doing, browser_binary)
         else:
-            os = standard_identity_os(os, host, WARNINGS_DATA, allow_os_mismatch, asked=os_asked)
+            os = standard_identity_os(os, host, WARNINGS_DATA, i_know_what_im_doing, asked=os_asked)
 
         # The identity has to match the Chromium that actually runs.
         full_version = resolve_version(browser_binary)
@@ -2035,7 +2028,6 @@ def launch_options(
             custom_fonts_only=custom_fonts_only,
             pin_cpu_cores=pin_cpu_cores,
             full_version=full_version,
-            allow_os_mismatch=allow_os_mismatch,
             i_know_what_im_doing=i_know_what_im_doing,
             browser_binary=browser_binary,
             display_bound=display_bound,

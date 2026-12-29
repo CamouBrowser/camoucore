@@ -79,7 +79,7 @@ def test_the_identity_is_chrome_on_the_asked_os_at_the_binarys_version(options, 
 def test_the_default_os_is_a_setting(options, monkeypatch, tmp_path):
     assert {utils.launch_os(options()) for _ in range(12)} == {'linux'}
     own = tmp_path / 'defaults.json'
-    own.write_text('{"os": "windows", "allow_os_mismatch": true}')
+    own.write_text('{"os": "windows", "i_know_what_im_doing": true}')
     monkeypatch.setattr('camoucore.settings.user_defaults_path', lambda product: own)
     assert utils.launch_os(options()) == 'windows'
     assert utils.launch_os(options(os='linux')) == 'linux'
@@ -987,7 +987,7 @@ def skip_unless_recorded(os_name, arch):
 ])
 def test_cpu_is_sec_ch_ua_arch_beside_a_gpu_that_machine_has(options, os_name, cpu, arch):
     skip_unless_recorded(os_name, arch)
-    config = config_of(options(os=os_name, cpu=cpu, allow_os_mismatch=True))
+    config = config_of(options(os=os_name, cpu=cpu))
     assert config['userAgentData.architecture'] == arch
     gpu_arch, makers = coherence.gpu_cpu(config['webGl:renderer'], utils.OS_KEYS[os_name])
     assert gpu_arch == arch
@@ -1024,12 +1024,12 @@ def test_an_x86_identity_on_an_arm_host_warns(options, monkeypatch, machine, cpu
 ])
 def test_a_cpu_no_machine_on_that_os_has_is_refused(options, os_name, cpu, match):
     with pytest.raises(ValueError, match=match):
-        options(os=os_name, cpu=cpu, allow_os_mismatch=True)
+        options(os=os_name, cpu=cpu)
 
 
 def test_cpu_narrows_the_os_list_to_those_with_that_cpu(options):
     config = config_of(
-        options(os=['windows', 'macos', 'linux'], cpu={'manufacturer': 'apple'}, allow_os_mismatch=True)
+        options(os=['windows', 'macos', 'linux'], cpu={'manufacturer': 'apple'})
     )
     assert utils.get_target_os(config) == 'mac'
 
@@ -1037,7 +1037,7 @@ def test_cpu_narrows_the_os_list_to_those_with_that_cpu(options):
 def test_cpu_beside_a_gpu_another_cpu_has_is_refused(options):
     apple = next(pair for pair in sorted(webgl.chrome_gpus('macos')) if 'Apple M' in pair[1])
     with pytest.raises(ValueError, match='no machine has'):
-        options(os='macos', webgl_config=apple, cpu={'arch': 'x86'}, allow_os_mismatch=True)
+        options(os='macos', webgl_config=apple, cpu={'arch': 'x86'})
 
 
 # ---- fingerprint_preset -----------------------------------------------------

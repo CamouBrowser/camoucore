@@ -581,10 +581,10 @@ export function checkValidOs(osValue: ListOrString): void {
 /** Refuse an identity on an OS the browser at `browserBinary` does not render here. */
 export function checkOsPolicy(
 	names: readonly string[],
-	allowOsMismatch: boolean | null | undefined,
+	accepted: boolean | null | undefined,
 	browserBinary: string,
 ): void {
-	if (allowOsMismatch) return;
+	if (accepted) return;
 	const host = OS_NAMES[utilsDeps.osName()];
 	const rendered = isProBuild(browserBinary) ? proRenders(host) : [host];
 	refuseOtherOs(
@@ -1309,8 +1309,6 @@ export async function contextIdentity(
 		fonts,
 		custom_fonts_only,
 		fullVersion: launchFullVersion(fromOptions),
-		// The launch's OS already passed the policy.
-		allow_os_mismatch: true,
 		i_know_what_im_doing: Boolean(i_know_what_im_doing),
 		browserBinary: fromOptions.executablePath,
 		launch,
@@ -2062,8 +2060,7 @@ export interface LaunchOptions {
 	 * to choose from. Defaults to this machine's own OS; a Pro build on Linux
 	 * also draws Windows. Another OS needs Camouwolf Pro, which renders it: a
 	 * standard build throws UnsupportedOSSpoof unless `i_know_what_im_doing`
-	 * (or `allow_os_mismatch`) is true, and takes this machine's OS from a
-	 * list that names it. */
+	 * is true, and takes this machine's OS from a list that names it. */
 	os?: string | string[];
 	/** Whether to block all images. */
 	block_images?: boolean;
@@ -2200,8 +2197,6 @@ export interface LaunchOptions {
 	 * "spoofed".
 	 */
 	rendering?: Rendering | null;
-	/** Allow an identity on an OS this host cannot pass for. */
-	allow_os_mismatch?: boolean;
 	/** Launch with this machine's own fingerprint: no identity is drawn and no
 	 * identity config, font set, timezone, window size or language is sent.
 	 * Behaviour options still apply. An identity option (os, locale, geoip,
@@ -2239,7 +2234,6 @@ export interface DrawIdentityOptions {
 	custom_fonts_only?: boolean | null;
 	pin_cpu_cores?: boolean | null;
 	fullVersion: string;
-	allow_os_mismatch?: boolean;
 	i_know_what_im_doing?: boolean;
 	browserBinary: string;
 	displayBound?: Screen | null;
@@ -2289,7 +2283,6 @@ export async function drawIdentity(
 		custom_fonts_only,
 		pin_cpu_cores,
 		fullVersion,
-		allow_os_mismatch,
 		i_know_what_im_doing,
 		browserBinary,
 		displayBound = null,
@@ -2482,7 +2475,10 @@ export async function drawIdentity(
 	if (!("voices" in config)) config.voices = [];
 
 	const targetOs = getTargetOs(config);
-	checkOsPolicy([OS_NAMES[targetOs]], allow_os_mismatch, browserBinary);
+	// A context's OS is its launch's, which passed.
+	if (!launch) {
+		checkOsPolicy([OS_NAMES[targetOs]], i_know_what_im_doing, browserBinary);
+	}
 
 	setDefault(
 		config,
@@ -2701,7 +2697,6 @@ async function buildLaunchOptions({
 	pin_cpu_cores,
 	canvas_noise,
 	rendering,
-	allow_os_mismatch,
 	passthrough,
 	telemetry,
 	...playwrightOptions
@@ -2722,7 +2717,6 @@ async function buildLaunchOptions({
 			geoip,
 			canvas_noise,
 			pin_cpu_cores,
-			allow_os_mismatch,
 			ff_version,
 			chrome_version,
 		});
@@ -2879,9 +2873,6 @@ async function buildLaunchOptions({
 			webgl_config = preset.webglConfig;
 		}
 		const host = OS_NAMES[utilsDeps.osName()];
-		// Accepting the leaks of an OS the browser does not render is one
-		// choice, under either name.
-		allow_os_mismatch ||= i_know_what_im_doing;
 		if (pyTruthy(osOption)) {
 			checkValidOs(osOption as ListOrString);
 		} else if (pyTruthy(webgl_config) && (cpu === undefined || cpu === null)) {
@@ -2909,7 +2900,7 @@ async function buildLaunchOptions({
 			if (!pyTruthy(osOption)) osOption = proRenders(host);
 			checkOsPolicy(
 				typeof osOption === "string" ? [osOption] : [...(osOption as string[])],
-				allow_os_mismatch,
+				i_know_what_im_doing,
 				browserBinary,
 			);
 		} else {
@@ -2917,7 +2908,7 @@ async function buildLaunchOptions({
 				osOption,
 				host,
 				warningText,
-				allow_os_mismatch,
+				i_know_what_im_doing,
 				osAsked,
 			);
 		}
@@ -2968,7 +2959,6 @@ async function buildLaunchOptions({
 			custom_fonts_only,
 			pin_cpu_cores,
 			fullVersion,
-			allow_os_mismatch,
 			i_know_what_im_doing,
 			browserBinary,
 			displayBound,

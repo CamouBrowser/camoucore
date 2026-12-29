@@ -574,7 +574,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
-				allow_os_mismatch: true,
+				i_know_what_im_doing: true,
 				fingerprint,
 				window: [1200, 800],
 			}),
@@ -594,7 +594,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
-				allow_os_mismatch: true,
+				i_know_what_im_doing: true,
 				fingerprint,
 			}),
 		);
@@ -605,7 +605,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
-				allow_os_mismatch: true,
+				i_know_what_im_doing: true,
 				config: { "navigator.userAgent": ua },
 			}),
 		);
@@ -625,7 +625,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
-				allow_os_mismatch: true,
+				i_know_what_im_doing: true,
 				fingerprint,
 			}),
 		);
@@ -750,9 +750,9 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			return [...seen].sort();
 		};
 		expect(await platforms({})).toEqual(["Linux x86_64"]);
-		expect(await platforms({ os: "windows", allow_os_mismatch: true })).toEqual(
-			["Win32"],
-		);
+		expect(
+			await platforms({ os: "windows", i_know_what_im_doing: true }),
+		).toEqual(["Win32"]);
 	});
 
 	it("claims a recorded GPU when asked to, in every context", async () => {
@@ -863,9 +863,14 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			);
 			return value;
 		};
-		expect(await token({ os: "windows", allow_os_mismatch: true })).toBe(
-			"ab".repeat(16),
-		);
+		// A Pro build claims Windows on Linux without the option that silences the warning.
+		const pro = path.join(path.dirname(BUNDLE_EXE), "pro-build.json");
+		fs.writeFileSync(pro, "{}");
+		try {
+			expect(await token({ os: "windows" })).toBe("ab".repeat(16));
+		} finally {
+			fs.rmSync(pro);
+		}
 		expect(await token({})).toBeUndefined();
 		expect(await token({ cpu: { manufacturer: "amd" } })).toBeUndefined();
 		const display = new VirtualDisplay(PRODUCT);
@@ -947,7 +952,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			await utils.launchOptions({
 				...base(),
 				os: "windows",
-				allow_os_mismatch: true,
+				i_know_what_im_doing: true,
 				cpu,
 			});
 			expect(
@@ -977,7 +982,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 				await utils.launchOptions({
 					...base(),
 					os: "windows",
-					allow_os_mismatch: true,
+					i_know_what_im_doing: true,
 					webgl_config: pair,
 					config: { "navigator.hardwareConcurrency": 8 },
 				}),
@@ -1174,7 +1179,7 @@ describe.skipIf(!MODEL.ok)("drawFingerprint", () => {
 		await utils.launchOptions({
 			...base(),
 			os: "windows",
-			allow_os_mismatch: true,
+			i_know_what_im_doing: true,
 			locale: "de-DE",
 		});
 		const speaks = asked[0] as (value: unknown) => boolean;
