@@ -76,7 +76,8 @@
    "name": "windows",
    "seed": 2,
    "options": {
-    "os": "windows"
+    "os": "windows",
+    "allow_os_mismatch": true
    },
    "result": {
     "executable_path": "<BUNDLE>/camouwolf",
@@ -192,15 +193,14 @@
      "--disable-breakpad",
      "--disable-blink-features=AutomationControlled",
      "--disable-features=HttpsFirstBalancedModeAutoEnable",
-     "--window-size=1920,1032",
+     "--window-size=1920,1048",
      "--window-position=0,0",
-     "--screen-info={1920x1080 devicePixelRatio=1 colorDepth=24 workAreaBottom=48}"
+     "--screen-info={1920x1080 devicePixelRatio=1 colorDepth=24 workAreaBottom=27}"
     ],
     "env": {
      "HOME": "/home/golden",
      "PATH": "/usr/bin:/bin",
-     "CAMOU_CONFIG_1": "{\"navigator.userAgent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36\",\"navigator.maxTouchPoints\":0,\"navigator.deviceMemory\":32,\"navigator.hardwareConcurrency\":16,\"navigator.platform\":\"Win32\",\"screen.availHeight\":1032,\"screen.availWidth\":1920,\"screen.availTop\":0,\"screen.availLeft\":0,\"screen.colorDepth\":24,\"screen.height\":1080,\"screen.pixelDepth\":24,\"screen.width\":1920,\"window.outerHeight\":1032,\"window.outerWidth\":1920,\"window.screenX\":0,\"window.devicePixelRatio\":1,\"window.screenY\":0,\"webGl:vendor\":\"Google Inc. (NVIDIA)\",\"webGl:renderer\":\"ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 (0x00002882) Direct3D11 vs_5_0 ps_5_0, D3D11)\",\"voices\":[\"Microsoft David - English (United States)|en-US|Microsoft David - English (United States)|1|1\",\"Microsoft Mark - English (United States)|en-US|Microsoft Mark - English (United States)|1|0\",\"Microsoft Zira - English (United States)|en-US|Microsoft Zira - English (United States)|1|0\"],\"webGl:parameters\":{\"3379\":16384,\"3386\":[32767,32767],\"3408\":4,\"33901\":[1,1024],\"33902\":[1,1],\"34024\":16384,\"34047\":16,\"34076\":16384,\"34921\":16,\"34930\":16,\"35660\":16,\"35661\":32,\"36347\":4095,\"36348\":30,\"36349\":1024},\"webGl2:parameters\":{\"3379\":16384,\"3386\":[32767,32767],\"3408\":4,\"32883\":2048,\"33000\":2147483647,\"33001\":2147483647,\"33901\":[1,1024],\"33902\":[1,1],\"34024\":16384,\"34045\":2,\"34047\":16,\"34076\":16384,\"34852\":8,\"34921\":16,\"34930\":16,\"35071\":2048,\"35076\":-8,\"35077\":7,\"35371\":12,\"35373\":12,\"35374\":24,\"35375\":24,\"35376\":65536,\"35377\":212988,\"35379\":200704,\"35380\":256,\"35657\":4096,\"35658\":16380,\"35659\":120,\"35660\":16,\"35661\":32,\"35968\":4,\"35978\":120,\"35979\":4,\"36063\":8,\"36183\":8,\"36203\":4294967294,\"36347\":4095,\"36348\":30,\"36349\":1024,\"37137\":0,\"37154\":120,\"37157\":120},\"webGl:shaderPrecisionFormats\":{\"35633,36339\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36341\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35632,36339\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36336\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36341\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36338\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35633,36340\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35632,36336\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36338\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36340\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36337\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36337\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23}},\"webGl2:shaderPrecisionFormats\":{\"35633,36339\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36341\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35632,36339\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36336\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36341\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36338\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35633,36340\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35632,36336\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36338\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36340\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36337\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36337\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23}},\"webGl:supportedExtensions\":[\"ANGLE_instanced_arrays\",\"EXT_blend_minmax\",\"EXT_clip_control\",\"EXT_color_buffer_half_float\",\"EXT_depth_clamp\",\"EXT_disjoint_timer_query\",\"EXT_float_blend\",\"EXT_frag_depth\",\"EXT_polygon_offset_clamp\",\"EXT_sRGB\",\"EXT_shader_texture_lod\",\"EXT_texture_compression_bptc\",\"EXT_texture_compression_rgtc\",\"EXT_texture_filter_anisotropic\",\"EXT_texture_mirror_clamp_to_edge\",\"KHR_parallel_shader_compile\",\"OES_element_index_uint\",\"OES_fbo_render_mipmap\",\"OES_standard_derivatives\",\"OES_texture_float\",\"OES_texture_float_linear\",\"OES_texture_half_float\",\"OES_texture_half_float_linear\",\"OES_vertex_array_object\",\"WEBGL_blend_func_extended\",\"WEBGL_color_buffer_float\",\"WEBGL_compressed_texture_s3tc\",\"WEBGL_compressed_texture_s3tc_srgb\",\"WEBGL_debug_renderer_info\",\"WEBGL_debug_shaders\",\"WEBGL_depth_texture\",\"WEBGL_draw_buffers\",\"WEBGL_lose_context\",\"WEBGL_multi_draw\",\"WEBGL_polygon_mode\"],\"webGl2:supportedExtensions\":[\"EXT_clip_control\",\"EXT_color_buffer_float\",\"EXT_color_buffer_half_float\",\"EXT_conservative_depth\",\"EXT_depth_clamp\",\"EXT_disjoint_timer_query_webgl2\",\"EXT_float_blend\",\"EXT_polygon_offset_clamp\",\"EXT_render_snorm\",\"EXT_texture_compression_bptc\",\"EXT_texture_compression_rgtc\",\"EXT_texture_filter_anisotropic\",\"EXT_texture_mirror_clamp_to_edge\",\"EXT_texture_norm16\",\"KHR_parallel_shader_compile\",\"NV_shader_noperspective_interpolation\",\"OES_draw_buffers_indexed\",\"OES_sample_variables\",\"OES_shader_multisample_interpolation\",\"OES_texture_float_linear\",\"OVR_multiview2\",\"WEBGL_blend_func_extended\",\"WEBGL_clip_cull_distance\",\"WEBGL_compressed_texture_s3tc\",\"WEBGL_compressed_texture_s3tc_srgb\",\"WEBGL_debug_renderer_info\",\"WEBGL_debug_shaders\",\"WEBGL_lose_context\",\"WEBGL_multi_draw\",\"WEBGL_polygon_mode\",\"WEBGL_provoking_vertex\",\"WEBGL_shader_pixel_local_storage\",\"WEBGL_stencil_texturing\"],\"webGpu:preferredCanvasFormat\":\"bgra8unorm\",\"webGpu:vendor\":\"nvidia\",\"webGpu:architecture\":\"lovelace\",\"webGpu:device\":\"\",\"webGpu:subgroupMinSize\":32,\"webGpu:subgroupMaxSize\":32,\"webGpu:features\":[\"atomic-vec2u-min-max\",\"bgra8unorm-storage\",\"clip-distances\",\"core-features-and-limits\",\"depth-clip-control\",\"depth32float-stencil8\",\"dual-source-blending\",\"float32-blendable\",\"float32-filterable\",\"indirect-first-instance\",\"primitive-index\",\"rg11b10ufloat-renderable\",\"shader-f16\",\"subgroup-size-control\",\"subgroups\",\"texture-component-swizzle\",\"texture-compression-bc\",\"texture-compression-bc-sliced-3d\",\"texture-compression-unaligned\",\"texture-formats-tier1\",\"texture-formats-tier2\",\"timestamp-query\"],\"webGpu:limits\":{\"maxBindGroups\":4,\"maxBufferSize\":2147483648,\"maxImmediateSize\":64,\"maxVertexBuffers\":8,\"maxColorAttachments\":8,\"maxVertexAttributes\":30,\"maxTextureArrayLayers\":2048,\"maxTextureDimension1D\":16384,\"maxTextureDimension2D\":16384,\"maxTextureDimension3D\":2048,\"maxBindingsPerBindGroup\":1000,\"maxComputeWorkgroupSizeX\":1024,\"maxComputeWorkgroupSizeY\":1024,\"maxComputeWorkgroupSizeZ\":64,\"maxSamplersPerShaderStage\":16,\"maxVertexBufferArrayStride\":2048,\"maxStorageBufferBindingSize\":2147483644,\"maxUniformBufferBindingSize\":65536,\"maxInterStageShaderVariables\":28,\"maxBindGroupsPlusVertexBuffers\":24,\"maxComputeWorkgroupStorageSize\":32768,\"maxStorageBuffersInVertexStage\":16,\"maxStorageBuffersPerShaderStage\":16,\"maxStorageTexturesInVertexStage\":8,\"maxUniformBuffersPerShaderStage\":12,\"minStorageBufferOffsetAlignment\":256,\"minUniformBufferOffsetAlignment\":256,\"maxColorAttachmentBytesPerSample\":128,\"maxComputeWorkgroupsPerDimension\":65535,\"maxSampledTexturesPerShaderStage\":48,\"maxStorageBuffersInFragmentStage\":16,\"maxStorageTexturesPerShaderStage\":8,\"maxComputeInvocationsPerWorkgroup\":1024,\"maxStorageTexturesInFragmentStage\":8,\"maxDynamicStorageBuffersPerPipelineLayout\":8,\"maxDynamicUniformBuffersPerPipelineLayout\":10},\"media:platformDecoders\":[\"h264\",\"hevc\",\"vp9\"],\"media:platformEncoders\":[\"aac\"],\"media:rtcEncodeFormats\":[],\"media:rtcDecodeFormats\":[\"H264|level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f\",\"H264|level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=64001f\",\"H265|level-id=180;profile-id=1;tier-flag=0;tx-mode=SRST\",\"H265|level-id=180;profile-id=2;tier-flag=0;tx-mode=SRST\"],\"webauthn:capabilities\":{\"immediateGet\":true,\"extension:prf\":true,\"conditionalGet\":true,\"relatedOrigins\":true,\"extension:appid\":true,\"hybridTransport\":false,\"conditionalCreate\":true,\"extension:cmtgKey\":false,\"extension:payment\":true,\"extension:credBlob\":true,\"extension:credProps\":true,\"extension:largeBlob\":true,\"extension:getCredBlob\":true,\"extension:appidExclude\":true,\"extension:minPinLength\":true,\"signalUnknownCredential\":true,\"signalCurrentUserDetails\":true,\"extension:hmacCreateSecret\":true,\"passkeyPlatformAuthenticator\":true,\"signalAllAcceptedCredentials\":true,\"extension:crossDeviceFallbackUrl\":false,\"userVerifyingPlatformAuthenticator\":true,\"extension:credentialProtectionPolicy\":true,\"extension:enforceCredentialProtectionPolicy\":true},\"mediaDevices:enumerated\":[\"audioinput|||\",\"videoinput|||\",\"audiooutput|||\"],\"fonts\":[\"Arial\",\"Arial Black\",\"Arial Narrow\",\"Bahnschrift\",\"Calibri\",\"Calibri Light\",\"Cambria\",\"Cambria Math\",\"Candara\",\"Candara Light\",\"Cascadia Code\",\"Cascadia Mono\",\"Comic Sans MS\",\"Consolas\",\"Constantia\",\"Corbel\",\"Corbel Light\",\"Courier New\",\"Ebrima\",\"Franklin Gothic Heavy\",\"Franklin Gothic Medium\",\"Gabriola\",\"Gadugi\",\"Georgia\",\"Impact\",\"Ink Free\",\"Javanese Text\",\"Leelawadee UI\",\"Lucida Console\",\"Lucida Sans Unicode\",\"MS Gothic\",\"MS PGothic\",\"MS UI Gothic\",\"MV Boli\",\"Malgun Gothic\",\"Marlett\",\"Microsoft Himalaya\",\"Microsoft JhengHei\",\"Microsoft JhengHei Light\",\"Microsoft JhengHei UI\",\"Microsoft JhengHei UI Light\",\"Microsoft New Tai Lue\",\"Microsoft PhagsPa\",\"Microsoft Sans Serif\",\"Microsoft Tai Le\",\"Microsoft YaHei\",\"Microsoft YaHei Light\",\"Microsoft YaHei UI\",\"Microsoft YaHei UI Light\",\"Microsoft Yi Baiti\",\"MingLiU-ExtB\",\"MingLiU_HKSCS-ExtB\",\"MingLiU_MSCS-ExtB\",\"Mongolian Baiti\",\"Myanmar Text\",\"NSimSun\",\"Nirmala Text\",\"Nirmala UI\",\"PMingLiU-ExtB\",\"Palatino Linotype\",\"Sans Serif Collection\",\"Segoe Fluent Icons\",\"Segoe MDL2 Assets\",\"Segoe Print\",\"Segoe Script\",\"Segoe UI\",\"Segoe UI Black\",\"Segoe UI Emoji\",\"Segoe UI Historic\",\"Segoe UI Light\",\"Segoe UI Semibold\",\"Segoe UI Symbol\",\"SimSun\",\"SimSun-ExtB\",\"SimSun-ExtG\",\"Sitka Text\",\"Sylfaen\",\"Symbol\",\"Tahoma\",\"Times New Roman\",\"Trebuchet MS\",\"Verdana\",\"Webdings\",\"Wingdings\",\"Yu Gothic\",\"Yu Gothic Light\",\"Yu Gothic Medium\",\"Yu Gothic UI\",\"Yu Gothic UI Light\",\"Yu Gothic UI Semibold\",\"宋体\",\"微軟正黑體\",\"微軟正黑體 Light\",\"微软雅黑\",\"微软雅黑 Light\",\"新宋体\",\"新細明體-ExtB\",\"游ゴシック\",\"游ゴシック Light\",\"游ゴシック Medium\",\"細明體-ExtB\",\"細明體_HKSCS-ExtB\",\"細明體_MSCS-ExtB\",\"맑은 고딕\",\"ＭＳ ゴシック\",\"ＭＳ Ｐゴシック\"],\"userAgentData.platform\":\"Windows\",\"userAgentData.platformVersion\":\"15.0.0\",\"userAgentData.architecture\":\"x86\",\"userAgentData.bitness\":\"64\",\"userAgentData.model\":\"\",\"userAgentData.uaFullVersion\":\"152.0.7977.42\",\"userAgentData.wow64\":false,\"userAgentData.mobile\":false,\"battery:charging\":true,\"battery:level\":1,\"keyboard.layoutMap\":[\"KeyA=a\",\"KeyB=b\",\"KeyC=c\",\"KeyD=d\",\"KeyE=e\",\"KeyF=f\",\"KeyG=g\",\"KeyH=h\",\"KeyI=i\",\"KeyJ=j\",\"KeyK=k\",\"KeyL=l\",\"KeyM=m\",\"KeyN=n\",\"KeyO=o\",\"KeyP=p\",\"KeyQ=q\",\"KeyR=r\",\"KeyS=s\",\"KeyT=t\",\"KeyU=u\",\"KeyV=v\",\"KeyW=w\",\"KeyX=x\",\"KeyY=y\",\"KeyZ=z\",\"Digit0=0\",\"Digit1=1\",\"Digit2=2\",\"Digit3=3\",\"Digit4=4\",\"Digit5=5\",\"Digit6=6\",\"Digit7=7\",\"Digit8=8\",\"Digit9=9\",\"Backquote=`\",\"Minus=-\",\"Equal==\",\"BracketLeft=[\",\"BracketRight=]\",\"Backslash=\\\\\",\"Semicolon=;\",\"Quote='\",\"Comma=,\",\"Period=.\",\"Slash=/\",\"IntlBackslash=\\\\\"],\"systemColors\":{\"accentcolor\":30207,\"accentcolortext\":16777215,\"activetext\":26316,\"buttonface\":15790320,\"canvas\":16777215,\"canvastext\":0,\"field\":16777215,\"graytext\":7171437,\"highlight\":30935,\"highlighttext\":16777215,\"linktext\":26316,\"mark\":16776960,\"selecteditem\":1664978,\"selecteditemtext\":16777215,\"visitedtext\":26316,\"activecaption\":16777215,\"appworkspace\":16777215,\"background\":16777215,\"buttonhighlight\":15790320,\"buttonshadow\":15790320,\"inactivecaption\":16777215,\"inactivecaptiontext\":8421504,\"infobackground\":16777215,\"menu\":16777215,\"scrollbar\":16777215,\"threedface\":15790320,\"window\":16777215,\"windowtext\":0},\"canvas:farblingToken\":\"00112233445566778899aabbccddeeff\",\"allowAddonNewtab\":false}",
-     "CAMOUWOLF_UCRT_MATH": "1"
+     "CAMOU_CONFIG_1": "{\"userAgentData.architecture\":\"x86\",\"navigator.userAgent\":\"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36\",\"navigator.maxTouchPoints\":0,\"navigator.deviceMemory\":32,\"navigator.hardwareConcurrency\":16,\"navigator.platform\":\"Linux x86_64\",\"screen.availHeight\":1053,\"screen.availWidth\":1920,\"screen.availTop\":0,\"screen.availLeft\":0,\"screen.colorDepth\":24,\"screen.height\":1080,\"screen.pixelDepth\":24,\"screen.width\":1920,\"window.outerHeight\":1048,\"window.outerWidth\":1920,\"window.screenX\":0,\"window.devicePixelRatio\":1,\"window.screenY\":0,\"media:platformDecoders\":[],\"media:platformEncoders\":[],\"media:rtcEncodeFormats\":[],\"media:rtcDecodeFormats\":[],\"webauthn:capabilities\":{\"immediateGet\":true,\"extension:prf\":true,\"conditionalGet\":true,\"relatedOrigins\":true,\"extension:appid\":true,\"hybridTransport\":false,\"conditionalCreate\":true,\"extension:cmtgKey\":false,\"extension:payment\":false,\"extension:credBlob\":true,\"extension:credProps\":true,\"extension:largeBlob\":true,\"extension:getCredBlob\":true,\"extension:appidExclude\":true,\"extension:minPinLength\":true,\"signalUnknownCredential\":true,\"signalCurrentUserDetails\":true,\"extension:hmacCreateSecret\":true,\"passkeyPlatformAuthenticator\":true,\"signalAllAcceptedCredentials\":true,\"extension:crossDeviceFallbackUrl\":false,\"userVerifyingPlatformAuthenticator\":true,\"extension:credentialProtectionPolicy\":true,\"extension:enforceCredentialProtectionPolicy\":true},\"mediaDevices:enumerated\":[\"audioinput|||\",\"videoinput|||\",\"audiooutput|||\"],\"fonts\":[\"Arial\",\"Arimo\",\"C059\",\"Courier New\",\"Cousine\",\"D050000L\",\"DejaVu Math TeX Gyre\",\"DejaVu Sans\",\"DejaVu Sans Condensed\",\"DejaVu Sans Light\",\"DejaVu Sans Mono\",\"DejaVu Serif\",\"DejaVu Serif Condensed\",\"Droid Sans Fallback\",\"FreeMono\",\"FreeSans\",\"FreeSerif\",\"Helvetica\",\"Liberation Mono\",\"Liberation Sans\",\"Liberation Sans Narrow\",\"Liberation Serif\",\"Nimbus Mono PS\",\"Nimbus Roman\",\"Nimbus Sans\",\"Nimbus Sans Narrow\",\"Noto Color Emoji\",\"Noto Kufi Arabic\",\"Noto Looped Lao\",\"Noto Looped Lao Bold\",\"Noto Looped Lao Regular\",\"Noto Looped Thai\",\"Noto Looped Thai Bold\",\"Noto Looped Thai Regular\",\"Noto Mono\",\"Noto Music\",\"Noto Naskh Arabic\",\"Noto Nastaliq Urdu\",\"Noto Rashi Hebrew\",\"Noto Sans\",\"Noto Sans Adlam\",\"Noto Sans Adlam Unjoined\",\"Noto Sans AnatoHiero\",\"Noto Sans Anatolian Hieroglyphs\",\"Noto Sans Arabic\",\"Noto Sans Armenian\",\"Noto Sans Avestan\",\"Noto Sans Balinese\",\"Noto Sans Bamum\",\"Noto Sans Bassa Vah\",\"Noto Sans Batak\",\"Noto Sans Bengali\",\"Noto Sans Bhaiksuki\",\"Noto Sans Brahmi\",\"Noto Sans Buginese\",\"Noto Sans Buhid\",\"Noto Sans CJK HK\",\"Noto Sans CJK JP\",\"Noto Sans CJK KR\",\"Noto Sans CJK SC\",\"Noto Sans CJK TC\",\"Noto Sans CanAborig\",\"Noto Sans Canadian Aboriginal\",\"Noto Sans Carian\",\"Noto Sans CaucAlban\",\"Noto Sans Caucasian Albanian\",\"Noto Sans Chakma\",\"Noto Sans Cham\",\"Noto Sans Cherokee\",\"Noto Sans Coptic\",\"Noto Sans Cuneiform\",\"Noto Sans Cypriot\",\"Noto Sans Deseret\",\"Noto Sans Devanagari\",\"Noto Sans Display\",\"Noto Sans Duployan\",\"Noto Sans EgyptHiero\",\"Noto Sans Egyptian Hieroglyphs\",\"Noto Sans Elbasan\",\"Noto Sans Elymaic\",\"Noto Sans Ethiopic\",\"Noto Sans Georgian\",\"Noto Sans Glagolitic\",\"Noto Sans Gothic\",\"Noto Sans Grantha\",\"Noto Sans Gujarati\",\"Noto Sans Gunjala Gondi\",\"Noto Sans Gurmukhi\",\"Noto Sans Hanifi Rohingya\",\"Noto Sans Hanunoo\",\"Noto Sans Hatran\",\"Noto Sans Hebrew\",\"Noto Sans ImpAramaic\",\"Noto Sans Imperial Aramaic\",\"Noto Sans Indic Siyaq Numbers\",\"Noto Sans InsPahlavi\",\"Noto Sans InsParthi\",\"Noto Sans Inscriptional Pahlavi\",\"Noto Sans Inscriptional Parthian\",\"Noto Sans Javanese\",\"Noto Sans Kaithi\",\"Noto Sans Kannada\",\"Noto Sans Kayah Li\",\"Noto Sans Kharoshthi\",\"Noto Sans Khmer\",\"Noto Sans Khojki\",\"Noto Sans Khudawadi\",\"Noto Sans Lao\",\"Noto Sans Lepcha\",\"Noto Sans Limbu\",\"Noto Sans Linear A\",\"Noto Sans Linear B\",\"Noto Sans Lisu\",\"Noto Sans Lycian\",\"Noto Sans Lydian\",\"Noto Sans Mahajani\",\"Noto Sans Malayalam\",\"Noto Sans Mandaic\",\"Noto Sans Manichaean\",\"Noto Sans Marchen\",\"Noto Sans Masaram Gondi\",\"Noto Sans Math\",\"Noto Sans Mayan Numerals\",\"Noto Sans Medefaidrin\",\"Noto Sans Meetei Mayek\",\"Noto Sans Mende Kikakui\",\"Noto Sans Meroitic\",\"Noto Sans Miao\",\"Noto Sans Modi\",\"Noto Sans Mongolian\",\"Noto Sans Mono\",\"Noto Sans Mono CJK HK\",\"Noto Sans Mono CJK JP\",\"Noto Sans Mono CJK KR\",\"Noto Sans Mono CJK SC\",\"Noto Sans Mono CJK TC\",\"Noto Sans Mro\",\"Noto Sans Multani\",\"Noto Sans Myanmar\",\"Noto Sans NKo\",\"Noto Sans Nabataean\",\"Noto Sans New Tai Lue\",\"Noto Sans Newa\",\"Noto Sans Nushu\",\"Noto Sans Ogham\",\"Noto Sans Ol Chiki\",\"Noto Sans Old Hungarian\",\"Noto Sans Old Italic\",\"Noto Sans Old North Arabian\",\"Noto Sans Old Permic\",\"Noto Sans Old Persian\",\"Noto Sans Old Sogdian\",\"Noto Sans Old South Arabian\",\"Noto Sans Old Turkic\",\"Noto Sans OldHung\",\"Noto Sans OldNorArab\",\"Noto Sans OldSouArab\",\"Noto Sans Oriya\",\"Noto Sans Osage\",\"Noto Sans Osmanya\",\"Noto Sans Pahawh Hmong\",\"Noto Sans Palmyrene\",\"Noto Sans Pau Cin Hau\",\"Noto Sans PhagsPa\",\"Noto Sans Phoenician\",\"Noto Sans PsaPahlavi\",\"Noto Sans Psalter Pahlavi\",\"Noto Sans Rejang\",\"Noto Sans Runic\",\"Noto Sans Samaritan\",\"Noto Sans Saurashtra\",\"Noto Sans Sharada\",\"Noto Sans Shavian\",\"Noto Sans Siddham\",\"Noto Sans SignWrit\",\"Noto Sans SignWriting\",\"Noto Sans Sinhala\",\"Noto Sans Sogdian\",\"Noto Sans Sora Sompeng\",\"Noto Sans Soyombo\",\"Noto Sans Sundanese\",\"Noto Sans Syloti Nagri\",\"Noto Sans Symbols\",\"Noto Sans Symbols2\",\"Noto Sans Syriac\",\"Noto Sans Tagalog\",\"Noto Sans Tagbanwa\",\"Noto Sans Tai Le\",\"Noto Sans Tai Tham\",\"Noto Sans Tai Viet\",\"Noto Sans Takri\",\"Noto Sans Tamil\",\"Noto Sans Tamil Supplement\",\"Noto Sans Telugu\",\"Noto Sans Thaana\",\"Noto Sans Thai\",\"Noto Sans Tifinagh\",\"Noto Sans Tifinagh APT\",\"Noto Sans Tifinagh Adrar\",\"Noto Sans Tifinagh Agraw Imazighen\",\"Noto Sans Tifinagh Ahaggar\",\"Noto Sans Tifinagh Air\",\"Noto Sans Tifinagh Azawagh\",\"Noto Sans Tifinagh Ghat\",\"Noto Sans Tifinagh Hawad\",\"Noto Sans Tifinagh Rhissa Ixa\",\"Noto Sans Tifinagh SIL\",\"Noto Sans Tifinagh Tawellemmet\",\"Noto Sans Tirhuta\",\"Noto Sans Ugaritic\",\"Noto Sans Vai\",\"Noto Sans Wancho\",\"Noto Sans Warang Citi\",\"Noto Sans Yi\",\"Noto Sans Zanabazar\",\"Noto Sans Zanabazar Square\",\"Noto Serif\",\"Noto Serif Ahom\",\"Noto Serif Armenian\",\"Noto Serif Balinese\",\"Noto Serif Bengali\",\"Noto Serif CJK HK\",\"Noto Serif CJK JP\",\"Noto Serif CJK KR\",\"Noto Serif CJK SC\",\"Noto Serif CJK TC\",\"Noto Serif Devanagari\",\"Noto Serif Display\",\"Noto Serif Dogra\",\"Noto Serif Ethiopic\",\"Noto Serif Georgian\",\"Noto Serif Grantha\",\"Noto Serif Gujarati\",\"Noto Serif Gurmukhi\",\"Noto Serif Hebrew\",\"Noto Serif Hmong Nyiakeng\",\"Noto Serif Kannada\",\"Noto Serif Khmer\",\"Noto Serif Khojki\",\"Noto Serif Lao\",\"Noto Serif Malayalam\",\"Noto Serif Myanmar\",\"Noto Serif Sinhala\",\"Noto Serif Tamil\",\"Noto Serif Tamil Slanted\",\"Noto Serif Tangut\",\"Noto Serif Telugu\",\"Noto Serif Thai\",\"Noto Serif Tibetan\",\"Noto Serif Yezidi\",\"Noto Traditional Nushu\",\"OpenSymbol\",\"P052\",\"Standard Symbols PS\",\"Times\",\"Times New Roman\",\"Tinos\",\"URW Bookman\",\"URW Gothic\",\"Ubuntu\",\"Ubuntu Mono\",\"Ubuntu Sans\",\"Ubuntu Sans Mono\",\"Z003\"],\"voices\":[],\"userAgentData.platform\":\"Linux\",\"userAgentData.platformVersion\":\"\",\"userAgentData.bitness\":\"64\",\"userAgentData.model\":\"\",\"userAgentData.uaFullVersion\":\"152.0.7977.42\",\"userAgentData.wow64\":false,\"userAgentData.mobile\":false,\"battery:charging\":true,\"battery:level\":1,\"keyboard.layoutMap\":[\"KeyA=a\",\"KeyB=b\",\"KeyC=c\",\"KeyD=d\",\"KeyE=e\",\"KeyF=f\",\"KeyG=g\",\"KeyH=h\",\"KeyI=i\",\"KeyJ=j\",\"KeyK=k\",\"KeyL=l\",\"KeyM=m\",\"KeyN=n\",\"KeyO=o\",\"KeyP=p\",\"KeyQ=q\",\"KeyR=r\",\"KeyS=s\",\"KeyT=t\",\"KeyU=u\",\"KeyV=v\",\"KeyW=w\",\"KeyX=x\",\"KeyY=y\",\"KeyZ=z\",\"Digit0=0\",\"Digit1=1\",\"Digit2=2\",\"Digit3=3\",\"Digit4=4\",\"Digit5=5\",\"Digit6=6\",\"Digit7=7\",\"Digit8=8\",\"Digit9=9\",\"Backquote=`\",\"Minus=-\",\"Equal==\",\"BracketLeft=[\",\"BracketRight=]\",\"Backslash=\\\\\",\"Semicolon=;\",\"Quote='\",\"Comma=,\",\"Period=.\",\"Slash=/\",\"IntlBackslash=<\"],\"allowAddonNewtab\":false}"
     },
     "headless": true,
     "ignore_default_args": [
@@ -218,7 +218,7 @@
    "warnings": [
     [
      "LeakWarning",
-     "The identity is on another OS than this host, so canvas readback is farbled as Brave does it: per site, stable within a launch. A page that draws the same thing twice and compares can see the farbling. Launch on the identity's OS to draw unfarbled.\nIf this is intentional, pass `i_know_what_im_doing=True`."
+     "`os` lists more systems than this Linux machine's own, and another system leaks with the standard version of Camouwolf, so this launch uses Linux. Camouwolf Pro supports cross-OS emulation: camoubrowser.com\nIf this is intentional, pass `i_know_what_im_doing=True`."
     ],
     [
      "RuntimeWarning",
@@ -333,6 +333,7 @@
    "seed": 7,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "locale": "fr-FR"
    },
    "result": {
@@ -446,6 +447,7 @@
    "seed": 9,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "geoip": "198.51.100.4"
    },
    "result": {
@@ -565,6 +567,7 @@
    "seed": 11,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "geoip": "198.51.100.4",
     "locale": "en-US"
    },
@@ -736,6 +739,7 @@
    "seed": 14,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "screen": {
      "max_width": 1600,
      "max_height": 900
@@ -845,6 +849,7 @@
    "seed": 16,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "screen": {
      "min_width": 1920,
      "max_width": 1920,
@@ -904,6 +909,7 @@
    "seed": 17,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "window": [
      1280,
      720
@@ -1016,6 +1022,7 @@
    "seed": 19,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "headless": false,
     "hasDisplay": true
    },
@@ -1254,6 +1261,7 @@
    "name": "pinned-user-agent",
    "seed": 23,
    "options": {
+    "allow_os_mismatch": true,
     "config": {
      "navigator.userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
     }
@@ -2086,6 +2094,7 @@
    "seed": 25,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "humanize": true
    },
    "result": {
@@ -2254,6 +2263,7 @@
    "seed": 73,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "canvas_noise": false
    },
    "result": {
@@ -2435,6 +2445,7 @@
    "seed": 29,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "pin_cpu_cores": true
    },
    "result": {
@@ -2542,6 +2553,7 @@
    "seed": 31,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "fonts": [
      "Inter",
      "Inter",
@@ -2669,6 +2681,7 @@
    "seed": 33,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "args": [
      "--foo=bar",
      "--disable-features=Translate",
@@ -2835,6 +2848,7 @@
    "seed": 36,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "chrome_version": 140
    },
    "result": {
@@ -2988,6 +3002,7 @@
    "seed": 39,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "headless": null
    },
    "result": {
@@ -3090,6 +3105,7 @@
    "seed": 44,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "addons": [
      "<FIXTURES>/addon"
     ],
@@ -3300,6 +3316,7 @@
    "seed": 43,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "webgl_config": [
      "Google Inc. (AMD)",
      "ANGLE (AMD, AMD Radeon (TM) Graphics (0x000015E7) Direct3D11 vs_5_0 ps_5_0, D3D11)"
@@ -3356,13 +3373,14 @@
    "name": "cpu",
    "seed": 46,
    "options": {
+    "allow_os_mismatch": true,
     "cpu": {
      "arch": "arm"
     }
    },
    "error": {
-    "type": "ValueError",
-    "message": "cpu={'arch': 'arm'}: no Linux identity has an arm CPU"
+    "type": "RestrictiveConstraints",
+    "message": "No device in the data meets these conditions."
    },
    "warnings": [],
    "stdout": []
@@ -3372,6 +3390,7 @@
    "seed": 47,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "cpu": {
      "manufacturer": "amd"
     }
@@ -3427,6 +3446,7 @@
    "name": "preset",
    "seed": 48,
    "options": {
+    "allow_os_mismatch": true,
     "fingerprint_preset": {
      "navigator": {
       "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
@@ -3617,6 +3637,105 @@
    "stdout": []
   },
   {
+   "name": "i-know-another-os",
+   "seed": 74,
+   "options": {
+    "os": "windows",
+    "i_know_what_im_doing": true
+   },
+   "result": {
+    "executable_path": "<BUNDLE>/camouwolf",
+    "args": [
+     "--no-first-run",
+     "--no-default-browser-check",
+     "--disable-background-networking",
+     "--disable-component-update",
+     "--disable-domain-reliability",
+     "--metrics-recording-only",
+     "--disable-breakpad",
+     "--disable-blink-features=AutomationControlled",
+     "--disable-features=HttpsFirstBalancedModeAutoEnable",
+     "--window-size=1920,1032",
+     "--window-position=0,0",
+     "--screen-info={1920x1080 devicePixelRatio=1 colorDepth=24 workAreaBottom=48}"
+    ],
+    "env": {
+     "HOME": "/home/golden",
+     "PATH": "/usr/bin:/bin",
+     "CAMOU_CONFIG_1": "{\"navigator.userAgent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36\",\"navigator.maxTouchPoints\":0,\"navigator.deviceMemory\":32,\"navigator.hardwareConcurrency\":16,\"navigator.platform\":\"Win32\",\"screen.availHeight\":1032,\"screen.availWidth\":1920,\"screen.availTop\":0,\"screen.availLeft\":0,\"screen.colorDepth\":24,\"screen.height\":1080,\"screen.pixelDepth\":24,\"screen.width\":1920,\"window.outerHeight\":1032,\"window.outerWidth\":1920,\"window.screenX\":0,\"window.devicePixelRatio\":1,\"window.screenY\":0,\"webGl:vendor\":\"Google Inc. (NVIDIA)\",\"webGl:renderer\":\"ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)\",\"voices\":[\"Microsoft Adam - Polish (Poland)|pl-PL|Microsoft Adam - Polish (Poland)|1|1\",\"Microsoft Mark - English (United States)|en-US|Microsoft Mark - English (United States)|1|0\",\"Microsoft Zira - English (United States)|en-US|Microsoft Zira - English (United States)|1|0\",\"Microsoft David - English (United States)|en-US|Microsoft David - English (United States)|1|0\",\"Microsoft Paulina - Polish (Poland)|pl-PL|Microsoft Paulina - Polish (Poland)|1|0\"],\"webGl:parameters\":{\"3379\":16384,\"3386\":[32767,32767],\"3408\":4,\"33901\":[1,1024],\"33902\":[1,1],\"34024\":16384,\"34047\":16,\"34076\":16384,\"34921\":16,\"34930\":16,\"35660\":16,\"35661\":32,\"36347\":4095,\"36348\":30,\"36349\":1024},\"webGl2:parameters\":{\"3379\":16384,\"3386\":[32767,32767],\"3408\":4,\"32883\":2048,\"33000\":2147483647,\"33001\":2147483647,\"33901\":[1,1024],\"33902\":[1,1],\"34024\":16384,\"34045\":2,\"34047\":16,\"34076\":16384,\"34852\":8,\"34921\":16,\"34930\":16,\"35071\":2048,\"35076\":-8,\"35077\":7,\"35371\":12,\"35373\":12,\"35374\":24,\"35375\":24,\"35376\":65536,\"35377\":212988,\"35379\":200704,\"35380\":256,\"35657\":4096,\"35658\":16380,\"35659\":120,\"35660\":16,\"35661\":32,\"35968\":4,\"35978\":120,\"35979\":4,\"36063\":8,\"36183\":8,\"36203\":4294967294,\"36347\":4095,\"36348\":30,\"36349\":1024,\"37137\":0,\"37154\":120,\"37157\":120},\"webGl:shaderPrecisionFormats\":{\"35633,36339\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36341\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35632,36339\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36336\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36341\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36338\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35633,36340\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35632,36336\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36338\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36340\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36337\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36337\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23}},\"webGl2:shaderPrecisionFormats\":{\"35633,36339\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36341\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35632,36339\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36336\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36341\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36338\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35633,36340\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35632,36336\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36338\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36340\":{\"rangeMin\":31,\"rangeMax\":30,\"precision\":0},\"35633,36337\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23},\"35632,36337\":{\"rangeMin\":127,\"rangeMax\":127,\"precision\":23}},\"webGl:supportedExtensions\":[\"ANGLE_instanced_arrays\",\"EXT_blend_minmax\",\"EXT_clip_control\",\"EXT_color_buffer_half_float\",\"EXT_depth_clamp\",\"EXT_disjoint_timer_query\",\"EXT_float_blend\",\"EXT_frag_depth\",\"EXT_polygon_offset_clamp\",\"EXT_sRGB\",\"EXT_shader_texture_lod\",\"EXT_texture_compression_bptc\",\"EXT_texture_compression_rgtc\",\"EXT_texture_filter_anisotropic\",\"EXT_texture_mirror_clamp_to_edge\",\"KHR_parallel_shader_compile\",\"OES_element_index_uint\",\"OES_fbo_render_mipmap\",\"OES_standard_derivatives\",\"OES_texture_float\",\"OES_texture_float_linear\",\"OES_texture_half_float\",\"OES_texture_half_float_linear\",\"OES_vertex_array_object\",\"WEBGL_blend_func_extended\",\"WEBGL_color_buffer_float\",\"WEBGL_compressed_texture_s3tc\",\"WEBGL_compressed_texture_s3tc_srgb\",\"WEBGL_debug_renderer_info\",\"WEBGL_debug_shaders\",\"WEBGL_depth_texture\",\"WEBGL_draw_buffers\",\"WEBGL_lose_context\",\"WEBGL_multi_draw\",\"WEBGL_polygon_mode\"],\"webGl2:supportedExtensions\":[\"EXT_clip_control\",\"EXT_color_buffer_float\",\"EXT_color_buffer_half_float\",\"EXT_conservative_depth\",\"EXT_depth_clamp\",\"EXT_disjoint_timer_query_webgl2\",\"EXT_float_blend\",\"EXT_polygon_offset_clamp\",\"EXT_render_snorm\",\"EXT_texture_compression_bptc\",\"EXT_texture_compression_rgtc\",\"EXT_texture_filter_anisotropic\",\"EXT_texture_mirror_clamp_to_edge\",\"EXT_texture_norm16\",\"KHR_parallel_shader_compile\",\"NV_shader_noperspective_interpolation\",\"OES_draw_buffers_indexed\",\"OES_sample_variables\",\"OES_shader_multisample_interpolation\",\"OES_texture_float_linear\",\"OVR_multiview2\",\"WEBGL_blend_func_extended\",\"WEBGL_clip_cull_distance\",\"WEBGL_compressed_texture_s3tc\",\"WEBGL_compressed_texture_s3tc_srgb\",\"WEBGL_debug_renderer_info\",\"WEBGL_debug_shaders\",\"WEBGL_lose_context\",\"WEBGL_multi_draw\",\"WEBGL_polygon_mode\",\"WEBGL_provoking_vertex\",\"WEBGL_shader_pixel_local_storage\",\"WEBGL_stencil_texturing\"],\"webGpu:preferredCanvasFormat\":\"bgra8unorm\",\"webGpu:vendor\":\"nvidia\",\"webGpu:architecture\":\"ampere\",\"webGpu:device\":\"\",\"webGpu:subgroupMinSize\":32,\"webGpu:subgroupMaxSize\":32,\"webGpu:features\":[\"atomic-vec2u-min-max\",\"bgra8unorm-storage\",\"clip-distances\",\"core-features-and-limits\",\"depth-clip-control\",\"depth32float-stencil8\",\"dual-source-blending\",\"float32-blendable\",\"float32-filterable\",\"indirect-first-instance\",\"primitive-index\",\"rg11b10ufloat-renderable\",\"shader-f16\",\"subgroup-size-control\",\"subgroups\",\"texture-component-swizzle\",\"texture-compression-bc\",\"texture-compression-bc-sliced-3d\",\"texture-compression-unaligned\",\"texture-formats-tier1\",\"texture-formats-tier2\",\"timestamp-query\"],\"webGpu:limits\":{\"maxBindGroups\":4,\"maxBufferSize\":2147483648,\"maxImmediateSize\":64,\"maxVertexBuffers\":8,\"maxColorAttachments\":8,\"maxVertexAttributes\":30,\"maxTextureArrayLayers\":2048,\"maxTextureDimension1D\":16384,\"maxTextureDimension2D\":16384,\"maxTextureDimension3D\":2048,\"maxBindingsPerBindGroup\":1000,\"maxComputeWorkgroupSizeX\":1024,\"maxComputeWorkgroupSizeY\":1024,\"maxComputeWorkgroupSizeZ\":64,\"maxSamplersPerShaderStage\":16,\"maxVertexBufferArrayStride\":2048,\"maxStorageBufferBindingSize\":2147483644,\"maxUniformBufferBindingSize\":65536,\"maxInterStageShaderVariables\":28,\"maxBindGroupsPlusVertexBuffers\":24,\"maxComputeWorkgroupStorageSize\":32768,\"maxStorageBuffersInVertexStage\":16,\"maxStorageBuffersPerShaderStage\":16,\"maxStorageTexturesInVertexStage\":8,\"maxUniformBuffersPerShaderStage\":12,\"minStorageBufferOffsetAlignment\":256,\"minUniformBufferOffsetAlignment\":256,\"maxColorAttachmentBytesPerSample\":128,\"maxComputeWorkgroupsPerDimension\":65535,\"maxSampledTexturesPerShaderStage\":48,\"maxStorageBuffersInFragmentStage\":16,\"maxStorageTexturesPerShaderStage\":8,\"maxComputeInvocationsPerWorkgroup\":1024,\"maxStorageTexturesInFragmentStage\":8,\"maxDynamicStorageBuffersPerPipelineLayout\":8,\"maxDynamicUniformBuffersPerPipelineLayout\":10},\"media:platformDecoders\":[\"h264\",\"hevc\",\"vp9\"],\"media:platformEncoders\":[\"aac\"],\"media:rtcEncodeFormats\":[],\"media:rtcDecodeFormats\":[\"H264|level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=64001f\",\"H264|level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=64001f\",\"H265|level-id=180;profile-id=1;tier-flag=0;tx-mode=SRST\",\"H265|level-id=180;profile-id=2;tier-flag=0;tx-mode=SRST\"],\"webauthn:capabilities\":{\"immediateGet\":true,\"extension:prf\":true,\"conditionalGet\":true,\"relatedOrigins\":true,\"extension:appid\":true,\"hybridTransport\":false,\"conditionalCreate\":true,\"extension:cmtgKey\":false,\"extension:payment\":true,\"extension:credBlob\":true,\"extension:credProps\":true,\"extension:largeBlob\":true,\"extension:getCredBlob\":true,\"extension:appidExclude\":true,\"extension:minPinLength\":true,\"signalUnknownCredential\":true,\"signalCurrentUserDetails\":true,\"extension:hmacCreateSecret\":true,\"passkeyPlatformAuthenticator\":true,\"signalAllAcceptedCredentials\":true,\"extension:crossDeviceFallbackUrl\":false,\"userVerifyingPlatformAuthenticator\":true,\"extension:credentialProtectionPolicy\":true,\"extension:enforceCredentialProtectionPolicy\":true},\"mediaDevices:enumerated\":[\"audioinput|||\",\"videoinput|||\",\"audiooutput|||\"],\"fonts\":[\"Agency FB\",\"Algerian\",\"Arial\",\"Arial Black\",\"Arial Narrow\",\"Bahnschrift\",\"Baskerville Old Face\",\"Bauhaus 93\",\"Bell MT\",\"Berlin Sans FB\",\"Bernard MT Condensed\",\"Blackadder ITC\",\"Bodoni MT\",\"Bodoni MT Black\",\"Bodoni MT Condensed\",\"Book Antiqua\",\"Bookman Old Style\",\"Bookshelf Symbol 7\",\"Bradley Hand ITC\",\"Broadway\",\"Brush Script MT\",\"Calibri\",\"Calibri Light\",\"Californian FB\",\"Calisto MT\",\"Cambria\",\"Cambria Math\",\"Candara\",\"Candara Light\",\"Cascadia Code\",\"Cascadia Mono\",\"Castellar\",\"Centaur\",\"Century\",\"Century Gothic\",\"Century Schoolbook\",\"Chiller\",\"Colonna MT\",\"Comic Sans MS\",\"Consolas\",\"Constantia\",\"Cooper Black\",\"Copperplate Gothic Light\",\"Corbel\",\"Corbel Light\",\"Courier New\",\"Curlz MT\",\"Dubai\",\"Ebrima\",\"Edwardian Script ITC\",\"Elephant\",\"Engravers MT\",\"Felix Titling\",\"Footlight MT Light\",\"Forte\",\"Franklin Gothic Book\",\"Franklin Gothic Heavy\",\"Franklin Gothic Medium\",\"Freestyle Script\",\"French Script MT\",\"Gabriola\",\"Gadugi\",\"Garamond\",\"Georgia\",\"Gigi\",\"Gill Sans MT\",\"Gill Sans MT Condensed\",\"Goudy Old Style\",\"Goudy Stout\",\"Haettenschweiler\",\"Harrington\",\"High Tower Text\",\"Impact\",\"Imprint MT Shadow\",\"Informal Roman\",\"Ink Free\",\"Javanese Text\",\"Jokerman\",\"Juice ITC\",\"Kristen ITC\",\"Kunstler Script\",\"Leelawadee\",\"Leelawadee UI\",\"Lucida Bright\",\"Lucida Calligraphy\",\"Lucida Console\",\"Lucida Fax\",\"Lucida Handwriting\",\"Lucida Sans\",\"Lucida Sans Typewriter\",\"Lucida Sans Unicode\",\"MS Gothic\",\"MS Outlook\",\"MS PGothic\",\"MS Reference Sans Serif\",\"MS Reference Specialty\",\"MS UI Gothic\",\"MT Extra\",\"MV Boli\",\"Magneto\",\"Maiandra GD\",\"Malgun Gothic\",\"Marlett\",\"Matura MT Script Capitals\",\"Microsoft Himalaya\",\"Microsoft JhengHei\",\"Microsoft JhengHei Light\",\"Microsoft JhengHei UI\",\"Microsoft JhengHei UI Light\",\"Microsoft New Tai Lue\",\"Microsoft PhagsPa\",\"Microsoft Sans Serif\",\"Microsoft Tai Le\",\"Microsoft Uighur\",\"Microsoft YaHei\",\"Microsoft YaHei Light\",\"Microsoft YaHei UI\",\"Microsoft YaHei UI Light\",\"Microsoft Yi Baiti\",\"MingLiU-ExtB\",\"MingLiU_HKSCS-ExtB\",\"MingLiU_MSCS-ExtB\",\"Mistral\",\"Modern No. 20\",\"Mongolian Baiti\",\"Monotype Corsiva\",\"Myanmar Text\",\"NSimSun\",\"Niagara Engraved\",\"Niagara Solid\",\"Nirmala Text\",\"Nirmala UI\",\"Noto Sans\",\"Old English Text MT\",\"Onyx\",\"PMingLiU-ExtB\",\"Palace Script MT\",\"Palatino Linotype\",\"Parchment\",\"Perpetua\",\"Perpetua Titling MT\",\"Playbill\",\"Poor Richard\",\"Pristina\",\"Ravie\",\"Roboto\",\"Roboto Condensed\",\"Rockwell\",\"Rockwell Condensed\",\"Sans Serif Collection\",\"Segoe Fluent Icons\",\"Segoe MDL2 Assets\",\"Segoe Print\",\"Segoe Script\",\"Segoe UI\",\"Segoe UI Black\",\"Segoe UI Emoji\",\"Segoe UI Historic\",\"Segoe UI Light\",\"Segoe UI Semibold\",\"Segoe UI Symbol\",\"Showcard Gothic\",\"SimSun\",\"SimSun-ExtB\",\"SimSun-ExtG\",\"Sitka Text\",\"Snap ITC\",\"Stencil\",\"Sylfaen\",\"Symbol\",\"Tahoma\",\"Tempus Sans ITC\",\"Times New Roman\",\"Trebuchet MS\",\"Tw Cen MT\",\"Tw Cen MT Condensed\",\"Verdana\",\"Viner Hand ITC\",\"Vivaldi\",\"Vladimir Script\",\"Webdings\",\"Wide Latin\",\"Wingdings\",\"Wingdings 2\",\"Wingdings 3\",\"Yu Gothic\",\"Yu Gothic Light\",\"Yu Gothic Medium\",\"Yu Gothic UI\",\"Yu Gothic UI Light\",\"Yu Gothic UI Semibold\",\"宋体\",\"微軟正黑體\",\"微軟正黑體 Light\",\"微软雅黑\",\"微软雅黑 Light\",\"新宋体\",\"新細明體-ExtB\",\"游ゴシック\",\"游ゴシック Light\",\"游ゴシック Medium\",\"細明體-ExtB\",\"細明體_HKSCS-ExtB\",\"細明體_MSCS-ExtB\",\"맑은 고딕\",\"ＭＳ ゴシック\",\"ＭＳ Ｐゴシック\"],\"userAgentData.platform\":\"Windows\",\"userAgentData.platformVersion\":\"15.0.0\",\"userAgentData.architecture\":\"x86\",\"userAgentData.bitness\":\"64\",\"userAgentData.model\":\"\",\"userAgentData.uaFullVersion\":\"152.0.7977.42\",\"userAgentData.wow64\":false,\"userAgentData.mobile\":false,\"battery:charging\":true,\"battery:level\":1,\"keyboard.layoutMap\":[\"KeyA=a\",\"KeyB=b\",\"KeyC=c\",\"KeyD=d\",\"KeyE=e\",\"KeyF=f\",\"KeyG=g\",\"KeyH=h\",\"KeyI=i\",\"KeyJ=j\",\"KeyK=k\",\"KeyL=l\",\"KeyM=m\",\"KeyN=n\",\"KeyO=o\",\"KeyP=p\",\"KeyQ=q\",\"KeyR=r\",\"KeyS=s\",\"KeyT=t\",\"KeyU=u\",\"KeyV=v\",\"KeyW=w\",\"KeyX=x\",\"KeyY=y\",\"KeyZ=z\",\"Digit0=0\",\"Digit1=1\",\"Digit2=2\",\"Digit3=3\",\"Digit4=4\",\"Digit5=5\",\"Digit6=6\",\"Digit7=7\",\"Digit8=8\",\"Digit9=9\",\"Backquote=`\",\"Minus=-\",\"Equal==\",\"BracketLeft=[\",\"BracketRight=]\",\"Backslash=\\\\\",\"Semicolon=;\",\"Quote='\",\"Comma=,\",\"Period=.\",\"Slash=/\",\"IntlBackslash=\\\\\"],\"systemColors\":{\"accentcolor\":30207,\"accentcolortext\":16777215,\"activetext\":26316,\"buttonface\":15790320,\"canvas\":16777215,\"canvastext\":0,\"field\":16777215,\"graytext\":7171437,\"highlight\":30935,\"highlighttext\":16777215,\"linktext\":26316,\"mark\":16776960,\"selecteditem\":1664978,\"selecteditemtext\":16777215,\"visitedtext\":26316,\"activecaption\":16777215,\"appworkspace\":16777215,\"background\":16777215,\"buttonhighlight\":15790320,\"buttonshadow\":15790320,\"inactivecaption\":16777215,\"inactivecaptiontext\":8421504,\"infobackground\":16777215,\"menu\":16777215,\"scrollbar\":16777215,\"threedface\":15790320,\"window\":16777215,\"windowtext\":0},\"canvas:farblingToken\":\"00112233445566778899aabbccddeeff\",\"allowAddonNewtab\":false}",
+     "CAMOUWOLF_UCRT_MATH": "1"
+    },
+    "headless": true,
+    "ignore_default_args": [
+     "--enable-automation",
+     "--disable-extensions",
+     "--disable-popup-blocking",
+     "--disable-ipc-flooding-protection",
+     "--disable-background-timer-throttling",
+     "--disable-backgrounding-occluded-windows",
+     "--disable-renderer-backgrounding",
+     "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+     "--hide-scrollbars"
+    ]
+   },
+   "warnings": [
+    [
+     "RuntimeWarning",
+     "The default addon UBO is not installed at <CACHE>/addons/UBO, so the browser launches without it. Run `camouwolf fetch` to install it, or list it in exclude_addons to leave it out on purpose."
+    ]
+   ],
+   "stdout": []
+  },
+  {
+   "name": "error-windows",
+   "seed": 75,
+   "options": {
+    "os": "windows"
+   },
+   "error": {
+    "type": "UnsupportedOSSpoof",
+    "message": "Cross-OS emulation (a Windows identity on this Linux machine) is only supported with Camouwolf Pro, as it requires real rendering. It will produce leaks if you use it with the standard version. If you know what you are doing and accept this, set `i_know_what_im_doing=True`, or upgrade to Pro for this feature: camoubrowser.com"
+   },
+   "warnings": [],
+   "stdout": []
+  },
+  {
+   "name": "error-os-list",
+   "seed": 76,
+   "options": {
+    "os": [
+     "windows",
+     "macos"
+    ]
+   },
+   "error": {
+    "type": "UnsupportedOSSpoof",
+    "message": "Cross-OS emulation (a Windows identity on this Linux machine) is only supported with Camouwolf Pro, as it requires real rendering. It will produce leaks if you use it with the standard version. If you know what you are doing and accept this, set `i_know_what_im_doing=True`, or upgrade to Pro for this feature: camoubrowser.com"
+   },
+   "warnings": [],
+   "stdout": []
+  },
+  {
+   "name": "error-user-agent-other-os",
+   "seed": 77,
+   "options": {
+    "config": {
+     "navigator.userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+    }
+   },
+   "error": {
+    "type": "UnsupportedOSSpoof",
+    "message": "Cross-OS emulation (a Windows identity on this Linux machine) is only supported with Camouwolf Pro, as it requires real rendering. It will produce leaks if you use it with the standard version. If you know what you are doing and accept this, set `i_know_what_im_doing=True`, or upgrade to Pro for this feature: camoubrowser.com"
+   },
+   "warnings": [
+    [
+     "LeakWarning",
+     "Manually setting navigator properties is not recommended. Device information is automatically generated within Camouwolf based on the provided `os`.\nIf this is intentional, pass `i_know_what_im_doing=True`."
+    ]
+   ],
+   "stdout": []
+  },
+  {
    "name": "error-macos",
    "seed": 50,
    "options": {
@@ -3624,7 +3743,7 @@
    },
    "error": {
     "type": "UnsupportedOSSpoof",
-    "message": "Camouwolf cannot pass a linux host off as: macos. Supported host -> identity pairs: windows -> windows, linux -> linux, linux -> windows, macos -> macos. Pass allow_os_mismatch=True to override."
+    "message": "Cross-OS emulation (a macOS identity on this Linux machine) requires real rendering, which not even Camouwolf Pro has for this pair. It will produce leaks. Leave `os` out to use Linux, or, if you know what you are doing and accept this, set `i_know_what_im_doing=True`."
    },
    "warnings": [],
    "stdout": []
@@ -3664,7 +3783,7 @@
    },
    "error": {
     "type": "UnsupportedOSSpoof",
-    "message": "Camouwolf cannot pass a windows host off as: linux. Supported host -> identity pairs: windows -> windows, linux -> linux, linux -> windows, macos -> macos. Pass allow_os_mismatch=True to override."
+    "message": "Cross-OS emulation (a Linux identity on this Windows machine) requires real rendering, which not even Camouwolf Pro has for this pair. It will produce leaks. Leave `os` out to use Windows, or, if you know what you are doing and accept this, set `i_know_what_im_doing=True`."
    },
    "warnings": [],
    "stdout": []
@@ -3818,6 +3937,7 @@
    "seed": 64,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "webgl_config": [
      "Google Inc. (AMD)",
      "ANGLE (AMD, AMD Radeon (TM) Graphics (0x000015E7) Direct3D11 vs_5_0 ps_5_0, D3D11)"
@@ -3899,6 +4019,7 @@
    "seed": 68,
    "options": {
     "os": "windows",
+    "allow_os_mismatch": true,
     "config": {
      "navigator.platform": "MacIntel"
     }

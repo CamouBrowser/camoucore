@@ -33,14 +33,6 @@ class IncoherentIdentity(ValueError):
     ...
 
 
-class UnsupportedOSSpoof(ValueError):
-    """
-    Raised when the identity claims an OS this host cannot pass for.
-    """
-
-    ...
-
-
 class ProNotAvailable(ValueError):
     """
     Raised when an option needs Camouwolf Pro, which is not released yet.

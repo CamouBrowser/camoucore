@@ -32,11 +32,6 @@ export class IncoherentIdentity extends ValueError {
 	name = "IncoherentIdentity";
 }
 
-/** Raised when the identity claims an OS this host cannot pass for. */
-export class UnsupportedOSSpoof extends ValueError {
-	name = "UnsupportedOSSpoof";
-}
-
 /** Raised when an option needs Camouwolf Pro, which is not released yet. */
 export class ProNotAvailable extends ValueError {
 	name = "ProNotAvailable";

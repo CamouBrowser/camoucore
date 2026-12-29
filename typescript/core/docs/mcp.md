@@ -49,7 +49,7 @@ the server at a build of your own. Node.js 20 or newer.
 
 | Tool | What it does |
 |---|---|
-| `session_open { os?, visible?, humanize?, passthrough?, profile? }` | Launches one browser with a fresh identity. `visible` opens a window a person can take over; `humanize` defaults to true. `passthrough` launches with this machine's own fingerprint instead, on a launcher that exports `PASSTHROUGH` (camoucat and camouwolf from camoucore 0.9.1). `profile` runs on a copy of [your own profile](#your-own-profile). With `--live-view`, the result has the session's [`live_view`](#live-view) URL. |
+| `session_open { os?, i_know_what_im_doing?, visible?, humanize?, passthrough?, profile? }` | Launches one browser with a fresh identity. `os` defaults to this machine's; a standard build refuses another one, whose fingerprint leaks, unless `i_know_what_im_doing` is true, and a Pro build also renders Windows on Linux. `visible` opens a window a person can take over; `humanize` defaults to true. `passthrough` launches with this machine's own fingerprint instead, on a launcher that exports `PASSTHROUGH` (camoucat and camouwolf from camoucore 0.9.1). `profile` runs on a copy of [your own profile](#your-own-profile). With `--live-view`, the result has the session's [`live_view`](#live-view) URL. |
 | `navigate { session_id, url }` | http and https only. |
 | `snapshot { session_id, ref?, depth?, find? }` | The accessibility tree with refs. Refs last until the page changes URL; a ref whose node the page has redrawn since (a re-render, a list that redraws its options under the pointer) is found again by its role and name, and one that is truly gone is refused at once, asking for a new snapshot. On a large page, read only what you need: `ref` is one element's subtree, `depth` stops that many levels down, and `find` keeps the lines containing its text (ignoring case) under their named ancestors. `find` searches the redacted tree, so it cannot test for a secret. Without `ref`, `frames` lists the page's frames with their boxes in viewport CSS pixels, including frames the tree cannot reach into. |
 | `click`, `hover { session_id, ref }` | |
@@ -120,13 +120,15 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
   field's value, masked or not, so this is what keeps a typed password out of
   the conversation.
 - **Pixels cannot be redacted,** so `screenshot` is refused, and the
-  [live view](#live-view) shows nothing new, while the page holds a secret or a
-  password: a password field with a value, or a secret, or a password the
-  session has seen in one, in another field (where a "show password" button
-  puts it) or in what the page draws as text (its text, a placeholder, an
-  image's alt text), in any frame or open shadow root. Nor while one is going
-  in, by `type_secret`, `fill_saved_login` or a `type` whose text holds one: a
-  field holding part of a value matches none of these. The page is checked
+  [live view](#live-view) shows nothing new, while a secret, or a password the
+  session has seen in a password field, could be read off the page: in another
+  field (where a "show password" button puts it) or in what the page draws as
+  text (its text, a placeholder, an image's alt text), in any frame or open
+  shadow root. Nor while one is going in where it shows, by `type_secret`,
+  `fill_saved_login` or a `type` whose text holds one: a field holding part of a
+  value matches none of these. A password field draws dots, so the live view
+  shows a login as it is filled in; `screenshot`, which the agent reads, is
+  refused while one holds a password. The page is checked
   before and after each capture, and a capture across a navigation or an entry
   is dropped. The check reads the page through Playwright's own queries rather
   than an aria snapshot, since each aria snapshot replaces the refs the agent
@@ -141,11 +143,12 @@ claude mcp add camouwolf -- npx -y camouwolf mcp \
   so by then it opens nothing.
 - The file is refused if anyone but its owner can read it.
 - A value under 4 characters, such as a username `dev`, is typed but not
-  redacted from anything the server returns, and does not block a screenshot,
-  since redacting it would mangle ordinary text ("developer",
+  redacted from anything the server returns, and does not hide the page's
+  pixels, since redacting it would mangle ordinary text ("developer",
   `dev.example.com`). The server notes each one on stderr at start. Keep
-  passwords longer than that. An empty value, or a TOTP seed under 4
-  characters, is refused.
+  passwords longer than that. A password that short, once read from a password
+  field, does hide the pixels while another field holds exactly it. An empty
+  value, or a TOTP seed under 4 characters, is refused.
 
 What this does not cover: the browser's own memory, and anything you paste into
 the chat yourself. A secret you have not configured, or a payment, is still a
@@ -296,15 +299,20 @@ left open says the session is closed.
   reveals nothing new, so it is not sent, and of the checks only the password
   fields are read, so that a password in one that does not show is hidden once
   the page shows it as text. Nothing is added to the page, and the agent's
-  refs are untouched.
+  refs are untouched. A page is shown as it loads, before its fonts have
+  arrived; with `--live-view`, `screenshot` does not wait for them either.
+  A page that does not respond for five seconds, because it crashed or hangs, is
+  said not to be answering; one that only stays the same is not.
 - **The page's URL above them**, as the tools show it, secrets and passwords
   hidden. It changes with the first frame of the new page, not before it.
-- **Nothing new while the page holds a secret or a password** (the rule
-  `screenshot` follows, under [Secrets](#secrets)), or while it is off the
-  [allowed domains](#allowed-domains). A viewer that was watching fades the
-  last frame it showed, which was taken before, and says why; one that arrives
-  meanwhile is told only why, since that frame may show a value the session
-  has since learned is a password. An agent that can read the panel would
+- **Nothing new while a secret or a password could be read off the page**
+  (under [Secrets](#secrets)), or while it is off the
+  [allowed domains](#allowed-domains). A password in its own field is dots, as
+  in any browser, and hides nothing, unless the page turns that field to text
+  while a secret goes in. A viewer that was watching fades the last frame it
+  showed, which was taken before, and says why; one that arrives meanwhile is
+  told only why, since that frame may show a value the session has since
+  learned is a password. An agent that can read the panel would
   otherwise see what `type_secret` hides.
 - **The agent's pointer and its clicks**, where a humanized session's pointer
   is, read about thirty times a second, with a ring where each click lands. It
@@ -312,9 +320,8 @@ left open says the session is closed.
   page. A session with `humanize: false` has no pointer to show.
 - **The checks run in the page's process**, so they take at most a quarter of
   the time: on a page that is slow to read, such as a long article with
-  secrets configured, frames come less often instead.
-- **Gzipped** for a browser that takes it: a frame is a JPEG in base64, and
-  gzip takes the base64 back off.
+  secrets configured, frames come less often instead. One slow look alone, as
+  while a page starts, delays only itself.
 - **It is served on 127.0.0.1, on a port the system picks, under a random
   token.** It answers only the session's page and its `/events` stream; any
   other path, or a `Host` other than `127.0.0.1` or `localhost` on that port,

@@ -5,7 +5,17 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { Secrets, totp, UrlPattern } from "../../src/mcp/secrets.js";
+import { anyOf, Secrets, totp, UrlPattern } from "../../src/mcp/secrets.js";
+
+describe("anyOf", () => {
+	it("holds no quote or >, which would end the pattern in a selector", () => {
+		const value = `say "it's 5>>4\``;
+		const pattern = anyOf([value, "other"]) as RegExp;
+		expect(pattern.source).not.toMatch(/["'`>]/);
+		expect(pattern.test(`We ${value.toUpperCase()} here`)).toBe(true);
+		expect(pattern.test("say its 5>4")).toBe(false);
+	});
+});
 
 describe("UrlPattern", () => {
 	const matches = (pattern: string, url: string) =>
@@ -187,10 +197,11 @@ describe("Secrets", () => {
 		);
 		expect(short.contains("a developer")).toBe(false);
 		expect(short.unredacted()).toEqual(["dev.example.com username"]);
-		// Nothing to find: no text holds a secret, rather than every text.
-		const onlyShort = new Secrets({ "dev.example.com": { username: "dev" } });
-		expect(onlyShort.textPattern()).toBeUndefined();
-		expect(onlyShort.contains("a developer")).toBe(false);
+		// With no longer value beside it, there is nothing to look for: a pattern
+		// made of no values would find itself in every page.
+		const only = new Secrets({ "dev.example.com": { username: "dev" } });
+		expect(only.contains("a developer")).toBe(false);
+		expect(only.textPattern()).toBeUndefined();
 	});
 
 	it("refuses a secret without a domain, an empty one, or a bad seed", () => {

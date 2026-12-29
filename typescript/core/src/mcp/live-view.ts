@@ -7,11 +7,10 @@
  * machine's own host names.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { once } from "node:events";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import zlib from "node:zlib";
 
 /** A JPEG of the page, or why it cannot be shown. */
 export type LiveFrame = { jpeg: Buffer } | { hidden: string };
@@ -27,8 +26,8 @@ export interface Sight {
 	frame?: LiveFrame | undefined;
 }
 
-/** Looks at a session's page. */
-export type Capture = () => Promise<Sight>;
+/** Looks at a session's page. Once `signal` aborts, nobody waits for the look. */
+export type Capture = (signal: AbortSignal) => Promise<Sight>;
 
 /** A point on the page, in the CSS pixels of its frames. */
 export interface Point {
@@ -60,12 +59,26 @@ const POINTER_MS = 33;
  */
 const BUSY_SHARE = 0.25;
 
-/** The longest pause that share asks for: one slow look must not stop the view for long. */
-const PAUSE_MAX_MS = 2000;
+/**
+ * How long a page may answer no look before its viewers are told, and the look
+ * under way is given up: one that has crashed or hangs would otherwise stay
+ * shown as live.
+ */
+const STALL_MS = 5000;
+
+/**
+ * How long a shutdown lets viewers take their last message. Then it cuts off
+ * what would hold it open, on Node 20 and 22 even a connection a browser
+ * opened ahead and never used.
+ */
+const CLOSE_MS = 1000;
 
 interface Watched {
 	source: Source;
-	viewers: Set<Viewer>;
+	/** Each viewer's event stream. */
+	viewers: Set<http.ServerResponse>;
+	/** Those still taking an earlier frame when the last one was shown. */
+	behind: Set<http.ServerResponse>;
 	/** Taking frames, and reading the pointer: each only while anyone watches. */
 	filming: boolean;
 	tracking: boolean;
@@ -83,72 +96,10 @@ interface Watched {
 	pointer?: string | undefined;
 }
 
-/** Whether a request's Accept-Encoding takes gzip, by name or `*`, with q above 0. */
-function takesGzip(request: http.IncomingMessage): boolean {
-	const weights = new Map(
-		(request.headers["accept-encoding"] ?? "").split(",").map((entry) => {
-			const [name = "", ...params] = entry.toLowerCase().split(";");
-			const q = params
-				.map((param) => param.trim())
-				.find((param) => param.startsWith("q="));
-			return [name.trim(), q === undefined ? 1 : Number(q.slice(2))];
-		}),
-	);
-	return (weights.get("gzip") ?? weights.get("*") ?? 0) > 0;
-}
-
-/** One viewer's event stream, gzipped when its browser takes that. */
-class Viewer {
-	private readonly out: Writable;
-	private readonly gzip?: zlib.Gzip;
-	private waiting = false;
-
-	constructor(request: http.IncomingMessage, response: http.ServerResponse) {
-		const gzip = takesGzip(request);
-		response.writeHead(200, {
-			"Content-Type": "text/event-stream",
-			"Cache-Control": "no-store",
-			// The stream is the connection's last response, so a close lets it finish.
-			Connection: "close",
-			...(gzip ? { "Content-Encoding": "gzip" } : {}),
-		});
-		// Connected now, not at the first frame, which a hidden page may not send.
-		response.flushHeaders();
-		if (gzip) {
-			// The fastest level: a frame is a JPEG in base64, whose only slack is the base64.
-			this.gzip = zlib.createGzip({ level: 1 });
-			this.gzip.pipe(response);
-		}
-		this.out = this.gzip ?? response;
-	}
-
-	/** Runs `send` now, or once an earlier message is taken; one waits at a time. */
-	whenReady(send: () => void): void {
-		if (!this.out.writableNeedDrain) send();
-		else if (!this.waiting) {
-			this.waiting = true;
-			this.out.once("drain", () => {
-				this.waiting = false;
-				send();
-			});
-		}
-	}
-
-	send(message: string): void {
-		this.out.write(message);
-		// Each event reaches the viewer as it is sent, not when the buffer fills.
-		this.gzip?.flush();
-	}
-
-	end(message: string): void {
-		this.out.end(message);
-	}
-}
-
 export class LiveView {
 	private readonly sessions = new Map<string, Watched>();
 	private readonly hosts: Set<string>;
-	private readonly page: { plain: string; gzip: Buffer };
+	private readonly page: string;
 
 	private constructor(
 		private readonly server: http.Server,
@@ -158,8 +109,7 @@ export class LiveView {
 		const { port } = server.address() as AddressInfo;
 		// A page that rebinds its own host name to 127.0.0.1 still sends that name.
 		this.hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-		const plain = viewer(title);
-		this.page = { plain, gzip: zlib.gzipSync(plain) };
+		this.page = viewerPage(title);
 	}
 
 	/** Listens on 127.0.0.1, on a port the system picks. */
@@ -189,6 +139,7 @@ export class LiveView {
 		this.sessions.set(id, {
 			source,
 			viewers: new Set(),
+			behind: new Set(),
 			filming: false,
 			tracking: false,
 			ended: false,
@@ -202,7 +153,7 @@ export class LiveView {
 		this.point(watched);
 		if (!watched.pointer) return;
 		for (const viewer of watched.viewers)
-			viewer.send("event: press\ndata:\n\n");
+			viewer.write("event: press\ndata:\n\n");
 	}
 
 	/** Tells every viewer of session `id` it has closed, and stops serving it. */
@@ -216,10 +167,16 @@ export class LiveView {
 		}
 	}
 
-	/** Ends every session's viewers, and closes once their streams have finished. */
+	/** Ends every session's viewers, and stops listening. */
 	async close(): Promise<void> {
 		for (const id of [...this.sessions.keys()]) this.end(id);
-		await new Promise((resolve) => this.server.close(resolve));
+		const closed = new Promise((resolve) => this.server.close(resolve));
+		const cutOff = setTimeout(
+			() => this.server.closeAllConnections(),
+			CLOSE_MS,
+		);
+		await closed;
+		clearTimeout(cutOff);
 	}
 
 	private serve(
@@ -241,7 +198,6 @@ export class LiveView {
 			return;
 		}
 		if (events === undefined) {
-			const gzip = takesGzip(request);
 			response
 				.writeHead(200, {
 					"Content-Type": "text/html; charset=utf-8",
@@ -251,18 +207,34 @@ export class LiveView {
 					"Content-Security-Policy":
 						"default-src 'none'; img-src data:; style-src 'unsafe-inline'; " +
 						"script-src 'unsafe-inline'; connect-src 'self'",
-					...(gzip ? { "Content-Encoding": "gzip" } : {}),
 				})
-				.end(gzip ? this.page.gzip : this.page.plain);
+				.end(this.page);
 			return;
 		}
-		const viewer = new Viewer(request, response);
-		watched.viewers.add(viewer);
-		request.on("close", () => watched.viewers.delete(viewer));
-		if (watched.url !== undefined) viewer.send(urlEvent(watched.url));
-		if (watched.frame) viewer.send(watched.frame);
-		if (watched.hidden) viewer.send(hiddenEvent(watched.hidden));
-		if (watched.pointer) viewer.send(pointerEvent(watched.pointer));
+		// Not compressed: it never leaves this machine, and compressing a frame
+		// takes far longer than sending it.
+		response.writeHead(200, {
+			"Content-Type": "text/event-stream",
+			"Cache-Control": "no-store",
+			// The stream is the connection's last response, so a close lets it finish.
+			Connection: "close",
+		});
+		// Connected now, not at the first frame, which a hidden page may not send.
+		response.flushHeaders();
+		watched.viewers.add(response);
+		response.on("close", () => {
+			watched.viewers.delete(response);
+			watched.behind.delete(response);
+		});
+		// The page may not change again, so no later frame would make up for it.
+		response.on("drain", () => {
+			if (!watched.behind.delete(response) || watched.ended) return;
+			if (watched.frame) response.write(watched.frame);
+		});
+		if (watched.url !== undefined) response.write(urlEvent(watched.url));
+		if (watched.frame) response.write(watched.frame);
+		if (watched.hidden) response.write(hiddenEvent(watched.hidden));
+		if (watched.pointer) response.write(pointerEvent(watched.pointer));
 		if (!watched.filming) void this.film(watched);
 		if (!watched.tracking) void this.track(watched);
 	}
@@ -280,17 +252,48 @@ export class LiveView {
 	/** Takes frames while anyone watches the session and it is still served. */
 	private async film(watched: Watched): Promise<void> {
 		watched.filming = true;
-		const capture = watched.source.start();
+		let capture = watched.source.start();
+		let look = new AbortController();
+		/** Runs from the start of the first look not answered until one is. */
+		let stalled: NodeJS.Timeout | undefined;
+		const giveUp = () => {
+			// It may never end: a read of a tab that hangs, with the agent on another.
+			look.abort();
+			if (watched.ended) return;
+			this.show(watched, { frame: { hidden: "The page is not answering." } });
+			// A new run, whose first frame is sent even if the page looks the same.
+			capture = watched.source.start();
+		};
+		let last = 0;
 		while (this.watching(watched)) {
 			const started = Date.now();
+			stalled ??= setInterval(giveUp, STALL_MS);
+			look = new AbortController();
 			// A capture fails while a navigation replaces the page; the next is of the new one.
-			const sight = await capture().catch(() => undefined);
+			const sight = await Promise.race([
+				capture(look.signal).catch(() => undefined),
+				once(look.signal, "abort").then(() => undefined),
+			]);
 			if (watched.ended) break;
-			if (sight) this.show(watched, sight);
-			const busy = Date.now() - started;
-			const pause = Math.max(FRAME_MS, busy / BUSY_SHARE) - busy;
-			await sleep(Math.min(pause, PAUSE_MAX_MS));
+			let rest = FRAME_MS;
+			// Only an answer says how long a look takes: one the page did not
+			// answer would put off the look that shows it does again.
+			if (sight) {
+				clearInterval(stalled);
+				stalled = undefined;
+				this.show(watched, sight);
+				const busy = Date.now() - started;
+				// By the quicker of the last two: one look alone may have been held up,
+				// by a page that blocked or a browser still starting.
+				rest = Math.max(
+					FRAME_MS - busy,
+					Math.min(busy, last) * (1 / BUSY_SHARE - 1),
+				);
+				last = busy;
+			}
+			await sleep(rest);
 		}
+		clearInterval(stalled);
 		watched.filming = false;
 		// The next run starts afresh: what a viewer then sees comes from it.
 		watched.frame = undefined;
@@ -302,24 +305,23 @@ export class LiveView {
 		if (url !== undefined && url !== watched.url) {
 			watched.url = url;
 			// Small, so never skipped: a viewer that missed it would name the last page.
-			for (const viewer of watched.viewers) viewer.send(urlEvent(url));
+			for (const viewer of watched.viewers) viewer.write(urlEvent(url));
 		}
 		if (frame && "jpeg" in frame) {
 			watched.hidden = undefined;
 			watched.frame = `event: frame\ndata: ${frame.jpeg.toString("base64")}\n\n`;
-			// A viewer still taking an earlier frame gets the newest once it has: a
-			// page that then stays still sends no other.
+			// A viewer still taking an earlier frame skips this one, and gets the
+			// last there is once it has that.
 			for (const viewer of watched.viewers) {
-				viewer.whenReady(() => {
-					if (watched.frame && !watched.ended) viewer.send(watched.frame);
-				});
+				if (viewer.writableNeedDrain) watched.behind.add(viewer);
+				else viewer.write(watched.frame);
 			}
 		} else if (frame && frame.hidden !== watched.hidden) {
 			// Told once, so never skipped: a viewer that missed it would keep the last frame.
 			watched.hidden = frame.hidden;
 			watched.frame = undefined;
 			for (const viewer of watched.viewers) {
-				viewer.send(hiddenEvent(frame.hidden));
+				viewer.write(hiddenEvent(frame.hidden));
 			}
 		}
 	}
@@ -345,7 +347,7 @@ export class LiveView {
 		if (pointer === (watched.pointer ?? "")) return;
 		watched.pointer = pointer;
 		// Small, so never skipped: a viewer that missed the last would show it elsewhere.
-		for (const viewer of watched.viewers) viewer.send(pointerEvent(pointer));
+		for (const viewer of watched.viewers) viewer.write(pointerEvent(pointer));
 	}
 }
 
@@ -365,7 +367,7 @@ function pointerEvent(pointer: string): string {
  * The viewer: the latest frame, fitted to the window at the page's own shape,
  * its URL, the agent's pointer and presses, and the session's state.
  */
-function viewer(title: string): string {
+function viewerPage(title: string): string {
 	return `<!doctype html>
 <html lang="en">
 <head>
@@ -391,18 +393,28 @@ body {
 	background: var(--bg); color: var(--fg);
 	font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-/* The URL in the middle of the header, whatever the state beside it says. */
+/*
+ * The URL in the middle of the header, whatever the state says. The state is
+ * by the title: a client that floats this page draws its own button over the
+ * right-hand corner.
+ */
 header {
 	display: grid; grid-template-columns: 1fr minmax(0, max-content) 1fr; align-items: center; gap: 12px;
 	flex: none; height: 36px; padding: 0 12px; border-bottom: 1px solid var(--line);
 }
-.title { font-weight: 600; white-space: nowrap; }
+.name { display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+.title { margin-right: 6px; color: var(--fg); font-weight: 600; }
 #url {
 	grid-column: 2; max-width: 720px;
 	padding: 2px 10px; border-radius: 6px; background: var(--field); color: var(--muted);
 	overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.state { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
+/* In a narrow panel the URL has the title's room: the tab names the page already. */
+@media (max-width: 480px) {
+	header { grid-template-columns: auto minmax(0, 1fr); }
+	.title { display: none; }
+	#url { justify-self: start; max-width: 100%; }
+}
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 body[data-state=live] .dot { background: var(--live); }
 body[data-state=hidden] .dot { background: var(--hidden); }
@@ -444,9 +456,8 @@ body[data-state=waiting] #pointer, body[data-state=closed] #pointer { visibility
 </head>
 <body data-state="waiting">
 <header>
-<span class="title">${title} live view</span>
+<div class="name"><span class="title">${title} live view</span><span class="dot"></span><span id="state">Connecting</span></div>
 <span id="url" hidden></span>
-<span class="state"><span class="dot"></span><span id="state">Connecting</span></span>
 </header>
 <main>
 <div class="screen">
@@ -492,7 +503,7 @@ events.addEventListener("frame", (event) => {
 	image.src = "data:image/jpeg;base64," + event.data;
 	show("live", "Live");
 });
-events.addEventListener("hidden", (event) => show("hidden", "Hidden", event.data));
+events.addEventListener("hidden", (event) => show("hidden", "Paused", event.data));
 events.addEventListener("pointer", (event) => {
 	at = event.data ? event.data.split(" ").map(Number) : null;
 	place();
@@ -506,14 +517,15 @@ events.addEventListener("press", () => {
 	ring.addEventListener("animationend", () => ring.remove());
 	pointer.before(ring);
 });
-events.addEventListener("closed", () => {
+function closed() {
 	events.close();
 	show("closed", "Closed", "The session is closed.");
-});
+}
+events.addEventListener("closed", closed);
 events.addEventListener("error", () => {
-	if (events.readyState !== EventSource.CLOSED) {
-		show("waiting", "Reconnecting", "The server is not answering.");
-	}
+	// Refused, not cut off: the session ended while this page was reconnecting.
+	if (events.readyState === EventSource.CLOSED) closed();
+	else show("waiting", "Reconnecting", "The server is not answering.");
 });
 </script>
 </body>

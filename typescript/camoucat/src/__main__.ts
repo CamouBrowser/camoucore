@@ -10,7 +10,11 @@ import { type Command, Option } from "commander";
 import { rprint } from "../../core/src/download.js";
 import { BrowserUpdate, Cli, fail } from "../../core/src/launcher/cli.js";
 import { LIBRARY_VERSION } from "./__version__.js";
-import { loadConfig, saveConfig } from "./multiversion.js";
+import {
+	type InstalledVersion,
+	loadConfig,
+	saveConfig,
+} from "./multiversion.js";
 import { buildFile, CamoucatFetcher, launchPath, PKGMAN } from "./pkgman.js";
 import type { ProBuild } from "./pro.js";
 import { PRODUCT } from "./product.js";
@@ -50,15 +54,19 @@ async function fetchPro(version?: string): Promise<void> {
 	const pro = await import("./pro.js");
 	pro.requireKey(`\`${PRODUCT.name} fetch pro\``);
 	const { fetchRelease } = await import("./pro-update.js");
+	let installed: InstalledVersion;
 	try {
-		await fetchRelease(version ?? null, await activeProBuild());
+		installed = await fetchRelease(version ?? null, await activeProBuild());
 	} catch (e) {
 		fail(e instanceof Error ? e.message : String(e));
 	}
 	const config = loadConfig();
 	delete config.pinned_sha;
 	delete config.pinned;
+	// In one save: until the channel is chosen, a published launcher's pin decides
+	// what launches, and setActive() writes nothing.
 	config.channel = PRO_CHANNEL;
+	config.active_version = installed.relativePath;
 	if (version) config.pinned = version;
 	saveConfig(config);
 }

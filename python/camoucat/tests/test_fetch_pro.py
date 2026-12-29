@@ -362,6 +362,34 @@ def test_fetch_follows_the_pro_channel_once_it_is_chosen(api, gate, monkeypatch)
     assert installed()[SECOND].is_active
 
 
+PAIRED = "browsers/official/159.0-beta.52"
+
+
+@pytest.mark.parametrize("paired_installed", [False, True], ids=["nothing installed", "the paired build active"])
+def test_a_published_launcher_launches_the_pro_release_it_fetched(gate, monkeypatch, paired_installed):
+    # A published launcher is stamped with the public build it pairs with, which it
+    # launches until the user chooses another. `fetch pro` is that choice.
+    monkeypatch.setenv(pro.KEY_ENV, KEY)
+    pin = {"tag": "v159.0-beta.52", "repo": "daijro/camoucat", "repo_name": "Official",
+           "version": "159.0", "build": "beta.52"}
+    pkgman.PKGMAN.pins.own_file.write_text(json.dumps(pin))
+    paired = pkgman.PKGMAN.install_dir / PAIRED
+    if paired_installed:
+        paired.mkdir(parents=True)
+        (paired / "version.json").write_text(json.dumps({"version": "159.0", "build": "beta.52"}))
+        multiversion.save_config({"active_version": PAIRED})
+        assert multiversion.get_active_path() == paired
+    gate.publish(FIRST)
+
+    result = fetch()
+
+    assert result.exit_code == 0, result.output
+    build = installed()[FIRST]
+    assert build.is_active
+    assert multiversion.get_active_path() == build.path
+    assert cli._active_executable() == str(build.path / "camoufox-bin")
+
+
 def test_a_release_numbered_after_a_plus_is_installed_by_name(api, gate, monkeypatch):  # noqa: F811
     monkeypatch.setenv(pro.KEY_ENV, KEY)
     numbered = "152.0.4-beta.31+pro.3"

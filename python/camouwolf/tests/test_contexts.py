@@ -378,7 +378,7 @@ def test_headless_virtual_display_is_the_claimed_screen_at_its_ratio(launch_kwar
     identity's screen is not cut down to fit a fixed-size display."""
     monkeypatch.delenv('CAMOUWOLF_VIRTUAL_DISPLAY_SIZE', raising=False)
     playwright = FakePlaywright()
-    launch_kwargs.update(headless='virtual', os='windows')
+    launch_kwargs.update(headless='virtual', os='windows', allow_os_mismatch=True)
     sync_api.NewBrowser(playwright, **launch_kwargs)
 
     config = utils.launch_config(playwright.chromium.launched[0])

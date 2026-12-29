@@ -10,6 +10,7 @@ does this display render on hardware, or on SwiftShader?
 
 import json
 import sys
+import threading
 from functools import lru_cache
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -25,6 +26,8 @@ from .product import PRODUCT
 # What the launcher adds to the environment, which the probe leaves out: it
 # reads the device, not an identity's claim about it.
 _LAUNCHER_ENV = ('CAMOU_', 'CAMOUWOLF_UCRT_MATH', 'FONTCONFIG_FILE')
+
+_ONE_PROBE = threading.Lock()
 
 _READ_GPU = """() => {
   const gl = document.createElement('canvas').getContext('webgl');
@@ -44,12 +47,15 @@ def host_gpu(
     and a real display can each render on a different device, and so can a
     launch with gpudisplay.GPU_SWITCHES. The strings are ANGLE's.
     """
-    return _host_gpu(
-        str(executable_path),
-        bool(headless),
-        tuple(sorted((k, str(v)) for k, v in env.items() if not k.startswith(_LAUNCHER_ENV))),
-        tuple(args),
-    )
+    # lru_cache does not hold back a second caller while the first still computes: browsers opened
+    # at the same time would each start a probe, and slow one another down past its time limit.
+    with _ONE_PROBE:
+        return _host_gpu(
+            str(executable_path),
+            bool(headless),
+            tuple(sorted((k, str(v)) for k, v in env.items() if not k.startswith(_LAUNCHER_ENV))),
+            tuple(args),
+        )
 
 
 @lru_cache(maxsize=None)

@@ -144,7 +144,14 @@ describe.skipIf(!MODEL.ok)(
 					expect({
 						type: pythonType(error),
 						message: portable(error.message),
-					}).toEqual(golden.error);
+					}).toEqual({
+						...golden.error,
+						// Only this refusal tells the caller which option accepts it.
+						message:
+							golden.error.type === "UnsupportedOSSpoof"
+								? jsOptionSyntax(golden.error.message)
+								: golden.error.message,
+					});
 					return;
 				}
 				if (run.error) throw run.error;

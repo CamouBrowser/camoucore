@@ -369,6 +369,7 @@ describe("test_launch_environment: prefs", () => {
 			opts: Record<string, any>,
 		) {
 			let sent: Record<string, any> = {};
+			deps.hostOsKey = () => "win"; // the user agent's own
 			deps.getGeolocation = async (ip: string) => {
 				if (!(ip in PLACES)) {
 					throw new UnknownIPLocation(ip);
@@ -1850,7 +1851,7 @@ describe.skipIf(!MODEL.ok)(
 		it("instantAnimations warns that it is detectable", async () => {
 			const { warned } = await launchWarning(
 				{
-					os: "windows",
+					os: "linux",
 					executable_path: BUNDLE_EXE,
 					config: { instantAnimations: true },
 					i_know_what_im_doing: false,
@@ -1870,7 +1871,7 @@ describe.skipIf(!MODEL.ok)(
 			it(`a ${server} proxy ${warns ? "warns" : "does not warn"} that it carries no UDP`, async () => {
 				const { warned } = await launchWarning(
 					{
-						os: "windows",
+						os: "linux",
 						executable_path: BUNDLE_EXE,
 						geoip: false,
 						proxy: { server },
@@ -1886,7 +1887,7 @@ describe.skipIf(!MODEL.ok)(
 		it("is_mobile warns that Camoucat is desktop-only", async () => {
 			const { warned } = await launchWarning(
 				{
-					os: "windows",
+					os: "linux",
 					executable_path: BUNDLE_EXE,
 					is_mobile: true,
 					i_know_what_im_doing: false,

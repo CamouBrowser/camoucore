@@ -28,6 +28,12 @@ import {
 	validIPv4,
 } from "../../core/src/ip.js";
 import {
+	isProBuild,
+	proRenders,
+	refuseOtherOs,
+	standardIdentityOs,
+} from "../../core/src/launcher/identity_os.js";
+import {
 	chunkCodePoints,
 	configJson,
 	type GpuDisplayOptions,
@@ -62,7 +68,6 @@ import {
 	RuntimeError,
 	UnknownIPLocation,
 	UnknownProperty,
-	UnsupportedOSSpoof,
 	ValueError,
 } from "./exceptions.js";
 import {
@@ -122,7 +127,7 @@ import {
 	PLAYWRIGHT_HEADLESS_ARGS,
 	SOFTWARE_WEBGL_SWITCH,
 } from "./switches.js";
-import { LeakWarning, loadWarnings, warn } from "./warnings.js";
+import { LeakWarning, loadWarnings, warn, warningText } from "./warnings.js";
 import { chromeGpus, readoutNames, usableGpu } from "./webgl.js";
 
 export {
@@ -146,19 +151,6 @@ export const SYSTEM_COLORS: Readonly<Record<string, Record<string, number>>> =
 	loadDataFile<Record<string, Record<string, number>>>(
 		"data/system-colors.json",
 	);
-
-/**
- * What this host can pass for. A Linux build can render as Windows (the
- * bundled Windows fonts, the UCRT math replica, patches 0019 and 0022);
- * nothing makes a Linux or Windows host render as macOS, or a Windows or macOS
- * host as Linux.
- */
-export const ALLOWED_OS_TARGETS: Readonly<Record<TargetOS, readonly OsName[]>> =
-	{
-		win: ["windows"],
-		lin: ["linux", "windows"],
-		mac: ["macos"],
-	};
 
 /**
  * How many fingerprints to draw before giving up on one whose GPU the identity
@@ -586,22 +578,20 @@ export function checkValidOs(osValue: ListOrString): void {
 	}
 }
 
-/** Refuse an identity on an OS this host cannot pass for. */
+/** Refuse an identity on an OS the browser at `browserBinary` does not render here. */
 export function checkOsPolicy(
 	names: readonly string[],
-	allowOsMismatch?: boolean | null,
+	allowOsMismatch: boolean | null | undefined,
+	browserBinary: string,
 ): void {
 	if (allowOsMismatch) return;
-	const host = utilsDeps.osName();
-	const allowed: readonly string[] = ALLOWED_OS_TARGETS[host];
-	const bad = names.filter((name) => !allowed.includes(name));
-	if (bad.length) {
-		throw new UnsupportedOSSpoof(
-			`Camouwolf cannot pass a ${OS_NAMES[host]} host off as: ${bad.join(", ")}. ` +
-				"Supported host -> identity pairs: windows -> windows, linux -> linux, " +
-				"linux -> windows, macos -> macos. Pass allow_os_mismatch=True to override.",
-		);
-	}
+	const host = OS_NAMES[utilsDeps.osName()];
+	const rendered = isProBuild(browserBinary) ? proRenders(host) : [host];
+	refuseOtherOs(
+		names.filter((name) => !rendered.includes(name)),
+		host,
+		warningText,
+	);
 }
 
 /** dict.setdefault() */
@@ -2069,9 +2059,11 @@ export interface LaunchOptions {
 	 * key throws UnknownProperty (see data/properties.json). */
 	config?: Record<string, any>;
 	/** Operating system of the identity: "windows", "macos", "linux", or a list
-	 * to choose from. Defaults to this host's own. A Linux host can also pass for
-	 * Windows (`rendering: "spoofed"`); any other OS throws UnsupportedOSSpoof
-	 * unless `allow_os_mismatch` is true. */
+	 * to choose from. Defaults to this machine's own OS; a Pro build on Linux
+	 * also draws Windows. Another OS needs Camouwolf Pro, which renders it: a
+	 * standard build throws UnsupportedOSSpoof unless `i_know_what_im_doing`
+	 * (or `allow_os_mismatch`) is true, and takes this machine's OS from a
+	 * list that names it. */
 	os?: string | string[];
 	/** Whether to block all images. */
 	block_images?: boolean;
@@ -2490,7 +2482,7 @@ export async function drawIdentity(
 	if (!("voices" in config)) config.voices = [];
 
 	const targetOs = getTargetOs(config);
-	checkOsPolicy([OS_NAMES[targetOs]], allow_os_mismatch);
+	checkOsPolicy([OS_NAMES[targetOs]], allow_os_mismatch, browserBinary);
 
 	setDefault(
 		config,
@@ -2885,31 +2877,49 @@ async function buildLaunchOptions({
 			osOption = preset.os;
 			webgl_config = preset.webglConfig;
 		}
-		const hostOs = OS_NAMES[utilsDeps.osName()];
-		if (!pyTruthy(osOption)) {
-			if (pyTruthy(webgl_config)) {
-				throw new ValueError("OS must be set when using webgl_config");
-			}
-			osOption = hostOs;
+		const host = OS_NAMES[utilsDeps.osName()];
+		// Accepting the leaks of an OS the browser does not render is one
+		// choice, under either name.
+		allow_os_mismatch ||= i_know_what_im_doing;
+		if (pyTruthy(osOption)) {
+			checkValidOs(osOption as ListOrString);
+		} else if (pyTruthy(webgl_config) && (cpu === undefined || cpu === null)) {
+			throw new ValueError("OS must be set when using webgl_config");
 		}
 		if (rendering === "host") {
 			const asked = [osOption].flat();
-			if (asked.length !== 1 || asked[0] !== hostOs) {
+			if (pyTruthy(osOption) && (asked.length !== 1 || asked[0] !== host)) {
 				throw new ValueError(
-					`rendering='host' needs an identity on this host's OS, ${hostOs}; got os=${pyRepr(osOption)}`,
+					`rendering='host' needs an identity on this host's OS, ${host}; got os=${pyRepr(osOption)}`,
 				);
 			}
+			osOption = host;
 		} else if (rendering === "spoofed") {
 			LeakWarning.warn(loadWarnings().spoofed_gpu, i_know_what_im_doing);
 		}
+		const osAsked = pyTruthy(osOption);
 		if (cpu !== undefined && cpu !== null) {
-			osOption = osesForCpu(cpu, osOption as ListOrString);
+			osOption = osesForCpu(
+				cpu,
+				osAsked ? (osOption as ListOrString) : proRenders(host),
+			);
 		}
-		checkValidOs(osOption as ListOrString);
-		checkOsPolicy(
-			typeof osOption === "string" ? [osOption] : [...(osOption as string[])],
-			allow_os_mismatch,
-		);
+		if (isProBuild(browserBinary)) {
+			if (!pyTruthy(osOption)) osOption = proRenders(host);
+			checkOsPolicy(
+				typeof osOption === "string" ? [osOption] : [...(osOption as string[])],
+				allow_os_mismatch,
+				browserBinary,
+			);
+		} else {
+			osOption = standardIdentityOs(
+				osOption,
+				host,
+				warningText,
+				allow_os_mismatch,
+				osAsked,
+			);
+		}
 
 		// The identity has to match the Chromium that actually runs.
 		let fullVersion = resolveVersion(browserBinary);

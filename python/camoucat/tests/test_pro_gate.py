@@ -49,13 +49,13 @@ def test_each_pro_option_without_a_key_names_itself_and_the_waitlist(api, build,
 
 
 def test_no_managed_proxy_asks_for_nothing(api, build, monkeypatch):  # noqa: F811
-    launch(build, monkeypatch, managed=False)
+    launch(build, monkeypatch, managed=False, i_know_what_im_doing=True)
     assert api.requests == []
 
 
 def test_rendering_on_this_machines_gpu_needs_no_key(api, build, monkeypatch):  # noqa: F811
     monkeypatch.setattr(pro, "resolve_key", lambda *_: pytest.fail("farm_gpu=False read a key"))
-    options = launch(build, monkeypatch, farm_gpu=False)
+    options = launch(build, monkeypatch, farm_gpu=False, i_know_what_im_doing=True)
     assert pro.RENDER_LOCAL_PREF not in options["firefox_user_prefs"]
     assert api.requests == []
 
@@ -72,7 +72,7 @@ def test_the_gate_reads_no_key_for_a_launch_that_asks_for_nothing_pro(api, build
 
     monkeypatch.setattr(pro, "_stored_key", refuse)
     monkeypatch.setattr(pro, "_stored_path", refuse)
-    launch(build, monkeypatch)
+    launch(build, monkeypatch, i_know_what_im_doing=True)
     assert api.requests == []
 
 

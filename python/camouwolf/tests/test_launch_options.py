@@ -17,7 +17,6 @@ from camoucore.camouwolf.exceptions import (
     ProNotAvailable,
     UnknownIPLocation,
     UnknownProperty,
-    UnsupportedOSSpoof,
 )
 from camoucore.camouwolf.fingerprints import Screen, chrome_viewport_width, chrome_window_reports
 from camoucore.camouwolf.webgl import chrome_gpus
@@ -77,32 +76,13 @@ def test_the_identity_is_chrome_on_the_asked_os_at_the_binarys_version(options, 
     assert webgl.usable_gpu({'vendor': config['webGl:vendor'], 'renderer': config['webGl:renderer']}, os_name)
 
 
-def test_the_default_os_is_the_hosts_own(options):
-    assert {utils.launch_os(options()) for _ in range(12)} == {'linux'}
-    # allow_os_mismatch permits another OS; it does not ask for one.
-    assert {utils.launch_os(options(allow_os_mismatch=True)) for _ in range(6)} == {'linux'}
-
-
 def test_the_default_os_is_a_setting(options, monkeypatch, tmp_path):
-    seen = {utils.launch_os(options(os=['linux', 'windows'])) for _ in range(24)}
-    assert seen == {'linux', 'windows'}
+    assert {utils.launch_os(options()) for _ in range(12)} == {'linux'}
     own = tmp_path / 'defaults.json'
-    own.write_text('{"os": "windows"}')
+    own.write_text('{"os": "windows", "allow_os_mismatch": true}')
     monkeypatch.setattr('camoucore.settings.user_defaults_path', lambda product: own)
     assert utils.launch_os(options()) == 'windows'
     assert utils.launch_os(options(os='linux')) == 'linux'
-
-
-def test_macos_from_linux_is_refused_unless_overridden(options):
-    with pytest.raises(UnsupportedOSSpoof, match='macos'):
-        options(os='macos')
-    assert utils.launch_os(options(os='macos', allow_os_mismatch=True)) == 'macos'
-
-
-def test_a_windows_host_passes_for_windows_only(options, monkeypatch):
-    monkeypatch.setattr(utils, 'OS_NAME', 'win')
-    with pytest.raises(UnsupportedOSSpoof):
-        options(os='linux')
 
 
 def test_an_invalid_os_is_refused(options):

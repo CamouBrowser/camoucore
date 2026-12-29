@@ -30,7 +30,6 @@ from .exceptions import (
     NonChromeFingerprint,
     ProNotAvailable,
     UnknownProperty,
-    UnsupportedOSSpoof,
 )
 from .fingerprints import (
     DEFAULT_MEDIA_DEVICES,
@@ -64,6 +63,7 @@ from camoucore.locales import handle_locales
 from camoucore.passthrough import IDENTITY_OPTIONS, check_passthrough, warn_passthrough
 from camoucore.settings import apply_defaults, load_defaults
 from camoucore.telemetry import Telemetry, telemetry_enabled
+from camoucore.launcher.identity_os import is_pro_build, pro_renders, refuse_other_os, standard_identity_os
 from camoucore.launcher.utils import (  # noqa: F401 -- part of this module's API
     STOCK_MEDIA_DEFAULTS,
     ListOrString,
@@ -107,15 +107,6 @@ SYSTEM_COLORS: Dict[str, Dict[str, int]] = json.loads((LOCAL_DATA / 'data' / 'sy
 CHROME_LANGUAGES: Dict[str, Any] = json.loads((LOCAL_DATA / 'data' / 'chrome-languages.json').read_bytes())
 # The documented launch defaults; the repository root holds the same file.
 DEFAULTS_FILE: Path = LOCAL_DATA / 'camouwolf.defaults.json'
-
-# What this host can pass for. A Linux build can render as Windows (the bundled
-# Windows fonts, the UCRT math replica, patches 0019 and 0022); nothing makes a
-# Linux or Windows host render as macOS, or a Windows or macOS host as Linux.
-ALLOWED_OS_TARGETS: Dict[str, Tuple[str, ...]] = {
-    'win': ('windows',),
-    'lin': ('linux', 'windows'),
-    'mac': ('macos',),
-}
 
 # How many fingerprints to draw before giving up on one whose GPU the identity
 # can claim. fpgen's GPU condition already excludes software renderers, so a
@@ -376,18 +367,13 @@ def check_valid_os(os: ListOrString) -> None:
         raise InvalidOS(f"Camouwolf does not support the OS: '{os}'")
 
 
-def check_os_policy(names: List[str], allow_os_mismatch: Optional[bool]) -> None:
-    """Refuse an identity on an OS this host cannot pass for."""
+def check_os_policy(names: List[str], allow_os_mismatch: Optional[bool], browser_binary: Union[str, Path]) -> None:
+    """Refuse an identity on an OS the browser at `browser_binary` does not render here."""
     if allow_os_mismatch:
         return
-    allowed = ALLOWED_OS_TARGETS[OS_NAME]
-    bad = [name for name in names if name not in allowed]
-    if bad:
-        raise UnsupportedOSSpoof(
-            f"Camouwolf cannot pass a {OS_NAMES[OS_NAME]} host off as: {', '.join(bad)}. "
-            'Supported host -> identity pairs: windows -> windows, linux -> linux, '
-            'linux -> windows, macos -> macos. Pass allow_os_mismatch=True to override.'
-        )
+    host = OS_NAMES[OS_NAME]
+    rendered = pro_renders(host) if is_pro_build(browser_binary) else [host]
+    refuse_other_os([name for name in names if name not in rendered], host, WARNINGS_DATA)
 
 
 def check_rendering(rendering: Optional[str], passthrough: bool, names_hardware: Dict[str, Any]) -> None:
@@ -1542,7 +1528,7 @@ def draw_identity(
     config.setdefault('voices', [])
 
     target_os = get_target_os(config)
-    check_os_policy([OS_NAMES[target_os]], allow_os_mismatch)
+    check_os_policy([OS_NAMES[target_os]], allow_os_mismatch, browser_binary)
 
     config.setdefault(
         'navigator.userAgent',
@@ -1724,9 +1710,11 @@ def launch_options(
             unknown key raises UnknownProperty (see data/properties.json).
         os (Optional[ListOrString]):
             Operating system of the identity: "windows", "macos", "linux", or a
-            list to choose from. Defaults to this host's own. A Linux host can
-            also pass for Windows (with `rendering='spoofed'`); any other OS
-            raises UnsupportedOSSpoof unless `allow_os_mismatch=True`.
+            list to choose from. Defaults to this machine's own OS; a Pro build on
+            Linux also draws Windows. Another OS needs Camouwolf Pro, which renders
+            it: a standard build raises UnsupportedOSSpoof unless
+            `i_know_what_im_doing=True`, and takes this machine's OS from a list
+            that names it.
         block_images (Optional[bool]):
             Whether to block all images.
         block_webrtc (Optional[bool]):
@@ -1874,6 +1862,7 @@ def launch_options(
             Allow an identity on an OS this host cannot pass for.
         i_know_what_im_doing (Optional[bool]):
             Silence warnings, and drop conflicting switches instead of refusing them.
+            Also accepts what allow_os_mismatch does.
         passthrough (Optional[bool]):
             Launch with this machine's own fingerprint: no identity is drawn and
             no identity config, font set, timezone, window size or language is
@@ -1990,19 +1979,27 @@ def launch_options(
                 raise ValueError('fingerprint_preset names the OS and GPU; it cannot be combined with os, '
                                  'webgl_config or fingerprint')
             os, webgl_config = preset.os, preset.webgl_config
-        if not os:
-            if webgl_config:
-                raise ValueError('OS must be set when using webgl_config')
-            os = OS_NAMES[OS_NAME]
+        host, pro_build = OS_NAMES[OS_NAME], is_pro_build(browser_binary)
+        # Accepting the leaks of an OS the browser does not render is one choice, under either name.
+        allow_os_mismatch = allow_os_mismatch or i_know_what_im_doing
+        if os:
+            check_valid_os(os)
+        elif webgl_config and cpu is None:
+            raise ValueError('OS must be set when using webgl_config')
         if rendering == 'host':
-            if os not in (OS_NAMES[OS_NAME], [OS_NAMES[OS_NAME]]):
-                raise ValueError(f"rendering='host' needs an identity on this host's OS, {OS_NAMES[OS_NAME]}; got os={os!r}")
+            if os and os not in (host, [host]):
+                raise ValueError(f"rendering='host' needs an identity on this host's OS, {host}; got os={os!r}")
+            os = host
         elif rendering == 'spoofed':
             LeakWarning.warn(WARNINGS_DATA['spoofed_gpu'], i_know_what_im_doing)
+        os_asked = bool(os)
         if cpu is not None:
-            os = oses_for_cpu(cpu, os)
-        check_valid_os(os)
-        check_os_policy([os] if isinstance(os, str) else list(os), allow_os_mismatch)
+            os = oses_for_cpu(cpu, os or pro_renders(host))
+        if pro_build:
+            os = os or pro_renders(host)
+            check_os_policy([os] if isinstance(os, str) else list(os), allow_os_mismatch, browser_binary)
+        else:
+            os = standard_identity_os(os, host, WARNINGS_DATA, allow_os_mismatch, asked=os_asked)
 
         # The identity has to match the Chromium that actually runs.
         full_version = resolve_version(browser_binary)

@@ -264,20 +264,25 @@ S = {}
 
 def scenario(name, _special=None, **kwargs):
     assert name not in S, name
-    S[name] = {'kwargs': {**BASE, **kwargs}, 'special': _special or {}}
+    special = dict(_special or {})
+    # Another OS is refused unless accepted, which also silences the warnings compared
+    # here, so an identity runs on a host of its own OS unless a scenario names the host.
+    if 'host' not in special and not kwargs.get('i_know_what_im_doing') and kwargs.get('os') in ('windows', 'macos'):
+        special['host'] = kwargs['os'][:3]
+    S[name] = {'kwargs': {**BASE, **kwargs}, 'special': special}
 
 
 # fpgen fingerprints, one per target OS
 for _os in ('linux', 'windows', 'macos'):
     scenario(f'fpgen_{_os}', fingerprint=FP[_os], os=_os)
 scenario('fpgen_linux_ikwid', fingerprint=FP['linux'], os='linux', i_know_what_im_doing=True)
-scenario('fpgen_no_os', fingerprint=FP['windows'])
-scenario('fpgen_os_list', fingerprint=FP['macos'], os=['macos', 'windows'])
+scenario('fpgen_no_os', {'host': 'win'}, fingerprint=FP['windows'])
+scenario('fpgen_os_list', {'host': 'mac'}, fingerprint=FP['macos'], os=['macos', 'windows'])
 
 # presets
 for _os in ('windows', 'macos', 'linux'):
-    scenario(f'preset_{_os}', fingerprint_preset=PR[_os])
-scenario('preset_windows_unknown_gpu', fingerprint_preset=PR['windows_unknown_gpu'])
+    scenario(f'preset_{_os}', {'host': _os[:3]}, fingerprint_preset=PR[_os])
+scenario('preset_windows_unknown_gpu', {'host': 'win'}, fingerprint_preset=PR['windows_unknown_gpu'])
 scenario('preset_random', {'random_preset': 'macos'}, fingerprint_preset=True, os='macos')
 
 # generation path (generate_fingerprint patched to a fixed fingerprint)
@@ -357,7 +362,7 @@ scenario('webgl_config_unknown', fingerprint=FP['linux'], os='linux', webgl_conf
 scenario('cpu_amd_windows', fingerprint=FP['windows'], os='windows', cpu={'manufacturer': 'amd'})
 scenario('cpu_intel_mac', fingerprint=FP['macos'], os='macos', cpu={'arch': 'x86', 'manufacturer': 'intel'})
 scenario('cpu_apple_mac', fingerprint=FP['macos'], os='macos', cpu={'manufacturer': 'apple'})
-scenario('cpu_arm_no_os', {'generate': 'macos'}, cpu={'arch': 'arm'})
+scenario('cpu_arm_no_os', {'generate': 'macos', 'host': 'mac'}, cpu={'arch': 'arm'})
 scenario('cpu_x86_os_list', fingerprint=FP['linux'], os=['macos', 'linux'], cpu={'arch': 'x86'})
 scenario('cpu_amd_mac', fingerprint=FP['macos'], os='macos', cpu={'manufacturer': 'amd'})
 scenario('cpu_unknown_key', fingerprint=FP['linux'], os='linux', cpu={'vendor': 'intel'})
@@ -381,7 +386,7 @@ scenario('voices_config_missing_field', fingerprint=FP['macos'], os='macos', con
 scenario('config_navigator', fingerprint=FP['windows'], os='windows',
          config={'navigator.userAgent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:152.0) Gecko/20100101 Firefox/152.0',
                  'navigator.platform': 'Win32', 'navigator.hardwareConcurrency': 6})
-scenario('config_ua_only', {'generate': 'macos'}, config={
+scenario('config_ua_only', {'generate': 'macos', 'host': 'mac'}, config={
     'navigator.userAgent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:152.0) Gecko/20100101 Firefox/152.0'})
 scenario('config_ua_ikwid', {'generate': 'linux'}, i_know_what_im_doing=True, config={
     'navigator.userAgent': 'Mozilla/5.0 (X11; Linux x86_64; rv:152.0) Gecko/20100101 Firefox/152.0'})
@@ -426,11 +431,24 @@ scenario('executable_from_env', {'process_env': {'CAMOUCAT_EXECUTABLE_PATH': '<B
 
 # canvas_noise: the canvas renders on the host
 LIN_GPU, OTHER_LIN_GPU = INPUTS['webgl_pairs']['lin']
-scenario('canvas_noise_other_os', fingerprint=FP['windows'], os='windows')
-scenario('canvas_noise_false', fingerprint=FP['windows'], os='windows', canvas_noise=False)
+scenario('canvas_noise_other_os', fingerprint=FP['windows'], os='windows', i_know_what_im_doing=True)
+scenario('canvas_noise_false', fingerprint=FP['windows'], os='windows', canvas_noise=False, i_know_what_im_doing=True)
 scenario('canvas_noise_true_host_os', fingerprint=FP['linux'], os='linux', canvas_noise=True)
 scenario('host_os_native', fingerprint=FP['linux'], os='linux', headless=True)
 scenario('host_os_pinned_gpu', fingerprint=FP['linux'], os='linux', webgl_config=OTHER_LIN_GPU)
+
+# another OS than the host's: refused, however it is asked for, unless accepted
+scenario('cross_os_refused', {'host': 'lin'}, os='windows')
+scenario('cross_os_unsupported', {'host': 'lin'}, os='macos')
+scenario('cross_os_list_refused', {'host': 'lin'}, os=['windows', 'macos'])
+scenario('cross_os_list_narrowed', {'generate': 'linux'}, os=['windows', 'macos', 'linux'])
+scenario('cross_os_fingerprint', fingerprint=FP['windows'])
+scenario('cross_os_preset', fingerprint_preset=PR['macos'])
+scenario('cross_os_user_agent', {'generate': 'windows'}, config={
+    'navigator.userAgent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:152.0) Gecko/20100101 Firefox/152.0'})
+scenario('cross_os_cpu', {'host': 'win'}, cpu={'arch': 'arm', 'manufacturer': 'apple'})
+scenario('cross_os_accepted', {'generate': 'macos'}, os='macos', i_know_what_im_doing=True)
+scenario('cross_os_accepted_default', {'generate': 'linux'}, i_know_what_im_doing=True)
 
 # chunking: a config bigger than one env var chunk
 scenario('config_large', fingerprint=FP['linux'], os='linux', i_know_what_im_doing=True,
@@ -479,6 +497,9 @@ def run(name, spec):
 
         restore.append(('get_random_preset', utils.get_random_preset))
         utils.get_random_preset = fake_random_preset
+    if 'host' in special:
+        restore.append(('_host_os_key', utils._host_os_key))
+        utils._host_os_key = lambda: special['host']
     env_backup = {}
     for k, v in special.get('process_env', {}).items():
         env_backup[k] = os.environ.get(k)

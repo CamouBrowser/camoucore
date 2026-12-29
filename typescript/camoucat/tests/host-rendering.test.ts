@@ -211,7 +211,7 @@ describe.skipIf(!MODEL.ok)("another OS", () => {
 	it("covering the canvas warns", async () => {
 		onHost();
 		const { error, warnings: caught } = await warnings.recordWarnings(() =>
-			utils.launchOptions({ env: { HOME }, os: "windows" }),
+			utils.launchOptions({ env: { HOME }, canvas_noise: true }),
 		);
 		if (error) throw error;
 
@@ -345,6 +345,61 @@ describe.skipIf(!MODEL.ok)("contexts of a browser on the host", () => {
 		await expect(NewContext(browser, { os: "windows" })).rejects.toThrow(
 			"canvas_noise: true",
 		);
+	});
+
+	it("without canvas noise, is the OS the browser launched as", async () => {
+		for (const [launchedAs, says] of [
+			["linux", "Linux"],
+			["windows", "Win32"],
+			["macos", "MacIntel"],
+		]) {
+			const { browser, calls } = browserOnHost(null);
+			browser._camoucatLaunchOs = launchedAs;
+			await NewContext(browser);
+			expect(calls.script).toContain(`setNavigatorPlatform("${says}`);
+		}
+	});
+
+	it("another OS than the launch's needs Pro, or accepting the leaks", async () => {
+		for (const hostOs of ["lin", null] as const) {
+			const { browser } = browserOnHost(hostOs);
+			browser._camoucatLaunchOs = "linux";
+			for (const options of [
+				{ os: "windows" },
+				{ preset: { navigator: { platform: "Win32" } } },
+				{
+					os: "windows",
+					preset: { navigator: { platform: "Linux x86_64" } },
+				},
+			])
+				await expect(NewContext(browser, options)).rejects.toThrow(
+					"only supported with Camoucat Pro",
+				);
+		}
+		const accepted = browserOnHost(null);
+		accepted.browser._camoucatLaunchOs = "linux";
+		await NewContext(accepted.browser, {
+			os: "windows",
+			i_know_what_im_doing: true,
+		});
+		expect(accepted.calls.script).toContain('setNavigatorPlatform("Win32');
+
+		const pro = browserOnHost(null);
+		utils.markLaunchOs(
+			pro.browser,
+			{
+				env: {
+					CAMOU_LEASE_FILE: "/lease",
+					CAMOU_CONFIG_1: JSON.stringify({
+						"navigator.userAgent":
+							"Mozilla/5.0 (X11; Linux x86_64; rv:150.0) Gecko/20100101 Firefox/150.0",
+					}),
+				},
+			},
+			undefined,
+		);
+		await NewContext(pro.browser, { os: "windows" });
+		expect(pro.calls.script).toContain('setNavigatorPlatform("Win32');
 	});
 
 	it("a preset with a GPU throws", async () => {

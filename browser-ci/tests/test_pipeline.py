@@ -92,7 +92,8 @@ PINS = [("v1.62.0", "153.0"), ("v1.61.0", "151.0"), ("v1.60.0", "150.0.2"), ("v1
 
 @pytest.fixture
 def offline_pins(monkeypatch):
-    monkeypatch.setattr("camou_browser_ci.versions.pins", lambda limit=10: list(PINS))
+    monkeypatch.setattr("camou_browser_ci.versions.pins", lambda below=None: list(PINS))
+    monkeypatch.setattr("camou_browser_ci.versions.engine_pinned_by", dict(PINS).get)
 
 
 SCORE_PAYLOAD = {
@@ -563,32 +564,100 @@ def test_run_pytest_clears_a_previous_runs_junit(tmp_path, monkeypatch):
     assert _pytest.parse_junit(junit) == {}
 
 
-def test_version_resolution_honours_the_drivers_playwright_ceiling():
+@pytest.fixture
+def playwright_site(monkeypatch):
+    """GitHub, with a list of (tag, engine version or the error its fetch gives)."""
+    import io
+    import urllib.error
+    import urllib.request
+
+    def serve(releases, ceiling=(1, 63, 0)):
+        asked = []
+
+        def urlopen(request, timeout=None):
+            url = request.full_url
+            asked.append(url)
+            if "/tags?" in url:
+                body = [{"name": tag} for tag, _ in releases]
+            else:
+                answer = next(a for tag, a in releases if f"/{tag}/" in url)
+                if isinstance(answer, int):
+                    raise urllib.error.HTTPError(url, answer, "refused", {}, None)
+                if isinstance(answer, Exception):
+                    raise answer
+                body = {"browsers": [{"name": versions.ENGINE.name, "browserVersion": answer}]}
+            return io.BytesIO(json.dumps(body).encode())
+
+        monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr("camou_browser_ci.util.time.sleep", lambda seconds: None)
+        monkeypatch.setattr(versions, "client_ceiling", lambda: ceiling)
+        return asked
+
+    return serve
+
+
+def test_version_resolution_honours_the_drivers_playwright_ceiling(playwright_site):
     """The resolver must not pick a client the driver refuses to install.
 
     `camoufox.server` imports `playwright._impl._driver`, a private API, so
-    the driver pins a ceiling. Without this filter a Firefox bump silently moves
-    the suite above that ceiling, and whatever Juggler changed in between is
+    the driver pins a ceiling. Above it, whatever Juggler changed in between is
     reported as a browser failure in a suite nobody shipping the package could
     reproduce.
-
-    Pinned inputs, so this tests the rule and not today's release list.
     """
-    from camou_browser_ci import versions
+    playwright_site([("v1.64.0", "158.0"), ("v1.63.0", "156.0"), ("v1.62.0", "153.0")])
+    assert resolve(browser_version="158.0.1")["playwright_tag"] == "v1.62.0"
 
-    available = [("v1.64.0", "158.0"), ("v1.63.0", "156.0"), ("v1.62.0", "153.0")]
-    real_pins, real_ceiling = versions.pins, versions.client_ceiling
-    try:
-        versions.pins = lambda limit=10: list(available)
-        versions.client_ceiling = lambda: (1, 63, 0)
-        resolved = versions.resolve(browser_version="158.0.1")
-    finally:
-        versions.pins, versions.client_ceiling = real_pins, real_ceiling
 
-    assert resolved["playwright_tag"] == "v1.62.0", (
-        "resolved to a Playwright at or above the driver's ceiling; the suite would "
-        "install a client the shipped package forbids"
-    )
+def test_newer_playwright_releases_do_not_push_the_allowed_suite_out(playwright_site):
+    playwright_site([(f"v1.{minor}.0", "158.0") for minor in range(80, 62, -1)] + [("v1.62.0", "153.0")])
+    assert resolve(browser_version="158.0.1")["playwright_tag"] == "v1.62.0"
+
+
+def test_no_suite_under_the_ceiling_stops_the_run(playwright_site):
+    playwright_site([("v1.64.0", "158.0"), ("v1.63.0", "156.0")])
+    with pytest.raises(SystemExit, match="1.63.0"):
+        resolve(browser_version="158.0.1")
+
+
+@pytest.mark.parametrize("failure", [503, 429, 403, ConnectionResetError("reset"), TimeoutError("timed out")])
+def test_a_failed_fetch_stops_the_run_and_does_not_change_the_suite(playwright_site, failure):
+    """Read as "this tag names no such browser", it left the right suite out of the list."""
+    asked = playwright_site([("v1.62.0", failure), ("v1.61.0", "151.0"), ("v1.60.0", "150.0")])
+    with pytest.raises(OSError):
+        resolve(browser_version="158.0.1")
+    # Refused for good is not asked again.
+    assert sum("/v1.62.0/" in url for url in asked) == (1 if failure == 403 else 5)
+
+
+def test_a_fetch_that_recovers_is_used(playwright_site, monkeypatch):
+    import urllib.request
+
+    playwright_site([("v1.62.0", "153.0"), ("v1.61.0", "151.0")])
+    served, failures = urllib.request.urlopen, [ConnectionResetError("reset"), TimeoutError("timed out")]
+
+    def urlopen(request, timeout=None):
+        if "/v1.62.0/" in request.full_url and failures:
+            raise failures.pop()
+        return served(request, timeout)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    assert resolve(browser_version="158.0.1")["playwright_tag"] == "v1.62.0"
+    assert not failures
+
+
+def test_a_release_without_browsers_json_is_left_out(playwright_site):
+    playwright_site([("v1.62.1", 404), ("v1.62.0", "153.0")])
+    assert resolve(browser_version="158.0.1")["playwright_tag"] == "v1.62.0"
+
+
+def test_the_built_in_table_obeys_the_ceiling_too(playwright_site, monkeypatch):
+    playwright_site([], ceiling=(1, 62, 0))
+
+    def unreachable():
+        raise OSError("no network")
+
+    monkeypatch.setattr(versions, "released_tags", unreachable)
+    assert resolve(browser_version="158.0.1")["playwright_tag"] == "v1.61.0"
 
 
 @pytest.mark.parametrize("peers, ceiling", [
