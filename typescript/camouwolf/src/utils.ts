@@ -2744,6 +2744,7 @@ async function buildLaunchOptions({
 		config: isDomainSet(
 			(config ?? {}) as Config,
 			"navigator.userAgent",
+			"userAgentData.architecture",
 			"webGl:",
 			"webGl2:",
 			"webGpu:",

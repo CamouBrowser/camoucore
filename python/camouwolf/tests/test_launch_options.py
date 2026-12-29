@@ -244,6 +244,7 @@ def test_a_named_gpu_or_cpu_is_claimed_and_not_the_hosts(options, named):
 @pytest.mark.parametrize('config', [
     {'webGl:renderer': 'ANGLE (AMD, AMD Radeon Graphics, OpenGL ES 3.2)'},
     {'webGpu:vendor': 'amd'},
+    {'userAgentData.architecture': 'arm'},
     {'navigator.userAgent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36'},
 ])
 def test_host_rendering_refuses_a_machine_named_in_config(options, config):
