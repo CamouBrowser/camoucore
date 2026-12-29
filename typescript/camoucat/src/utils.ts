@@ -27,6 +27,10 @@ import {
 	validIPv6,
 } from "../../core/src/ip.js";
 import {
+	refuseOtherOs,
+	standardIdentityOs,
+} from "../../core/src/launcher/identity_os.js";
+import {
 	chunkCodePoints,
 	configJson,
 	type GpuDisplayOptions,
@@ -114,6 +118,7 @@ import {
 	INSTALL_DIR,
 	LAUNCHER_CONSTANTS,
 	OS_NAME,
+	userCacheDir,
 } from "./paths.js";
 import {
 	buildFile,
@@ -149,6 +154,7 @@ import {
 	LeakWarning,
 	loadWarnings,
 	warn,
+	warningText,
 } from "./warnings.js";
 import { firefoxGpus, sampleWebglForScreen, webglForGpu } from "./webgl.js";
 
@@ -735,6 +741,141 @@ export function validateConfig(
 		}
 		if (key === "voices") {
 			validateVoices(value);
+		}
+	}
+}
+
+interface LaunchRule {
+	target?: string[];
+	host?: string[];
+	prefs?: Record<string, any>;
+	env?: Record<string, string>;
+	envPaths?: Record<string, string>;
+	envPathsOptional?: Record<string, string>;
+	envFromConfig?: Record<string, string>;
+	config?: Record<string, any>;
+	fontAliases?: { add: Record<string, string[]>; with?: string[] }[];
+	ldPreload?: string[];
+	envCacheDirs?: Record<string, string>;
+	exclusive?: boolean;
+	warn?: string;
+}
+
+/**
+ * Applies the prefs and environment variables the build declares in its
+ * launch.json. A build that needs a pref or variable set at launch for a
+ * feature it compiles in says so there, so the launcher needs no knowledge of
+ * any particular build. Most builds ship no launch.json.
+ *
+ * Each rule may restrict itself to identity OSes (`target`) and host OSes
+ * (`host`), both in 'win'/'mac'/'lin' terms. `env` sets variables verbatim,
+ * `envPaths` to a file relative to the build's directory, which must exist,
+ * `envPathsOptional` likewise but only when the file exists, and
+ * `envFromConfig` to the value of a config key when the identity has one.
+ * `config` sets config keys. `fontAliases` adds, for each family the font list
+ * has, the names a page can also ask that OS for ({"Arial": ["Arial Black"]}):
+ * the list blocks a name it lacks. It is a list of {`add`, `with`}, where
+ * `with`, if given, names families of which the list must have one.
+ * `ldPreload` appends each build-relative
+ * library that exists to LD_PRELOAD (appended, never replacing one the
+ * caller has), and `envCacheDirs` points each variable at a per-user cache
+ * directory of that name, created on demand. A pref or config key the caller
+ * set, or a variable already in the environment, is never replaced.
+ *
+ * An `exclusive` rule owns its variables: where it does not apply they are
+ * removed from the environment, the caller's included, so a feature meant for
+ * one target/host pairing cannot leak into another through an inherited
+ * variable. A rule's `warn` is emitted as a RuntimeWarning when it applies.
+ */
+export function applyLaunchRules(
+	targetOs: string,
+	config: Record<string, any>,
+	firefoxUserPrefs: Record<string, any>,
+	userPrefKeys: Set<string>,
+	env: Record<string, any>,
+	executablePath?: string | null,
+): void {
+	const launchFile = executablePath
+		? buildFile(executablePath, "launch.json")
+		: utilsDeps.getPath("launch.json");
+	if (!fs.existsSync(launchFile)) return;
+	const rules: LaunchRule[] =
+		JSON.parse(fs.readFileSync(launchFile, "utf-8")).rules ?? [];
+
+	const hostOs = utilsDeps.hostOsKey();
+	const applies = (rule: LaunchRule): boolean =>
+		!(rule.target && !rule.target.includes(targetOs)) &&
+		!(rule.host && !(hostOs && rule.host.includes(hostOs)));
+	const owned = (rule: LaunchRule): string[] => [
+		...Object.keys(rule.env ?? {}),
+		...Object.keys(rule.envPaths ?? {}),
+		...Object.keys(rule.envPathsOptional ?? {}),
+		...Object.keys(rule.envFromConfig ?? {}),
+		...Object.keys(rule.envCacheDirs ?? {}),
+	];
+
+	const matched = rules.filter(applies);
+	const claimed = new Set(matched.flatMap(owned));
+	for (const rule of rules) {
+		if (!rule.exclusive || applies(rule)) continue;
+		for (const key of owned(rule)) {
+			if (!claimed.has(key)) delete env[key];
+		}
+	}
+
+	for (const rule of matched) {
+		if (rule.warn) warn(String(rule.warn), "RuntimeWarning");
+		for (const [key, value] of Object.entries(rule.prefs ?? {})) {
+			if (!userPrefKeys.has(key)) firefoxUserPrefs[key] = value;
+		}
+		for (const [key, value] of Object.entries(rule.env ?? {})) {
+			if (!(key in env)) env[key] = value;
+		}
+		for (const [key, relative] of Object.entries(rule.envPaths ?? {})) {
+			if (key in env) continue;
+			const resolved = path.join(path.dirname(launchFile), relative);
+			if (!fs.existsSync(resolved)) {
+				throw new Error(
+					`${launchFile} needs ${resolved} for ${key}, and it does not exist.`,
+				);
+			}
+			env[key] = resolved;
+		}
+		for (const [key, relative] of Object.entries(rule.envPathsOptional ?? {})) {
+			const resolved = path.join(path.dirname(launchFile), relative);
+			if (!(key in env) && fs.existsSync(resolved)) env[key] = resolved;
+		}
+		for (const [key, value] of Object.entries(rule.config ?? {})) {
+			if (!(key in config)) config[key] = value;
+		}
+		for (const { add, with: needs } of rule.fontAliases ?? []) {
+			const fonts: string[] = config.fonts ?? [];
+			if (needs && !needs.some((family) => fonts.includes(family))) continue;
+			const added = Object.entries(add).flatMap(([family, names]) =>
+				fonts.includes(family) ? names : [],
+			);
+			if (added.length) config.fonts = [...new Set([...fonts, ...added])];
+		}
+		// `env` is the caller's environment (a copy of process.env by default)
+		// and is spread last into the launch environment, so appending here is
+		// what keeps an LD_PRELOAD someone already has.
+		for (const relative of rule.ldPreload ?? []) {
+			const resolved = path.join(path.dirname(launchFile), relative);
+			const preload = env.LD_PRELOAD ? String(env.LD_PRELOAD) : "";
+			if (fs.existsSync(resolved) && !preload.split(":").includes(resolved)) {
+				env.LD_PRELOAD = preload ? `${preload}:${resolved}` : resolved;
+			}
+		}
+		for (const [key, name] of Object.entries(rule.envCacheDirs ?? {})) {
+			if (key in env) continue;
+			const cacheDir = userCacheDir(`${PRODUCT.name}-${name}`);
+			fs.mkdirSync(cacheDir, { recursive: true });
+			env[key] = cacheDir;
+		}
+		for (const [key, configKey] of Object.entries(rule.envFromConfig ?? {})) {
+			if (configKey in config && !(key in env)) {
+				env[key] = pyStr(config[configKey]);
+			}
 		}
 	}
 }
@@ -1442,9 +1583,32 @@ export function hostIdentity(
 	return utilsDeps.hostOsKey();
 }
 
+/** This machine's OS as `os` names it; undefined where no browser runs. */
+function hostOsName(): OsName | undefined {
+	const key = utilsDeps.hostOsKey();
+	return key ? OS_NAMES[key] : undefined;
+}
+
 /**
- * The OS a new context on `browser` claims (undefined: drawn), and whether it
- * keeps the browser's own GPU (no GPU drawn or claimed for it).
+ * Record on `browser` the OS it launched as, and whether its contexts may claim
+ * another: a Pro build, which runs on a lease, renders other OSes.
+ */
+export function markLaunchOs(
+	browser: any,
+	fromOptions: Record<string, any>,
+	iKnowWhatImDoing: boolean | undefined,
+): void {
+	browser._camoucatLaunchOs = launchOs(fromOptions);
+	browser._camoucatAnyOs =
+		Boolean(iKnowWhatImDoing) || pro.LEASE_FILE_ENV in (fromOptions.env ?? {});
+}
+
+/**
+ * The OS a new context on `browser` claims, and whether it keeps the browser's
+ * own GPU (no GPU drawn or claimed for it).
+ *
+ * It is the launch's OS unless the caller names another, which a standard
+ * browser refuses (UnsupportedOSSpoof) as a launch does.
  *
  * On a browser without the canvas placeholder they are the host's OS and GPU,
  * since the canvas renders there; asking for another OS, or a preset that
@@ -1454,9 +1618,19 @@ export function contextIdentity(
 	browser: any,
 	os: string | undefined,
 	preset: Record<string, any> | undefined,
+	iKnowWhatImDoing?: boolean,
 ): [string | undefined, boolean] {
 	const hostOs: TargetOS | null | undefined = browser._camoucatHostIdentity;
-	if (!hostOs) return [os, false];
+	const launchedAs: string | undefined = browser._camoucatLaunchOs;
+	const ownOs = hostOs ? OS_NAMES[hostOs] : hostOsName();
+	const presetPlatform = preset?.navigator?.platform;
+	const asked = [
+		os,
+		presetPlatform ? targetOsFromPlatform(presetPlatform) : undefined,
+	].filter((name): name is string => Boolean(name) && name !== launchedAs);
+	if (launchedAs && !(iKnowWhatImDoing || browser._camoucatAnyOs))
+		refuseOtherOs(asked, ownOs, warningText);
+	if (!hostOs) return [os || launchedAs || ownOs, false];
 	const hostName = OS_NAMES[hostOs];
 	const hasPreset = pyTruthy(preset);
 	const presetGpu = preset?.webgl ?? {};
@@ -1707,7 +1881,11 @@ export interface LaunchOptions {
 	 * (read https://github.com/daijro/camoucat/blob/main/README.md) */
 	config?: Record<string, any>;
 	/** Operating system to use for the fingerprint generation. Can be
-	 * "windows", "macos", "linux", or a list to randomly choose from. */
+	 * "windows", "macos", "linux", or a list to randomly choose from.
+	 * Default: this machine's own OS; a Pro build on Linux also draws Windows.
+	 * Another OS needs Camoucat Pro, which renders it. A standard build throws
+	 * UnsupportedOSSpoof unless `i_know_what_im_doing: true`, and takes this
+	 * machine's OS from a list that names it. */
 	os?: ListOrString;
 	/** Whether to block all images. */
 	block_images?: boolean;
@@ -2406,13 +2584,11 @@ async function buildLaunchOptions(
 	// What the lease adds to the environment, after every launch rule.
 	const proEnv: EnvVars = {};
 
-	if (leased) {
-		// Left to the draw, the identity's OS is one Pro supports here: this
-		// machine's, or Windows (pro.identityOses). Any other the caller names
-		// launches as on a standard build, with a warning, once it is drawn.
-		if (targetOsOption == null && cpu == null)
-			targetOsOption = pro.identityOses();
-	}
+	// Left to the draw, a Pro identity's OS is one Pro supports here: this
+	// machine's, or Windows (pro.identityOses). Any other the caller names
+	// launches with a warning, once it is drawn.
+	if (proBuild && targetOsOption == null && cpu == null)
+		targetOsOption = pro.identityOses();
 
 	// This machine's class, sent with every mint (host_machine): read once, before the first.
 	const machine = leased
@@ -2589,8 +2765,16 @@ async function buildLaunchOptions(
 	}
 	// Every GPU drawn or checked from here on (the OS for the CPU too) is one this Firefox reports.
 	coherence.setFirefoxMajor(ffVersionStr);
+	const osAsked = pyTruthy(targetOsOption);
 	if (cpu !== undefined && cpu !== null) {
 		targetOsOption = await osForCpu(cpu, targetOsOption);
+	} else if (
+		!osAsked &&
+		!pyTruthy(webgl_config) &&
+		config["navigator.userAgent"]
+	) {
+		// The rest of the identity is drawn for the OS the caller's user agent names.
+		targetOsOption = OS_NAMES[determineUaOs(config["navigator.userAgent"])];
 	}
 	const callerKeys: ReadonlySet<string> = new Set(Object.keys(config));
 
@@ -2633,6 +2817,15 @@ async function buildLaunchOptions(
 	} else if (pyTruthy(webgl_config)) {
 		// webgl_config requires OS to be set
 		throw new ValueError("OS must be set when using webgl_config");
+	}
+	if (!proBuild) {
+		targetOsOption = standardIdentityOs(
+			targetOsOption,
+			hostOsName(),
+			warningText,
+			i_know_what_im_doing,
+			osAsked,
+		) as typeof targetOsOption;
 	}
 
 	// The managed install is resolved lazily in Python (camoucat_path() may
@@ -2719,6 +2912,10 @@ async function buildLaunchOptions(
 	}
 
 	const targetOs = getTargetOs(config);
+	if (!proBuild && !i_know_what_im_doing) {
+		// A fingerprint or preset the caller passed names its own OS.
+		refuseOtherOs([OS_NAMES[targetOs]], hostOsName(), warningText);
+	}
 	if (cpu !== undefined && cpu !== null) {
 		Object.assign(config, coherence.resolveCpu(cpu, targetOs));
 	}
@@ -3425,6 +3622,15 @@ async function buildLaunchOptions(
 		console.log("[DEBUG] Config:");
 		console.log(inspect(config, { depth: null, sorted: true }));
 	}
+
+	applyLaunchRules(
+		targetOs,
+		config,
+		firefox_user_prefs,
+		userPrefKeys,
+		env,
+		executable_path,
+	);
 
 	// Validate the config
 	warnIfExecutablePredatesPlaywright(executable_path);

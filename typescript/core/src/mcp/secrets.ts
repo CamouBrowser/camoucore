@@ -113,27 +113,33 @@ export const MIN_LENGTH = 4;
 /**
  * `value` as a pattern matching it in any case under the i and u flags: by
  * Unicode's case folding, in which the Kelvin sign is a k, and with the İ and
- * ı of Turkish casing, which that folding does not join to i.
+ * ı of Turkish casing, which that folding does not join to i. Quotes and > are
+ * escaped for Playwright, which puts a pattern with the u flag into a selector
+ * as it is, where they would end the pattern.
  */
 function anyCase(value: string): string {
 	return value
 		.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-		.replace(/[iIİı]/g, "[iİı]");
+		.replace(/[iIİı]/g, "[iİı]")
+		.replace(/["'`>]/g, (c) => `\\x${c.charCodeAt(0).toString(16)}`);
 }
 
 /**
  * A pattern matching any of `values` in any case, for a search the browser
- * runs over a page's text: one pass instead of one per value.
+ * runs over a page's text: one pass instead of one per value. None without
+ * values, since an empty pattern would match every text.
  */
-export function anyOf(values: string[]): RegExp {
-	return new RegExp(values.map(anyCase).join("|"), "iu");
+export function anyOf(values: string[]): RegExp | undefined {
+	return values.length
+		? new RegExp(values.map(anyCase).join("|"), "iu")
+		: undefined;
 }
 
 export class Secrets {
 	private readonly entries: Entry[] = [];
 	/**
-	 * Each literal value with its name, longest first, for redaction and the
-	 * screenshot guard; a plain value under MIN_LENGTH is left out of both.
+	 * Each configured value with its name, longest first, for redaction and the
+	 * check on pixels; a plain value under MIN_LENGTH is left out of both.
 	 */
 	private readonly literals: [string, string][];
 	/**
@@ -279,13 +285,11 @@ export class Secrets {
 	}
 
 	/**
-	 * Every secret value at once, in any case: what `contains` and the browser's
-	 * text search find. None when there is no value to find: a pattern of no
-	 * values matches every text.
+	 * Every secret value at once, in any case: what `contains` and the
+	 * browser's text search find. None when no value is long enough to hide.
 	 */
 	textPattern(): RegExp | undefined {
-		const values = this.values();
-		return values.length ? anyOf(values.map(([value]) => value)) : undefined;
+		return anyOf(this.values().map(([value]) => value));
 	}
 
 	/** `text` with every secret value, in every form, as `<secret:name>`. */

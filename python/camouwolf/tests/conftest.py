@@ -85,6 +85,20 @@ def isolated_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(utils, 'host_gpu', lambda *args: None)
 
 
+@pytest.fixture(autouse=True)
+def os_policy(monkeypatch):
+    """What an identity holds is tested on any host, so any OS may be claimed; test_identity_os.py
+    replaces this fixture and tests which one may."""
+    from camoucore.camouwolf import utils
+
+    real = utils.standard_identity_os
+    monkeypatch.setattr(utils, 'check_os_policy', lambda *args: None)
+    monkeypatch.setattr(
+        utils, 'standard_identity_os',
+        lambda os, host, messages, accepted, asked=True: real(os, host, messages, True, asked),
+    )
+
+
 @pytest.fixture
 def bundle(tmp_path) -> Path:
     """The executable of a fake browser bundle (see make_bundle)."""

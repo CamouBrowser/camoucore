@@ -173,7 +173,8 @@ def resolve_cpu(cpu: Any, target_os: str) -> Tuple[str, Optional[str]]:
             raise ValueError(f"no {name} identity has an {arch} CPU made by {maker!r}")
         arch = arches[0]
     elif arch is not None and not table.get(arch):
-        raise ValueError(f'no {name} identity has an {arch} CPU')
+        own = '; an ARM Linux machine reports its own with no cpu set' if target_os == 'lin' else ''
+        raise ValueError(f'no {name} identity has an {arch} CPU{own}')
     return arch or 'x86', maker
 
 

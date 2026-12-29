@@ -64,3 +64,18 @@ caller_value_incoherent: >-
     ({detail}). {title} launches with the value you passed, but a page that checks these values against each other
     can tell this browser is not the machine it claims to be. Leave {keys} out of config to have a coherent value drawn.
     i_know_what_im_doing does not silence this warning.
+
+cross_os_pro: >-
+    Cross-OS emulation (a {identity} identity on this {host} machine) is only supported with {title} Pro,
+    as it requires real rendering. It will produce leaks if you use it with the standard version.
+    If you know what you are doing and accept this, set `i_know_what_im_doing=True`,
+    or upgrade to Pro for this feature: camoubrowser.com
+
+cross_os_unsupported: >-
+    Cross-OS emulation (a {identity} identity on this {host} machine) requires real rendering, which not even
+    {title} Pro has for this pair. It will produce leaks. Leave `os` out to use {host}, or,
+    if you know what you are doing and accept this, set `i_know_what_im_doing=True`.
+
+cross_os_narrowed: >-
+    `os` lists more systems than this {host} machine's own, and another system leaks with the standard version
+    of {title}, so this launch uses {host}. {title} Pro supports cross-OS emulation: camoubrowser.com

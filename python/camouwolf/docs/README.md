@@ -49,7 +49,7 @@ per machine, whichever launcher fetched them.
 ```python
 from camouwolf.sync_api import Camouwolf
 
-with Camouwolf(os="windows", headless="virtual", humanize=True) as browser:
+with Camouwolf(headless="virtual", humanize=True) as browser:
     page = browser.new_page()
     page.goto("https://example.com")
 ```
@@ -63,7 +63,7 @@ instance you own, and `launch_options(...)` returns the options for
 
 | Option | What it does |
 |---|---|
-| `os` | `"windows"`, `"macos"`, `"linux"`, or a list. Default: the host's own; set another default for yourself with `camouwolf defaults`. A Linux host can also pass for Windows, with a spoofed GPU. Another pairing raises `UnsupportedOSSpoof` unless `allow_os_mismatch=True`. |
+| `os` | `"windows"`, `"macos"`, `"linux"`, or a list. Default: this machine's own; set another default for yourself with `camouwolf defaults`. Another OS needs Camouwolf Pro, which renders Windows on a Linux machine (its default there is either). A standard build raises `UnsupportedOSSpoof` unless `i_know_what_im_doing=True`; from a list that names this machine's OS it uses that one, with a `LeakWarning`. |
 | `screen`, `window` | Constrain the drawn screen (`camouwolf.fingerprints.Screen`); fix the outer window size. |
 | `fingerprint` | An fpgen Chrome fingerprint to use instead of drawing one. |
 | `webgl_config` | A `(vendor, renderer)` pair fpgen has recorded from Chrome on `os`; the identity is drawn from a machine with that GPU. |

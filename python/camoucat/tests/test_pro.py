@@ -246,7 +246,7 @@ def test_host_id_is_generated_once_and_private(api):
 
 def test_a_stock_build_makes_no_request(api, build, monkeypatch):
     monkeypatch.setenv(pro.KEY_ENV, KEY)
-    opts = launch(build, monkeypatch)
+    opts = launch(build, monkeypatch, i_know_what_im_doing=True)
     assert api.requests == []
     assert pro.LEASE_FILE_ENV not in opts["env"]
 

@@ -24,7 +24,6 @@ export const IDENTITY_OPTIONS = [
 	"geoip",
 	"canvas_noise",
 	"pin_cpu_cores",
-	"allow_os_mismatch",
 	"ff_version",
 	"chrome_version",
 ] as const;

@@ -149,9 +149,8 @@ fonts, voices, timezone, WebRTC IP), applied through
 import { Camoucat, NewContext } from "camoucat";
 
 const browser = await Camoucat({ headless: true, canvas_noise: true });
-const alice = await NewContext(browser, { os: "windows" });
+const alice = await NewContext(browser);
 const bob = await NewContext(browser, {
-    os: "macos",
     proxy: { server: "http://proxy.example.com:8080", username: "user", password: "pass" },
 });
 await (await alice.newPage()).goto("https://example.com");
@@ -162,11 +161,12 @@ await browser.close();
 | `NewContext` option | Effect |
 |---|---|
 | `preset` | Use this fingerprint preset object instead of a BrowserForge draw. |
-| `os` | `"windows"`, `"macos"` or `"linux"` for the drawn identity. On a browser without canvas noise, the host's OS, and anything else throws `ValueError`. |
+| `os` | `"windows"`, `"macos"` or `"linux"` for the drawn identity; by default the launch's. Another OS than this machine's throws `UnsupportedOSSpoof` on a standard browser, unless `i_know_what_im_doing: true` is passed here or at launch. On a browser without canvas noise, the host's OS, and anything else throws `ValueError`. |
 | `ff_version` | Firefox major version claimed in the User-Agent. Defaults to the browser's own. |
 | `webrtc_ip` | IPv4 or IPv6 address WebRTC reports. |
 | `proxy` | Per-context proxy, in Playwright's format. The context is placed where the proxy exits: `webrtc_ip`, `timezoneId`, `locale` and `geolocation` each default to the exit IP's, looked up through the proxy unless all four are given, and `InvalidIP` is thrown if the lookup fails. The browser's own traffic (the push connection every context shares) belongs to no context: it takes the launch `proxy`, or without one the first proxied context's, for the browser's life. |
 | `geolocation` | `{ latitude, longitude }`; also grants the `geolocation` permission. |
+| `i_know_what_im_doing` | Accept the leaks of an identity on another OS. |
 | anything else | Passed to Playwright's `browser.newContext()` (camelCase, e.g. `timezoneId`), overriding the generated value. |
 
 A context's pages are the browser's window unless you pass `viewport`; a
@@ -175,7 +175,7 @@ viewport is handed to Playwright as given.
 Canvas noise belongs to the browser, not the context (see
 [The canvas on another OS](#the-canvas-on-another-os)). On a browser without it,
 every context claims the host's OS and GPU too, since its canvas renders there.
-Contexts with other OSes, like the ones above, need `canvas_noise: true`.
+Contexts on another OS also need `canvas_noise: true`.
 
 Text rendering belongs to the browser and its host. The fonts an identity
 claims are bundled, but line metrics, per-script fallback, codec answers and
@@ -192,6 +192,19 @@ Those are browser settings, so a macOS context on it has them too, and a
 Windows context on a browser launched as another OS has the host's. `NewContext`
 does not refuse the mix. Pass `os` at launch for the OS whose behaviour matters,
 or use one browser per OS.
+
+### Another OS than this machine's
+
+A launch claims this machine's OS unless you name another. A standard build
+renders text, graphics and maths as this machine does, so an identity on another
+OS contradicts what a page measures: `os`, a `cpu`, a fingerprint, a preset or a
+user agent that asks for one throws `UnsupportedOSSpoof`. A list that names this machine's OS
+uses that one, with a `LeakWarning`.
+
+- **Camoucat Pro** renders Windows on a Linux machine. No build renders macOS on
+  another machine, or another OS on a Mac.
+- **`i_know_what_im_doing: true`** launches it anyway, leaks included. It
+  also silences the leak warnings that options print.
 
 ### The canvas on another OS
 
@@ -491,13 +504,12 @@ the browser runs and releases when it closes (`browser.pro`). A caller that
 brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
 
 - **Nothing a standard build does is taken away.** A Pro build launches any
-  `os` from any machine and draws on this machine's GPU, as a standard build
-  does.
+  `os` from any machine and draws on this machine's GPU.
 - **The identity's OS**: Pro supports this machine's own OS, and Windows
   from Linux or Windows: a Mac presents macOS on its own GPU, a Linux machine
   Linux or Windows, a Windows machine Windows. An `os` left out is drawn from
   those. Any other `os` (a Windows identity on a Mac included) still launches,
-  as it would on a standard build, with a `LeakWarning` that Pro does not
+  with a `LeakWarning` that Pro does not
   support it: it is rendered on this machine, with no Pro rendering for that OS
   and no render farm.
 - **Rendering**: with `farm_gpu` left out, a Windows identity launched from
@@ -574,7 +586,7 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 
 | Option | Type | Default | Effect |
 |---|---|---|---|
-| `os` | `string \| string[]` | BrowserForge's real-world mix | `"windows"`, `"macos"`, `"linux"`, or a list to pick from. |
+| `os` | `string \| string[]` | this machine's | `"windows"`, `"macos"`, `"linux"`, or a list to pick from. Another OS than this machine's needs Camoucat Pro, or `i_know_what_im_doing: true` to accept its leaks (see [Another OS than this machine's](#another-os-than-this-machines)). |
 | `headless` | `boolean \| "virtual" \| "virtual-gpu"` | `false` | See [Headless modes](#headless-modes). |
 | `gpu` | `string \| number` | `CAMOUCAT_GPU`, or the only GPU | The card for `headless: true` on Linux (there, unset, also the one the host booted on) and `headless: "virtual-gpu"`. Not taken by `launchOptions()`. |
 | `require_gpu` | `boolean` | `true` | With `headless: "virtual-gpu"`, fail the launch when the browser does not render on the card; `false` warns. Not taken by `launchOptions()`. |
@@ -612,7 +624,7 @@ names. Any other key is passed to Playwright's `firefox.launch()` (or
 | `executable_path` | `string` | the installed build | Use this binary. `CAMOUCAT_EXECUTABLE_PATH` sets it too. Raises with `browser`. |
 | `browser` | `string` | the paired build | Launch another installed build: `"official/beta.20"`, `"beta.20"` or `"134.0.2-beta.20"`. Never downloads; warns like `camoucat set`. |
 | `virtual_display` | `string` | none | Use an existing X display, e.g. `":99"`. |
-| `i_know_what_im_doing` | `boolean` | `false` | Silence the leak warnings above. |
+| `i_know_what_im_doing` | `boolean` | `false` | Silence the leak warnings above, and accept an identity on another OS than this machine's. |
 | `debug` | `boolean` | `false` | Print the config sent to the browser. |
 | `pro_key` | `string` | `CAMOUCAT_PRO_KEY`, then the `camoucat login` key | Camoucat Pro key, for a Pro build's lease and the Pro options. See [Camoucat Pro](#camoucat-pro). |
 | `profile`, `warm_plan` | `string` | none | Camoucat Pro: a stored profile (needs `os`), and the warm plan a new one is made with (`"none"`, `"standard"`, `"continuous"`). |

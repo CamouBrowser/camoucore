@@ -193,6 +193,13 @@ async function replay(scenario: any) {
 		deps.print = printBefore;
 	});
 
+	if (special.host) {
+		const hostBefore = deps.hostOsKey;
+		deps.hostOsKey = () => special.host;
+		restore.push(() => {
+			deps.hostOsKey = hostBefore;
+		});
+	}
 	if (special.generate) {
 		const base = INPUTS.fingerprints[special.generate];
 		const before = deps.generateFingerprint;
@@ -307,7 +314,12 @@ describe.skipIf(process.platform !== "linux")(
 					expect(got.error, "expected an error").toBeDefined();
 					const err = got.error as Error;
 					expect(err.name).toBe(scenario.error.type);
-					expect(mask(err.message)).toBe(scenario.error.message);
+					// Only this refusal tells the caller which option accepts it.
+					expect(mask(err.message)).toBe(
+						scenario.error.type === "UnsupportedOSSpoof"
+							? jsOptionSyntax(scenario.error.message)
+							: scenario.error.message,
+					);
 				} else if (got.error) {
 					throw got.error;
 				}

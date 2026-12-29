@@ -23,6 +23,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LAUNCHER = process.env.CAMOUCORE_MCP_LAUNCHER ?? "";
 
 const PASSWORD = "correct-horse-battery-iris";
+/** Never typed or shown: every look at a page searches for it too, in a selector its quotes and >> must not break. */
+const QUOTED = `say "it's 5>>4\``;
 
 /** The pages by path; `{other}` is this server's origin under another host name. */
 const PAGES: Record<string, string> = {
@@ -99,6 +101,10 @@ function options() {
 pick.oninput = () => { highlighted = -1; options(); };
 draw();
 </script>`,
+	// Loaded only once its font is, which the site holds back.
+	"/font": `<!doctype html><title>Font</title>
+<style>@font-face { font-family: held; src: url(/held.woff2) } h1 { font-family: held }</style>
+<h1>Set in a slow font</h1>`,
 	// One file input as itself, and one behind a button, as most sites style it.
 	"/upload": `<!doctype html><title>Upload</title>
 <nav><a href="#">Home</a><a href="#">Help</a></nav>
@@ -122,9 +128,18 @@ describe.runIf(
 	let url: string;
 	let client: Client;
 	let uploads: string;
+	/** The answer to the request for the font, which the site holds back, once it is made. */
+	let holdFont: (response: http.ServerResponse) => void;
+	const heldFont = new Promise<http.ServerResponse>((resolve) => {
+		holdFont = resolve;
+	});
 
 	beforeAll(async () => {
 		site = http.createServer((request, response) => {
+			if (request.url === "/held.woff2") {
+				holdFont(response);
+				return;
+			}
 			const port = (site.address() as AddressInfo).port;
 			response.setHeader("Content-Type", "text/html");
 			response.end(
@@ -145,7 +160,7 @@ describe.runIf(
 		);
 		fs.writeFileSync(
 			secrets,
-			JSON.stringify({ [origin]: { password: PASSWORD } }),
+			JSON.stringify({ [origin]: { password: PASSWORD, quoted: QUOTED } }),
 			{
 				mode: 0o600,
 			},
@@ -365,6 +380,43 @@ describe.runIf(
 		stream.close();
 	});
 
+	it("shows a login while its password goes in as dots, until the page shows it as text", async () => {
+		const { session_id, live_view } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}login` });
+		const { snapshot } = await tool("snapshot", { session_id });
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		await tool("type_secret", {
+			session_id,
+			ref: refOf(snapshot, 'textbox "Password"'),
+			name: "password",
+		});
+		// Shown as it went in: the next word is a frame, not that it is hidden.
+		const shown = await stream.until((event) =>
+			/frame|hidden/.test(event.event),
+		);
+		expect(shown.event).toBe("frame");
+		await tool("click", { session_id, ref: refOf(snapshot, 'button "Show"') });
+		const hidden = await stream.until((event) => event.event === "hidden");
+		expect(hidden.data).toContain("holds a secret");
+		await tool("session_close", { session_id });
+		stream.close();
+	});
+
+	it("shows a page live while a font it uses is still loading", async () => {
+		const { session_id, live_view } = await tool("session_open");
+		const stream = await events(`${live_view}/events`);
+		await stream.until((event) => event.event === "frame");
+		const loaded = tool("navigate", { session_id, url: `${url}font` });
+		// Named with a frame of it, before the site sends the font.
+		await stream.until((event) => event.data === `${url}font`);
+		await stream.until((event) => event.event === "frame");
+		(await heldFont).writeHead(404).end();
+		await loaded;
+		await tool("session_close", { session_id });
+		stream.close();
+	});
+
 	it("reads one part of the page, and acts on the refs it gives", async () => {
 		const { session_id } = await tool("session_open");
 		await tool("navigate", { session_id, url: `${url}upload` });
@@ -453,7 +505,7 @@ describe.runIf(
 		const { session_id } = await tool("session_open");
 		await tool("navigate", { session_id, url: `${url}login` });
 		const login = await tool("snapshot", { session_id });
-		expect(login.secrets_here).toEqual(["password"]);
+		expect(login.secrets_here).toEqual(["password", "quoted"]);
 		let snapshot: string = login.snapshot;
 
 		// The iframe is another origin: the page's URL matches, its frame's does not.

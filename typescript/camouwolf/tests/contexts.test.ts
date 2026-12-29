@@ -276,7 +276,7 @@ describe.skipIf(!MODEL.ok)("NewBrowser", () => {
 		kill.mockClear();
 		await expect(
 			NewBrowser(type as any, { ...base(), headless: "virtual", os: "macos" }),
-		).rejects.toThrow(/macos/);
+		).rejects.toThrow(/macOS/);
 		expect(kill).toHaveBeenCalled();
 	});
 
@@ -574,6 +574,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
+				i_know_what_im_doing: true,
 				fingerprint,
 				window: [1200, 800],
 			}),
@@ -590,7 +591,12 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			voices: [],
 		};
 		const drawn = await quietly(() =>
-			utils.launchOptions({ ...base(), os: undefined, fingerprint }),
+			utils.launchOptions({
+				...base(),
+				os: undefined,
+				i_know_what_im_doing: true,
+				fingerprint,
+			}),
 		);
 		expect(configOf(drawn).voices).toEqual([]);
 		const ua =
@@ -599,6 +605,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			utils.launchOptions({
 				...base(),
 				os: undefined,
+				i_know_what_im_doing: true,
 				config: { "navigator.userAgent": ua },
 			}),
 		);
@@ -615,7 +622,12 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			null,
 		);
 		const launch = await quietly(() =>
-			utils.launchOptions({ ...base(), os: undefined, fingerprint }),
+			utils.launchOptions({
+				...base(),
+				os: undefined,
+				i_know_what_im_doing: true,
+				fingerprint,
+			}),
 		);
 		const config = configOf(launch);
 		expect(config["screen.width"]).toBeGreaterThan(0);
@@ -738,10 +750,9 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			return [...seen].sort();
 		};
 		expect(await platforms({})).toEqual(["Linux x86_64"]);
-		expect(await platforms({ os: ["linux", "windows"] })).toEqual([
-			"Linux x86_64",
-			"Win32",
-		]);
+		expect(
+			await platforms({ os: "windows", i_know_what_im_doing: true }),
+		).toEqual(["Win32"]);
 	});
 
 	it("claims a recorded GPU when asked to, in every context", async () => {
@@ -781,6 +792,10 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		],
 		[
 			{ config: { "userAgentData.architecture": "arm" }, rendering: "host" },
+			/cannot be combined with config/,
+		],
+		[
+			{ config: { "cpu:identity": "amd" }, rendering: "host" },
 			/cannot be combined with config/,
 		],
 		[
@@ -848,7 +863,18 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			);
 			return value;
 		};
-		expect(await token({ os: "windows" })).toBe("ab".repeat(16));
+		// A Pro build claims Windows on Linux without the option that silences the warning.
+		const pro = fs.mkdtempSync(path.join(os.tmpdir(), "camouwolf-pro-"));
+		try {
+			fs.cpSync(path.dirname(BUNDLE_EXE), pro, { recursive: true });
+			fs.writeFileSync(path.join(pro, "pro-build.json"), "{}");
+			const executable_path = path.join(pro, path.basename(BUNDLE_EXE));
+			expect(await token({ os: "windows", executable_path })).toBe(
+				"ab".repeat(16),
+			);
+		} finally {
+			fs.rmSync(pro, { recursive: true });
+		}
 		expect(await token({})).toBeUndefined();
 		expect(await token({ cpu: { manufacturer: "amd" } })).toBeUndefined();
 		const display = new VirtualDisplay(PRODUCT);
@@ -927,7 +953,12 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			const warn = vi
 				.spyOn(warnings.LeakWarning, "warn")
 				.mockImplementation(() => {});
-			await utils.launchOptions({ ...base(), os: "windows", cpu });
+			await utils.launchOptions({
+				...base(),
+				os: "windows",
+				i_know_what_im_doing: true,
+				cpu,
+			});
 			expect(
 				warn.mock.calls.some(
 					([m]) => m === warnings.loadWarnings().x86_identity_on_arm,
@@ -955,6 +986,7 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 				await utils.launchOptions({
 					...base(),
 					os: "windows",
+					i_know_what_im_doing: true,
 					webgl_config: pair,
 					config: { "navigator.hardwareConcurrency": 8 },
 				}),
@@ -1148,7 +1180,12 @@ describe.skipIf(!MODEL.ok)("drawFingerprint", () => {
 			asked.push(conditions.languages);
 			return real;
 		}) as any;
-		await utils.launchOptions({ ...base(), os: "windows", locale: "de-DE" });
+		await utils.launchOptions({
+			...base(),
+			os: "windows",
+			i_know_what_im_doing: true,
+			locale: "de-DE",
+		});
 		const speaks = asked[0] as (value: unknown) => boolean;
 		expect(speaks(["de-de", "de"])).toBe(true);
 		expect(speaks(["en-us", "de"])).toBe(false);

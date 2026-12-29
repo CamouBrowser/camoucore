@@ -42,6 +42,8 @@ export const page = {
 	 * for what it returns.
 	 */
 	duringScreenshot: undefined,
+	/** What happens while the page's fields are read; the read waits for what it returns. */
+	duringRead: undefined,
 	/** How long a search of the page's text takes, in ms. */
 	textDelay: 0,
 	/**
@@ -55,8 +57,6 @@ export const page = {
 	 * n ArrowDowns, as Firefox's does with its rows in order.
 	 */
 	login: undefined,
-	/** The URLs of the tabs a profile opens with. */
-	restored: ["about:blank"],
 	/**
 	 * The navigation a click starts, as a link's: the browser begins it a
 	 * moment after the click returns, and `after` ms later (20 by default) it
@@ -72,9 +72,15 @@ export const page = {
 	cursor: undefined,
 	/**
 	 * How long each key of a key-by-key entry takes, in ms, the field and the
-	 * pixels showing each as it goes in; at 0 the text goes in at once.
+	 * pixels showing each as it goes in (a password field as a dot); at 0 the
+	 * text goes in at once.
 	 */
 	keyMs: 0,
+	// Whether a click turns the password field to text, as some pages do on focus.
+	unmasks: false,
+	unmasked: false,
+	/** The URLs of the tabs a profile opens with. */
+	restored: ["about:blank"],
 };
 
 /** A login form with these saved logins and nothing typed. */
@@ -135,7 +141,12 @@ function fakePage(url = "about:blank", context) {
 	const fieldsFor = (selector) => {
 		note({ action: "frameLocator", css: selector });
 		if (selector === "input[type=password]") {
-			return page.login ? [passwordField] : [];
+			if (!page.login) return [];
+			// `newPass` is a second password field, as a form that changes one has.
+			const { newPass } = page.login;
+			return newPass === undefined
+				? [passwordField]
+				: [passwordField, { inputValue: async () => newPass }];
 		}
 		if (selector === "input:not([type=password]), textarea") {
 			return page.fields.map((value) => ({ inputValue: async () => value }));
@@ -152,11 +163,13 @@ function fakePage(url = "about:blank", context) {
 		url: () => page.unannounced ?? url,
 		locator: (selector, options) => ({
 			all: async () => fieldsFor(selector),
-			elementHandles: async () =>
-				fieldsFor(selector).map((field) => ({
+			elementHandles: async () => {
+				await page.duringRead?.();
+				return fieldsFor(selector).map((field) => ({
 					...field,
 					dispose: async () => {},
-				})),
+				}));
+			},
 			// The page's text, searched as Playwright's hasText searches it.
 			...query(async () => {
 				if (selector !== ":root" || !options?.hasText) {
@@ -226,7 +239,9 @@ function fakePage(url = "about:blank", context) {
 			},
 			inputValue: async () => page.login?.[field[selector]] ?? "",
 			getAttribute: async (name) =>
-				name === "type" && selector === "aria-ref=pass" ? "password" : null,
+				name === "type" && selector === "aria-ref=pass" && !page.unmasked
+					? "password"
+					: null,
 			elementHandle: async () => ({
 				ownerFrame: async () => mainFrame,
 				dispose: async () => {},
@@ -247,6 +262,7 @@ function fakePage(url = "about:blank", context) {
 			},
 			click: async (argument) => {
 				await act("click")(argument);
+				if (selector === "aria-ref=pass") page.unmasked = page.unmasks;
 				clicked();
 			},
 			hover: act("hover"),
@@ -254,7 +270,10 @@ function fakePage(url = "about:blank", context) {
 				await act("pressSequentially")(text);
 				if (page.login && field[selector]) page.login[field[selector]] += text;
 				for (let typed = 1; page.keyMs && typed <= text.length; typed++) {
-					page.fields = [text.slice(0, typed)];
+					const part = text.slice(0, typed);
+					if (page.login && field[selector] && !page.unmasked)
+						page.login[field[selector]] = part;
+					else page.fields = [part];
 					page.image = Buffer.from(`${typed} keys in`);
 					await new Promise((resolve) => setTimeout(resolve, page.keyMs));
 				}

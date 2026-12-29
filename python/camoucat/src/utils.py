@@ -22,6 +22,7 @@ from camoucore.geolocation import ALLOW_GEOIP, geoip_allowed, get_geolocation
 from camoucore.ip import ExitGeo, Proxy, public_ip, valid_ipv4, valid_ipv6
 from camoucore.locales import SELECTOR, handle_locales
 from camoucore.virtdisplay import SCREEN_KEY, VirtualDisplay
+from platformdirs import user_cache_dir
 from ua_parser import user_agent_parser
 
 from camoucore.passthrough import check_passthrough, warn_passthrough
@@ -45,6 +46,7 @@ from .managed import Managed, managed_request
 from .proxy_session import ProxySession
 import warnings
 
+from camoucore.launcher.identity_os import refuse_other_os, standard_identity_os
 from camoucore.launcher.utils import (  # noqa: F401 -- part of this module's API
     STOCK_MEDIA_DEFAULTS,
     ListOrString,
@@ -443,6 +445,116 @@ def validate_config(config_map: Dict[str, Any], path: Optional[Path] = None) -> 
             validate_voices(value)
         if key == 'voices:speechd':
             validate_speechd_voices(value)
+
+
+def apply_launch_rules(
+    target_os: str,
+    config: Dict[str, Any],
+    firefox_user_prefs: Dict[str, Any],
+    user_pref_keys: set,
+    env: Dict[str, Union[str, float, bool]],
+    path: Optional[Path] = None,
+) -> None:
+    """
+    Applies the prefs and environment variables the build declares in its
+    launch.json. A build that needs a pref or variable set at launch for a
+    feature it compiles in says so there, so the launcher needs no knowledge of
+    any particular build. Most builds ship no launch.json.
+
+    Each rule may restrict itself to identity OSes (`target`) and host OSes
+    (`host`), both in 'win'/'mac'/'lin' terms. `env` sets variables verbatim,
+    `envPaths` to a file relative to the build's directory, which must exist,
+    `envPathsOptional` likewise but only when the file exists, and
+    `envFromConfig` to the value of a config key when the identity has one.
+    `config` sets config keys. `fontAliases` adds, for each family the font
+    list has, the names a page can also ask that OS for ({"Arial": ["Arial
+    Black"]}): the list blocks a name it lacks. It is a list of {`add`, `with`},
+    where `with`, if given, names families of which the list must have one.
+    `ldPreload` appends each build-relative
+    library that exists to LD_PRELOAD (appended, never replacing one the
+    caller has), and `envCacheDirs` points each variable at a per-user cache
+    directory of that name, created on demand. A pref the caller set, a config
+    key the identity has, or a variable already in the environment, is never
+    replaced.
+
+    An `exclusive` rule owns its variables: where it does not apply they are
+    removed from the environment, the caller's included, so a feature meant for
+    one target/host pairing cannot leak into another through an inherited
+    variable. A rule's `warn` is emitted as a RuntimeWarning when it applies.
+    """
+    launch_file = str(build_file(path, "launch.json") if path else get_path("launch.json"))
+    if not os.path.exists(launch_file):
+        return
+    with open(launch_file, "rb") as f:
+        rules = json.loads(f.read()).get('rules', [])
+
+    host_os = _host_os_key()
+
+    def applies(rule: Dict[str, Any]) -> bool:
+        return target_os in rule.get('target', [target_os]) and host_os in rule.get(
+            'host', [host_os]
+        )
+
+    def owned(rule: Dict[str, Any]) -> set:
+        return {
+            key
+            for field in ('env', 'envPaths', 'envPathsOptional', 'envFromConfig', 'envCacheDirs')
+            for key in rule.get(field, {})
+        }
+
+    matched = [rule for rule in rules if applies(rule)]
+    claimed = set().union(*(owned(rule) for rule in matched))
+    for rule in rules:
+        if rule.get('exclusive') and not applies(rule):
+            for key in owned(rule) - claimed:
+                env.pop(key, None)
+
+    for rule in matched:
+        if rule.get('warn'):
+            warnings.warn(str(rule['warn']), RuntimeWarning, stacklevel=3)
+        for key, value in rule.get('prefs', {}).items():
+            if key not in user_pref_keys:
+                firefox_user_prefs[key] = value
+        for key, value in rule.get('env', {}).items():
+            env.setdefault(key, value)
+        for key, relative in rule.get('envPaths', {}).items():
+            if key in env:
+                continue
+            resolved = os.path.normpath(os.path.join(os.path.dirname(launch_file), relative))
+            if not os.path.exists(resolved):
+                raise FileNotFoundError(
+                    f"{launch_file} needs {resolved} for {key}, and it does not exist."
+                )
+            env[key] = resolved
+        for key, relative in rule.get('envPathsOptional', {}).items():
+            resolved = os.path.normpath(os.path.join(os.path.dirname(launch_file), relative))
+            if key not in env and os.path.exists(resolved):
+                env[key] = resolved
+        for key, value in rule.get('config', {}).items():
+            config.setdefault(key, value)
+        for aliases in rule.get('fontAliases', []):
+            fonts = config.get('fonts') or []
+            if 'with' in aliases and not set(aliases['with']) & set(fonts):
+                continue
+            added = [name for family, names in aliases['add'].items() if family in fonts for name in names]
+            if added:
+                config['fonts'] = list(dict.fromkeys([*fonts, *added]))
+        # `env` is the caller's environment (a copy of os.environ by default)
+        # and is spread last into the launch environment, so appending here is
+        # what keeps an LD_PRELOAD someone already has.
+        for relative in rule.get('ldPreload', []):
+            resolved = os.path.normpath(os.path.join(os.path.dirname(launch_file), relative))
+            preload = str(env.get('LD_PRELOAD') or '')
+            if os.path.exists(resolved) and resolved not in preload.split(':'):
+                env['LD_PRELOAD'] = f'{preload}:{resolved}' if preload else resolved
+        for key, name in rule.get('envCacheDirs', {}).items():
+            if key not in env:
+                cache_dir = user_cache_dir(f'{PRODUCT.name}-{name}')
+                os.makedirs(cache_dir, exist_ok=True)
+                env[key] = cache_dir
+        for key, config_key in rule.get('envFromConfig', {}).items():
+            if config_key in config:
+                env.setdefault(key, str(config[config_key]))
 
 
 def validate_type(value: Any, expected_type: str) -> bool:
@@ -1037,21 +1149,38 @@ def host_identity(from_options: Dict[str, Any], canvas_noise: Optional[bool]) ->
     return _host_os_key()
 
 
+def mark_launch_os(browser: Any, from_options: Dict[str, Any]) -> None:
+    """Record on `browser` the OS it launched as, and whether its contexts may
+    claim another: a Pro build, which runs on a lease, renders other OSes."""
+    browser._camoucat_launch_os = launch_os(from_options)
+    browser._camoucat_any_os = pro.LEASE_FILE_ENV in from_options.get('env', {})
+
+
 def context_identity(
-    browser: Any, os: Optional[str], preset: Optional[Dict[str, Any]]
+    browser: Any, os: Optional[str], preset: Optional[Dict[str, Any]], i_know_what_im_doing: Optional[bool] = None
 ) -> Tuple[Optional[str], bool]:
-    """The OS a new context on `browser` claims (None: drawn), and whether it
-    keeps the browser's own GPU (no GPU drawn or claimed for it).
+    """The OS a new context on `browser` claims, and whether it keeps the
+    browser's own GPU (no GPU drawn or claimed for it).
+
+    It is the launch's OS unless the caller names another, which a standard
+    browser refuses (UnsupportedOSSpoof) as a launch does.
 
     On a browser without the canvas placeholder they are the host's OS and
     GPU, since the canvas renders there; asking for another OS, or a preset
     that names a GPU, raises.
     """
-    host_os = vars(browser).get('_camoucat_host_identity')
+    marks = vars(browser)
+    host_os = marks.get('_camoucat_host_identity')
+    launched_as = marks.get('_camoucat_launch_os')
+    own_os = OS_NAMES.get(host_os or _host_os_key() or '')
+    preset_platform = preset.get('navigator', {}).get('platform', '') if preset else ''
+    preset_os = platform_to_os(preset_platform) if preset else None
+    asked = [name for name in (os, preset_os if preset_platform else None) if name and name != launched_as]
+    if launched_as and not (i_know_what_im_doing or marks.get('_camoucat_any_os')):
+        refuse_other_os(asked, own_os, WARNINGS_DATA)
     if host_os is None:
-        return os, False
+        return os or launched_as or own_os, False
     host_name = OS_NAMES[host_os]
-    preset_os = platform_to_os(preset.get('navigator', {}).get('platform', '')) if preset else None
     preset_gpu = preset.get('webgl', {}) if preset else {}
     if (
         (os or host_name) != host_name
@@ -1553,7 +1682,10 @@ def launch_options(
         os (Optional[ListOrString]):
             Operating system to use for the fingerprint generation.
             Can be "windows", "macos", "linux", or a list to randomly choose from.
-            Default: ["windows", "macos", "linux"]
+            Default: this machine's own OS; a Pro build on Linux also draws Windows.
+            Another OS needs Camoucat Pro, which renders it. A standard build raises
+            UnsupportedOSSpoof unless `i_know_what_im_doing=True`, and takes this
+            machine's OS from a list that names it.
         block_images (Optional[bool]):
             Whether to block all images.
         block_webrtc (Optional[bool]):
@@ -1880,12 +2012,11 @@ def launch_options(
     # What the lease adds to the environment, after every launch rule.
     pro_env: Dict[str, str] = {}
 
-    if leased:
-        # Left to the draw, the identity's OS is one Pro supports here: this
-        # machine's, or Windows (pro.identity_oses). Any other the caller names
-        # launches as on a standard build, with a warning, once it is drawn.
-        if os is None and cpu is None:
-            os = pro.identity_oses()
+    # Left to the draw, a Pro identity's OS is one Pro supports here: this
+    # machine's, or Windows (pro.identity_oses). Any other the caller names
+    # launches with a warning, once it is drawn.
+    if pro_build is not None and os is None and cpu is None:
+        os = pro.identity_oses()
 
     profiled = profile is not None and pro_build is not None
     if profiled:
@@ -2002,8 +2133,12 @@ def launch_options(
         ff_version_str = resolve_verstr(executable_path).split('.', 1)[0]
     # Every GPU drawn or checked from here on (the OS for the CPU too) is one this Firefox reports.
     coherence.set_firefox_major(ff_version_str)
+    _os_asked = bool(os)
     if cpu is not None:
         os = _os_for_cpu(cpu, os)
+    elif not os and not webgl_config and config.get('navigator.userAgent'):
+        # The rest of the identity is drawn for the OS the caller's user agent names.
+        os = OS_NAMES[determine_ua_os(config['navigator.userAgent'])]
     _caller_keys = frozenset(config)
 
     # Snapshot which domains the USER set before fingerprint generation fills in
@@ -2040,6 +2175,11 @@ def launch_options(
     # webgl_config requires OS to be set
     elif webgl_config:
         raise ValueError('OS must be set when using webgl_config')
+
+    if pro_build is None:
+        os = standard_identity_os(
+            os, OS_NAMES.get(_host_os_key() or ''), WARNINGS_DATA, i_know_what_im_doing, asked=_os_asked
+        )
 
     # Resolve the binary that will launch before reading its version:
     # launch_path() downloads the browser when none is installed, and the
@@ -2110,6 +2250,9 @@ def launch_options(
         )
 
     target_os = get_target_os(config)
+    if pro_build is None and not i_know_what_im_doing:
+        # A fingerprint or preset the caller passed names its own OS.
+        refuse_other_os([OS_NAMES[target_os]], OS_NAMES.get(_host_os_key() or ''), WARNINGS_DATA)
     if cpu is not None:
         config.update(coherence.resolve_cpu(cpu, target_os))
 
@@ -2718,6 +2861,8 @@ def launch_options(
     if debug:
         print('[DEBUG] Config:')
         pprint(config)
+
+    apply_launch_rules(target_os, config, firefox_user_prefs, _user_pref_keys, env, path=executable_path)
 
     # Validate the config
     warn_if_executable_predates_playwright(executable_path)
