@@ -37,7 +37,7 @@
   },
   "os": {
     "default": null,
-    "about": "Operating system of the identity: \"windows\", \"macos\", \"linux\", or a list to choose from. null is this machine's own OS (Pro on Linux also draws Windows). Another OS needs Camouwolf Pro, or i_know_what_im_doing to accept its leaks.",
+    "about": "Operating system of the identity: \"windows\", \"macos\", \"linux\", or a list to choose from. null is this machine's own OS (a Pro build claims Windows, on Linux). Another OS needs Camouwolf Pro, or i_know_what_im_doing to accept its leaks.",
     "examples": ["windows", ["windows", "linux"]]
   },
   "proxy": {
@@ -87,7 +87,7 @@
   },
   "rendering": {
     "default": null,
-    "about": "What draws WebGL, WebGPU and canvas, and which GPU a page is told of. \"host\": this machine's own GPU, or software rendering where it has none. \"spoofed\": a GPU recorded from another machine is named, which a page can disprove. \"pro\": a real GPU in the render farm (Camouwolf Pro, not released yet: it raises). null is \"host\" for an identity on this host's OS that names no hardware, else \"spoofed\".",
+    "about": "What draws WebGL, WebGPU and canvas, and which GPU a page is told of. \"host\": this machine's own GPU, or software rendering where it has none. \"spoofed\": a GPU recorded from another machine is named, which a page can disprove. \"pro\": a real GPU in the render farm (Camouwolf Pro, not released yet: a standard build raises). null is \"host\" for an identity on this host's OS that names no hardware, else \"spoofed\".",
     "examples": ["host", "spoofed"]
   },
   "pin_cpu_cores": {

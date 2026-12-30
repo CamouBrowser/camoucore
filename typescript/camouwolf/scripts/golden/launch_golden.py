@@ -19,6 +19,7 @@ import sys
 import tempfile
 import warnings
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve()
 TYPESCRIPT = HERE.parents[3]
@@ -33,6 +34,8 @@ from camoucore.locales import Geolocation, Locale  # noqa: E402
 
 FIXTURES = TYPESCRIPT / 'camouwolf' / 'tests' / 'fixtures' / 'launch'
 BUNDLE = FIXTURES / 'bundle'
+# The same with a pro-build.json, which a case that says what the farm serves launches.
+PRO_BINARY = FIXTURES / 'pro-bundle' / 'camouwolf'
 GOLDEN = TYPESCRIPT / 'camouwolf' / 'tests' / 'golden' / 'launch.json'
 
 # The host every case runs on. tests/launch-host.ts holds the same values.
@@ -57,7 +60,9 @@ PINNED_UA = (
 )
 
 # name, seed, options. `host` (default 'lin') and `hasDisplay` (default false)
-# describe the machine; everything else is a launch_options() keyword.
+# describe the machine, and `served` a Pro build's render farm: 'FIRST' is the
+# first three recorded GPUs, 'NONE' none. Everything else is a launch_options()
+# keyword.
 CASES = [
     ('linux', 1, {'os': 'linux'}),
     ('windows', 2, {'os': 'windows', 'i_know_what_im_doing': True}),
@@ -112,6 +117,14 @@ CASES = [
     ('rendering-host', 74, {'rendering': 'host'}),
     ('rendering-spoofed', 75, {'os': 'linux', 'rendering': 'spoofed'}),
     ('rendering-pro', 76, {'rendering': 'pro'}),
+    ('pro', 78, {'served': 'FIRST', 'i_know_what_im_doing': True}),
+    ('pro-named', 79, {'served': 'FIRST', 'os': 'windows', 'rendering': 'pro', 'webgl_config': 'FIRST'}),
+    ('error-pro-none-served', 80, {'served': 'NONE'}),
+    ('error-pro-gpu-not-served', 81, {'served': 'FIRST', 'config': {'webGl:renderer': 'ANGLE (NVIDIA, D3D11)'}}),
+    ('error-pro-os', 82, {'served': 'FIRST', 'os': ['windows', 'macos'], 'i_know_what_im_doing': True}),
+    ('error-pro-host', 83, {'served': 'FIRST', 'host': 'win'}),
+    ('error-pro-rendering-host', 84, {'served': 'FIRST', 'rendering': 'host'}),
+    ('error-pro-passthrough', 85, {'served': 'FIRST', 'passthrough': True}),
     ('rendering-host-named', 77, {'os': 'linux', 'rendering': 'host', 'cpu': {'manufacturer': 'amd'}}),
     ('pin-cpu-cores', 29, {'os': 'windows', 'i_know_what_im_doing': True, 'pin_cpu_cores': True}),
     ('fonts', 30, {'os': 'linux', 'fonts': ['Comic Neue', 'Arial', 'Comic Neue']}),
@@ -235,6 +248,15 @@ def run(case_options, binary, scratch):
     options.setdefault('env', dict(ENV))
     options.setdefault('headless', True)
     options['executable_path'] = binary
+    if 'served' in options:
+        first = sorted(renderer for _, renderer in utils.chrome_gpus('windows'))[:3]
+        case_options['served'] = served = first if options.pop('served') == 'FIRST' else []
+        options['executable_path'] = PRO_BINARY
+        utils.pro.PRO.served_gpus = lambda build, target_os: frozenset(served)
+        utils.pro.PRO.acquire = lambda build, target_os, request: SimpleNamespace(
+            path='/run/lease.json', render_path='/run/lease.render.json',
+            grants={'gpu': {'renderer': request['persona'][1]}},
+        )
     if 'addons' in options:
         options['addons'] = [path.replace('<FIXTURES>', str(FIXTURES)) for path in options['addons']]
     if 'screen' in options:

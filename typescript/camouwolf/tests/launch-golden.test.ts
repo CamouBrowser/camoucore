@@ -39,7 +39,9 @@ import {
 	CACHE,
 	FIXTURES,
 	type GoldenHost,
+	PRO_EXE,
 	restoreDeps,
+	stubFarm,
 	stubHost,
 	utils,
 	warnings,
@@ -107,15 +109,21 @@ describe.skipIf(!MODEL.ok)(
 
 		for (const golden of GOLDEN.cases) {
 			it(golden.name, async () => {
-				const { host = "lin", hasDisplay = false, ...options } = golden.options;
+				const {
+					host = "lin",
+					hasDisplay = false,
+					served,
+					...options
+				} = golden.options;
 				stubHost(host, hasDisplay, GOLDEN.host);
+				if (served) stubFarm(served);
 				const printed: string[] = [];
 				utils.utilsDeps.print = (line: string) => {
 					printed.push(line);
 				};
 				options.env ??= { ...GOLDEN.env };
 				if (!("headless" in options)) options.headless = true;
-				options.executable_path = BUNDLE_EXE;
+				options.executable_path = served ? PRO_EXE : BUNDLE_EXE;
 				if (options.addons) {
 					options.addons = options.addons.map((p: string) =>
 						p.replaceAll("<FIXTURES>", FIXTURES),

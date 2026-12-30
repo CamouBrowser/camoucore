@@ -796,7 +796,7 @@ class Pro:
     def claim(self, options: Dict[str, Any]) -> Optional[Lease]:
         """The lease minted for these launch options, taken by the browser about to
         launch with them. None for a build that has none."""
-        lease = self.live.get(str(options.get("env", {}).get(LEASE_FILE_ENV)))
+        lease = self.live.get(str((options.get("env") or {}).get(LEASE_FILE_ENV)))
         if lease is None:
             return None
         if lease.claimed:

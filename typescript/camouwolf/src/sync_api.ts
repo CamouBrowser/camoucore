@@ -17,10 +17,16 @@ import {
 } from "playwright-core";
 import * as cpuAffinity from "../../core/src/cpu_affinity.js";
 import type { ProxyConfig } from "../../core/src/ip.js";
+import {
+	attachLease,
+	type Lease,
+	launchFailed,
+} from "../../core/src/launcher/pro.js";
 import type { VirtualDisplay } from "../../core/src/virtdisplay.js";
 import { attach } from "./_humanize_playwright.js";
 import { attachDriverDefaults } from "./driver_defaults.js";
 import { normalize } from "./humanize.js";
+import { PRO } from "./pro.js";
 import {
 	attachContextDefaults,
 	attachVirtualDisplay,
@@ -141,6 +147,7 @@ export async function NewBrowser(
 		// navigator.hardwareConcurrency; the driver gets its cores back
 		// afterwards.
 		const pinTo = kwargs.pin_cpu_cores ? pinnedCoreCount(options) : null;
+		const lease = PRO.claim(options);
 		const launch = () =>
 			launchWith(
 				browserType,
@@ -148,7 +155,11 @@ export async function NewBrowser(
 				Boolean(persistent_context),
 				virtualDisplay,
 				kwargs.telemetry,
-			);
+				lease,
+			).catch(async (error) => {
+				await launchFailed(lease, error);
+				throw error;
+			});
 		let browser: Browser | BrowserContext;
 		if (!pinTo) {
 			browser = await cpuAffinity.withUnpinnedLaunch(launch);
@@ -183,6 +194,7 @@ async function launchWith(
 	persistentContext: boolean,
 	virtualDisplay: VirtualDisplay | null,
 	telemetry: boolean | undefined,
+	lease: Lease | null,
 ): Promise<Browser | BrowserContext> {
 	const userDataDir = fromOptions.user_data_dir ?? fromOptions.userDataDir;
 	if (persistentContext) {
@@ -195,6 +207,7 @@ async function launchWith(
 			userDataDir ?? "",
 			options,
 		);
+		if (lease) attachLease(lease, context, "close");
 		attachDriverDefaults(context);
 		startTelemetry(context, fromOptions, telemetry, true);
 		return attachVirtualDisplay(context, virtualDisplay);
@@ -209,6 +222,7 @@ async function launchWith(
 
 	warnAddonsWithoutProfile(fromOptions);
 	const browser = await browserType.launch(fromOptions);
+	if (lease) attachLease(lease, browser, "disconnected");
 	attachContextDefaults(browser, fromOptions);
 	startTelemetry(browser, fromOptions, telemetry, false);
 	return attachVirtualDisplay(browser, virtualDisplay);
