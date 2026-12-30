@@ -501,7 +501,7 @@ class Multiversion:
 
         config = self.load_config()
         try:
-            rel_path = str(path.relative_to(self.install_dir))
+            rel_path = path.relative_to(self.install_dir).as_posix()
             if config.get('active_version') == rel_path:
                 remaining = self.list_installed()
                 config['active_version'] = remaining[0].relative_path if remaining else None

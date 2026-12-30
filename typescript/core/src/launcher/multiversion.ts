@@ -651,7 +651,9 @@ export class Multiversion {
 		}
 
 		const config = this.loadConfig();
-		const relPath = path.relative(this.installDir, versionPath);
+		const relPath = path
+			.relative(this.installDir, versionPath)
+			.replaceAll(path.sep, "/");
 		if (!relPath.startsWith("..") && config.active_version === relPath) {
 			const remaining = this.listInstalled();
 			config.active_version = remaining.length
