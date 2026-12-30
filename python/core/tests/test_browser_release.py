@@ -35,11 +35,17 @@ def test_the_newest_release_is_found_whatever_its_channel(script, monkeypatch, b
 def test_a_stable_release_is_stamped(script, monkeypatch, tmp_path):
     monkeypatch.setattr(script, 'package_dir', lambda launcher: tmp_path)
     monkeypatch.setattr(script.pair, 'release_blocker', lambda root, launchers: '')
+    archive = {'name': 'camouwolf-158.0.8127.36-1-lin.x86_64.zip', 'digest': 'sha256:' + 'a' * 64}
+    monkeypatch.setattr(script, 'github', lambda path: {'assets': [archive, {'name': 'manifest.json'}]})
     path = script.stamp('camouwolf', 'CamouBrowser/camouwolf', 'v158.0.8127.36-1')
     assert json.loads(path.read_text()) == {
         'tag': 'v158.0.8127.36-1', 'repo': 'CamouBrowser/camouwolf', 'repo_name': 'Official',
-        'version': '158.0.8127.36', 'build': '1',
+        'version': '158.0.8127.36', 'build': '1', 'sha256': {archive['name']: 'a' * 64},
     }
+    # The launcher would refuse to install it.
+    del archive['digest']
+    with pytest.raises(SystemExit, match='no sha256'):
+        script.stamp('camouwolf', 'CamouBrowser/camouwolf', 'v158.0.8127.36-1')
 
 
 @pytest.mark.parametrize('tag', ['lib-v0.2.0', 'v0.9.4', 'v158.0.8127.36-', 'v158.0.8127.36-alpha'])

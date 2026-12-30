@@ -27,11 +27,12 @@ hides a driver pin that names a build (pin_file()).
 import json
 import warnings
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
+from urllib.parse import urlsplit
 
-
+from ..exceptions import CorruptedDownload
 from ..product import Product
 
 
@@ -42,6 +43,8 @@ class BrowserPin:
     repo_name: str
     version: str
     build: str
+    # Release file name: its sha256, taken when the package was released.
+    sha256: Dict[str, str] = field(default_factory=dict, hash=False)
 
     @property
     def spec(self) -> str:
@@ -63,6 +66,7 @@ def read_pin(path: Path) -> Optional[BrowserPin]:
         repo_name=data["repo_name"].lower(),
         version=data["version"],
         build=data["build"],
+        sha256=data.get("sha256") or {},
     )
 
 
@@ -135,6 +139,25 @@ class BrowserPins:
         if config is None:
             config = self._load_config()
         return None if is_explicit_choice(config) else pin
+
+    def expected_sha256(self, repo_name: str, version: str, build: str, url: str) -> Optional[str]:
+        """
+        The sha256 the paired build's download at `url` must have, or None for a
+        build this package is not paired with.
+
+        GitHub's own digest follows the file, so it cannot tell that a release
+        file was replaced. The pin can, and a pin without it is refused.
+        """
+        pin = self.load_pin()
+        if pin is None or not matches(pin, repo_name, version, build):
+            return None
+        name = urlsplit(url).path.rsplit("/", 1)[-1]
+        if not pin.sha256.get(name):
+            raise CorruptedDownload(
+                f"This {self.product.name} package carries no sha256 for {name}, so the download "
+                "cannot be checked. Installation aborted."
+            )
+        return pin.sha256[name]
 
     def warn_if_unpaired(self, repo_name: str, version: str, build: str) -> None:
         """Warn once when an explicitly chosen build is not the one this library pairs with."""

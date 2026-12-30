@@ -416,10 +416,13 @@ class Multiversion:
                     if time.time() - entry.stat().st_mtime > ABANDONED_S:
                         shutil.rmtree(entry, ignore_errors=True)
 
+            pinned_sha = self.pkgman.pins.expected_sha256(
+                repo_name, fetcher.version, fetcher.build, fetcher.url
+            )
             with tempfile.NamedTemporaryFile() as temp_file:
                 fetcher.download_file(temp_file, fetcher.url)
 
-                expected_sha = (
+                expected_sha = pinned_sha or (
                     fetcher._selected_version.sha256
                     if fetcher._selected_version
                     else getattr(fetcher, "installed_sha256", None)

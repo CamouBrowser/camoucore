@@ -6,6 +6,7 @@ GitHub is a table of responses here; nothing reaches the network.
 
 import base64
 import dataclasses
+import json
 from pathlib import Path
 
 import pytest
@@ -666,7 +667,8 @@ def test_every_launcher_has_a_build_artifact():
     assert real.LAUNCHERS and set(real.LAUNCHERS) <= set(real.BUILDS)
 
 
-def test_the_release_stamp_is_refused_while_the_launchers_browser_ref_is_set(script, tmp_path):
+def test_the_release_stamp_is_refused_while_the_launchers_browser_ref_is_set(script, tmp_path, monkeypatch):
+    monkeypatch.setattr(script, "release_sha256", lambda repo, tag: {"browser.zip": "ab" * 32})
     pin = tmp_path / "python" / "camoutest" / "src" / "browser-pin.json"
     (tmp_path / "python" / "camoutest" / "browser-ref").write_text("pull/12\n")
     with pytest.raises(SystemExit, match=r"python/camoutest/browser-ref \(pull/12\) is set"):
@@ -675,6 +677,7 @@ def test_the_release_stamp_is_refused_while_the_launchers_browser_ref_is_set(scr
     (tmp_path / "python" / "camoutest" / "browser-ref").unlink()
     script.stamp("camoutest", OFFICIAL, "v1.0-beta.1")
     assert '"tag": "v1.0-beta.1"' in pin.read_text()
+    assert json.loads(pin.read_text())["sha256"] == {"browser.zip": "ab" * 32}
 
 
 def test_refs_warns_on_a_pull_request_and_fails_main_and_a_release(script, tmp_path, capsys):

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from camoucore.exceptions import CorruptedDownload
 from camoucore.launcher.pkgman import AvailableVersion
 
 
@@ -224,3 +225,31 @@ def test_a_killed_install_is_not_an_install_and_is_removed_a_day_later(launcher)
     assert _files(folder) == ["browser-bin", "lib.so", "version.json"]
     assert _files(folder.parent) == [running.name, folder.name]
     assert [v.path for v in launcher.multiversion.list_installed()] == [folder]
+
+
+@pytest.mark.parametrize("sha256,refused", [
+    ({"browser.zip": hashlib.sha256(ARCHIVE).hexdigest()}, None),
+    # The release file was replaced: GitHub names the new file's digest, which matches it.
+    ({"browser.zip": "0" * 64}, "Checksum mismatch"),
+    ({"another-system.zip": "0" * 64}, "carries no sha256 for browser.zip"),
+    (None, "carries no sha256 for browser.zip"),
+])
+def test_the_paired_build_must_have_the_sha256_its_package_was_released_with(launcher, sha256, refused):
+    pin = {"tag": "v152.0.4-beta.30", "repo": "o/r", "repo_name": "Official", "version": "152.0.4", "build": "beta.30"}
+    launcher.pkgman.pins.own_file.write_text(json.dumps({**pin, "sha256": sha256} if sha256 else pin))
+    fetcher, folder = _fetcher(launcher, ARCHIVE)
+    if refused is None:
+        fetcher.install()
+        assert _files(folder) == ["browser-bin", "lib.so", "version.json"]
+        return
+    with pytest.raises(CorruptedDownload, match=refused):
+        fetcher.install()
+    assert launcher.multiversion.list_installed() == []
+
+
+def test_a_build_the_package_is_not_paired_with_needs_no_pinned_sha256(launcher):
+    launcher.pkgman.pins.own_file.write_text(json.dumps(
+        {"tag": "v152.0.4-beta.31", "repo": "o/r", "repo_name": "Official", "version": "152.0.4", "build": "beta.31"}))
+    fetcher, folder = _fetcher(launcher, ARCHIVE)
+    fetcher.install()
+    assert folder.is_dir()

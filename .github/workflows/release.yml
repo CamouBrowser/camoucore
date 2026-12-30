@@ -55,6 +55,8 @@ jobs:
           path: .ci-work/tested
           merge-multiple: true
       - name: Stamp each launcher's fallback pin with the browser it was tested on
+        env:
+          GH_TOKEN: ${{ github.token }} # reads the browser release's digests
         run: |
           launchers=$(cd python && ls -d */src/repos.yml | cut -d/ -f1)
           [ -n "$launchers" ] || { echo "::error::no launcher found to stamp"; exit 1; }

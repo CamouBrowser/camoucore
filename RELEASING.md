@@ -162,7 +162,9 @@ without them, the root and `npm/`).
 
 - The console script `camoucat = "camoucore.camoucat.__main__:cli"`.
 - The pin: a `<launcher>_pin` package (an empty `__init__.py`) holding
-  `browser-pin.json`.
+  `browser-pin.json`. Its `sha256` maps each archive of that browser release to
+  its digest. The launcher refuses to install the paired build without one, or
+  when the download differs.
 
 ### npm
 
