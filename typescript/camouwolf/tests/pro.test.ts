@@ -69,6 +69,7 @@ let bodies: Record<string, any>;
 let served: string[];
 let refuse: Record<string, [number, any]>;
 let gpu: (persona: [string, string]) => any;
+let heartbeatS: number;
 
 const farmGpu = ([, renderer]: [string, string]) => ({
 	mode: "farm",
@@ -89,9 +90,9 @@ function answer(name: string, body: any): any {
 			lease_id: `lse_${id}`,
 			server_time: new Date().toISOString(),
 			token: tokenFor(id),
-			limits: { heartbeat_s: 60 },
+			limits: { heartbeat_s: heartbeatS },
 			host: { fidelity: "native" },
-			gpu: gpu(body.persona),
+			gpu: body.gpu === false ? null : gpu(body.persona),
 			notices: [],
 		};
 	}
@@ -107,6 +108,7 @@ beforeEach(() => {
 	served = SERVED.map(([, renderer]) => renderer);
 	refuse = {};
 	gpu = farmGpu;
+	heartbeatS = 60;
 	stubHost("lin");
 	// A probe starts a browser on this machine's own card.
 	utils.utilsDeps.hostGpu = async () => {
@@ -122,7 +124,7 @@ beforeEach(() => {
 	Object.assign(proTiming, { mintRetryS: [] });
 	vi.stubGlobal("fetch", async (url: string, init: any) => {
 		const route = new URL(url).pathname;
-		const name = route.endsWith("/release") ? "release" : route;
+		const name = /\/(release|heartbeat)$/.exec(route)?.[1] ?? route;
 		expect(init.headers.Authorization).toBe(`Bearer ${KEY}`);
 		const body = init.body ? JSON.parse(init.body) : null;
 		events.push(`${init.method} ${name}`);
@@ -427,6 +429,20 @@ describe.skipIf(!MODEL.ok)("while the browser runs, and after", () => {
 			reason: "render_version",
 		});
 		expect(events.at(-1)).toBe("POST release");
+	});
+
+	it("a lease minted for a running browser asks for no GPU", async () => {
+		heartbeatS = 0.05;
+		refuse.heartbeat = [404, { error: "lease_not_found", message: "gone" }];
+		const { env } = await launchOptions();
+		const render = fs.readFileSync(env.CAMOUWOLF_RENDER_FILE, "utf-8");
+		await vi.waitFor(() =>
+			expect(
+				events.filter((event) => event === "POST /api/v1/leases").length,
+			).toBeGreaterThan(1),
+		);
+		expect(bodies["/api/v1/leases"].gpu).toBe(false);
+		expect(fs.readFileSync(env.CAMOUWOLF_RENDER_FILE, "utf-8")).toBe(render);
 	});
 
 	it("options launch one browser", async () => {

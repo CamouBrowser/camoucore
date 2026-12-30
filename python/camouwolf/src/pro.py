@@ -76,4 +76,7 @@ def take_lease(build: core.ProBuild, config: Dict[str, Any]) -> Dict[str, str]:
             f'The lease does not grant the render farm GPU the identity claims ({persona[1]}), '
             'and Camouwolf Pro draws on nothing else.'
         )
+    # The browser reads its GPU once, so a lease minted for it later, when the API
+    # dropped this one, only keeps it running: a second GPU would stay unused.
+    lease.request['gpu'] = False
     return {core.LEASE_FILE_ENV: str(lease.path), RENDER_FILE_ENV: str(lease.render_path)}

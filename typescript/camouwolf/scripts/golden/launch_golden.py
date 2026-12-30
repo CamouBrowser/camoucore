@@ -254,7 +254,7 @@ def run(case_options, binary, scratch):
         options['executable_path'] = PRO_BINARY
         utils.pro.PRO.served_gpus = lambda build, target_os: frozenset(served)
         utils.pro.PRO.acquire = lambda build, target_os, request: SimpleNamespace(
-            path='/run/lease.json', render_path='/run/lease.render.json',
+            request=request, path='/run/lease.json', render_path='/run/lease.render.json',
             grants={'gpu': {'renderer': request['persona'][1]}},
         )
     if 'addons' in options:

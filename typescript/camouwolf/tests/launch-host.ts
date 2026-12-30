@@ -76,6 +76,7 @@ export function stubFarm(served: readonly string[]): void {
 	PRO.servedGpus = async () => new Set(served);
 	PRO.acquire = async (_build, _os, _key, request) =>
 		({
+			request,
 			path: "/run/lease.json",
 			renderPath: "/run/lease.render.json",
 			grants: { gpu: { renderer: request?.persona[1] } },

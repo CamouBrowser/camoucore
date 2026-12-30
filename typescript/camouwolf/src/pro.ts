@@ -104,6 +104,9 @@ export async function takeLease(
 				"and Camouwolf Pro draws on nothing else.",
 		);
 	}
+	// The browser reads its GPU once, so a lease minted for it later, when the API
+	// dropped this one, only keeps it running: a second GPU would stay unused.
+	lease.request.gpu = false;
 	return {
 		[LEASE_FILE_ENV]: lease.path,
 		[RENDER_FILE_ENV]: lease.renderPath,

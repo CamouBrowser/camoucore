@@ -83,7 +83,7 @@ class FakeApi:
             return {
                 'lease_id': f'lse_{lease_id}', 'server_time': now, 'token': token_for(lease_id),
                 'limits': {'heartbeat_s': self.heartbeat_s}, 'host': {'fidelity': 'native'},
-                'gpu': self.gpu(body['persona']), 'notices': [],
+                'gpu': self.gpu(body['persona']) if body.get('gpu') is not False else None, 'notices': [],
             }
         if name == 'heartbeat':
             lease_id = uuid.UUID(route.split('/')[4].removeprefix('lse_'))
@@ -403,6 +403,16 @@ def test_the_lease_is_renewed_and_given_back_at_exit(api, pro_options):
     pro.PRO.release_all()
     assert api.bodies['release'] == {'reason': 'driver_shutdown'}
     assert not any(file.exists() for file in files)
+
+
+def test_a_lease_minted_for_a_running_browser_asks_for_no_gpu(api, pro_options):
+    api.heartbeat_s = 0.05
+    options = pro_options()
+    render = Path(options['env']['CAMOUWOLF_RENDER_FILE']).read_text()
+    api.refuse['heartbeat'] = (404, {'error': 'lease_not_found', 'message': 'gone'})
+    api.wait_for(lambda: api.events.count('POST /api/v1/leases') >= 2)
+    assert api.bodies['/api/v1/leases']['gpu'] is False
+    assert Path(options['env']['CAMOUWOLF_RENDER_FILE']).read_text() == render
 
 
 def test_options_launch_one_browser(api, pro_options):
