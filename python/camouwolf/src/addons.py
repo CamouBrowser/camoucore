@@ -12,7 +12,7 @@ import os
 import shutil
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 from zipfile import ZipFile
 
 
@@ -141,14 +141,15 @@ def fetch_default_addons(replace: bool = False) -> List[str]:
 
 def add_default_addons(
     addons_list: List[str],
-    exclude_list: Optional[List[DefaultAddons]] = None,
+    exclude_list: Optional[List[Union[DefaultAddons, str]]] = None,
 ) -> None:
     """
-    Adds the installed default addons, minus any specified in exclude_list,
-    to addons_list
+    Adds the installed default addons, minus any specified in exclude_list
+    (by member or name), to addons_list
     """
+    excluded = {DefaultAddons(addon) for addon in exclude_list or []}
     for addon in DefaultAddons:
-        if addon in (exclude_list or []):
+        if addon in excluded:
             continue
         path = get_addon_path(addon.name)
         # Installed by `camouwolf fetch`. Without it the browser still

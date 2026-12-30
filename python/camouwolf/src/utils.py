@@ -1666,7 +1666,7 @@ def launch_options(
     addons: Optional[List[str]] = None,
     fonts: Optional[List[str]] = None,
     custom_fonts_only: Optional[bool] = None,
-    exclude_addons: Optional[List[DefaultAddons]] = None,
+    exclude_addons: Optional[List[Union[DefaultAddons, str]]] = None,
     screen: Optional[Screen] = None,
     window: Optional[Tuple[int, int]] = None,
     fingerprint: Optional[Dict[str, Any]] = None,
@@ -1755,8 +1755,8 @@ def launch_options(
             Font families to report installed, in addition to the identity's own.
         custom_fonts_only (Optional[bool]):
             Report only `fonts` installed, without the identity's own.
-        exclude_addons (Optional[List[DefaultAddons]]):
-            Default addons to exclude. Passed as a list of camouwolf.DefaultAddons enums.
+        exclude_addons (Optional[List[Union[DefaultAddons, str]]]):
+            Default addons to exclude, as camouwolf.DefaultAddons members or their names.
         screen (Optional[Screen]):
             Constrains the screen dimensions of the generated fingerprint.
         window (Optional[Tuple[int, int]]):
