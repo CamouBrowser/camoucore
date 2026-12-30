@@ -41,6 +41,8 @@ const PAGES: Record<string, string> = {
 <a href="{other}/">Elsewhere</a>`,
 	"/frame": `<!doctype html><label>Card password <input type="password"></label>`,
 	"/links": `<!doctype html><title>Links</title><h1>Links</h1><p>Done here? <a href="/">Back to the form</a></p>`,
+	"/opens": `<!doctype html><title>Opens</title><a href="/closes" target="_blank">Sign in</a>`,
+	"/closes": `<!doctype html><title>Closes</title><button onclick="window.close()">Allow</button>`,
 	// An embedded widget: a frame in a closed shadow root, whose button is
 	// in another. Firefox's snapshot reaches neither (Chromium's reaches both).
 	// A press tells the page.
@@ -264,6 +266,26 @@ describe.runIf(
 			}),
 		).toMatchObject({ url });
 		expect((await tool("snapshot", { session_id })).title).toBe("Form");
+		await tool("session_close", { session_id });
+	});
+
+	it("answers a click that closes its own tab with the tab left", async () => {
+		const { session_id } = await tool("session_open");
+		await tool("navigate", { session_id, url: `${url}opens` });
+		let { snapshot } = await tool("snapshot", { session_id });
+		await tool("click", { session_id, ref: refOf(snapshot, "Sign in") });
+		// Playwright tells of a tab once it has its page, which the click does not wait for.
+		const tabs = async () => (await tool("tabs", { session_id })).tabs;
+		await expect.poll(tabs, { timeout: 10_000 }).toHaveLength(2);
+		await tool("switch_tab", { session_id, index: 1 });
+		({ snapshot } = await tool("snapshot", { session_id }));
+		expect(
+			await tool("click", { session_id, ref: refOf(snapshot, "Allow") }),
+		).toMatchObject({
+			url: `${url}opens`,
+			tab_closed: expect.stringContaining("tab 0"),
+		});
+		expect(await tabs()).toHaveLength(1);
 		await tool("session_close", { session_id });
 	});
 

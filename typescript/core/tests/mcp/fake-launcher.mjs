@@ -64,6 +64,11 @@ export const page = {
 	 */
 	clickNavigates: undefined,
 	/**
+	 * Whether the next click or key closes its own tab: "during" it, so that it
+	 * rejects as Playwright's does, or "after" it returned.
+	 */
+	pressCloses: undefined,
+	/**
 	 * The page's other frames: each with its URL, its box on the page (or none
 	 * for one that is not laid out), and the text it draws, in no field.
 	 */
@@ -206,6 +211,20 @@ function fakePage(url = "about:blank", context) {
 		const navigation = page.clickNavigates;
 		if (navigation) setTimeout(() => startNavigation(navigation), 10);
 	};
+	let closed = false;
+	/** A press by `call`, which closes the tab when page.pressCloses says so. */
+	const pressed = (call) => {
+		const when = page.pressCloses;
+		page.pressCloses = undefined;
+		if (!when) return;
+		const close = () => {
+			closed = true;
+			for (const listener of listeners.close ?? []) listener();
+		};
+		if (when === "after") return void setTimeout(close, 10);
+		close();
+		throw new Error(`${call}: Target page, context or browser has been closed`);
+	};
 	const field = { "aria-ref=user": "user", "aria-ref=pass": "pass" };
 	const locator = (selector) => {
 		const act = (action) => async (argument) => {
@@ -264,6 +283,7 @@ function fakePage(url = "about:blank", context) {
 				await act("click")(argument);
 				if (selector === "aria-ref=pass") page.unmasked = page.unmasks;
 				clicked();
+				pressed("mouse.up");
 			},
 			hover: act("hover"),
 			pressSequentially: async (text) => {
@@ -309,6 +329,7 @@ function fakePage(url = "about:blank", context) {
 			return { status: () => 200 };
 		},
 		url: () => page.unannounced ?? url,
+		isClosed: () => closed,
 		title: async () => page.title,
 		ariaSnapshot: async (options) => {
 			note({ action: "ariaSnapshot", options });
@@ -346,11 +367,13 @@ function fakePage(url = "about:blank", context) {
 				note({ action: "mouseClick", x, y });
 				page.cursor = { x, y };
 				clicked();
+				pressed("mouse.up");
 			},
 		},
 		keyboard: {
 			press: async (key) => {
 				note({ action: "key", key });
+				pressed("keyboard.press");
 				const login = page.login;
 				if (!login) return;
 				if (key === "ArrowDown") {

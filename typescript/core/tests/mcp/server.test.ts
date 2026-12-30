@@ -102,6 +102,7 @@ describe("camoucore-mcp tools", () => {
 		fake.page.title = "A page";
 		fake.page.login = undefined;
 		fake.page.clickNavigates = undefined;
+		fake.page.pressCloses = undefined;
 		fake.page.childFrames = [];
 		fake.page.text = "Go";
 		fake.page.fields = [];
@@ -715,6 +716,37 @@ describe("camoucore-mcp tools", () => {
 			url: "https://b.example/",
 			tabs: 2,
 		});
+	});
+
+	it.each([
+		["click", { ref: "e2" }, "during"],
+		["click", { ref: "e2" }, "after"],
+		["click_at", { x: 5, y: 5 }, "during"],
+		["press_key", { key: "Enter" }, "during"],
+	])("%s %j that closes its own tab %s it is a success on the tab left", async (tool, args, when) => {
+		fake.page.restored = ["https://a.example/", "https://b.example/"];
+		const mcp = await connect({}, { profile: makeProfile() });
+		const session_id = await open(mcp, { profile: true });
+		await mcp.tool("switch_tab", { session_id, index: 1 });
+		fake.page.pressCloses = when;
+		const { json, isError } = await mcp.tool(tool, { session_id, ...args });
+		expect(isError).toBe(false);
+		expect(json).toMatchObject({
+			url: "https://a.example/",
+			tab_closed: "This closed its tab. The tools now act on tab 0.",
+		});
+		const { tabs } = (await mcp.tool("tabs", { session_id })).json;
+		expect(tabs.map((tab: any) => tab.url)).toEqual(["https://a.example/"]);
+	});
+
+	it("a click that closes the only tab is refused, and so is one that fails in an open tab", async () => {
+		const mcp = await connect();
+		const session_id = await open(mcp);
+		const lost = await mcp.tool("click", { session_id, ref: "gone" });
+		expect(lost.isError).toBe(true);
+		fake.page.pressCloses = "during";
+		const last = await mcp.tool("click", { session_id, ref: "e2" });
+		expect(last.isError).toBe(true);
 	});
 
 	it("shows no tab a profile opened outside the allowed domains", async () => {

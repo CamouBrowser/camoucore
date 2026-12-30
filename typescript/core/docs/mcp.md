@@ -82,6 +82,10 @@ one that ends without a page (a 204, a download, a failure) is waited for only
 until it ends. The page the next call reads, and the `url` that `click`,
 `click_at`, `type` and `press_key` answer with, are then where the action led.
 
+A click or key that closes its own tab, such as a popup's last button, is a
+success: the answer says so in `tab_closed`, names the tab the tools act on now,
+and gives that tab's `url`.
+
 ## Secrets
 
 Passwords and one-time codes go in a JSON file that only you can read, scoped
