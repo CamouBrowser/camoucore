@@ -41,8 +41,8 @@ const PAGES: Record<string, string> = {
 <a href="{other}/">Elsewhere</a>`,
 	"/frame": `<!doctype html><label>Card password <input type="password"></label>`,
 	"/links": `<!doctype html><title>Links</title><h1>Links</h1><p>Done here? <a href="/">Back to the form</a></p>`,
-	"/opens": `<!doctype html><title>Opens</title><a href="/closes" target="_blank">Sign in</a>`,
-	"/closes": `<!doctype html><title>Closes</title><button onclick="window.close()">Allow</button>`,
+	"/opens": `<!doctype html><title>Opens</title><h1>Opens</h1><a href="/closes" target="_blank">Sign in</a>`,
+	"/closes": `<!doctype html><title>Closes</title><h1>Closes</h1><button onclick="window.close()">Allow</button>`,
 	// An embedded widget: a frame in a closed shadow root, whose button is
 	// in another. Firefox's snapshot reaches neither (Chromium's reaches both).
 	// A press tells the page.
