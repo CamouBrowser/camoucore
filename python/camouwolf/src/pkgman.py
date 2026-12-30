@@ -119,7 +119,6 @@ tagged_versions = PKGMAN.tagged_versions
 release_versions = PKGMAN.release_versions
 _not_installed_message = PKGMAN.not_installed_message
 installed_verstr = PKGMAN.installed_verstr
-_root_install_supported = PKGMAN.root_install_supported
 camouwolf_path = PKGMAN.browser_path
 get_path = PKGMAN.get_path
 launch_path = PKGMAN.launch_path

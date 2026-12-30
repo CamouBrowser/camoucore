@@ -96,7 +96,6 @@ export const {
 	listAvailableVersions,
 	taggedVersions,
 	installedVerStr,
-	rootInstallSupported,
 	getPath,
 	launchPath,
 	selectedLaunchPath,

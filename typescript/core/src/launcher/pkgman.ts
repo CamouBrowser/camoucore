@@ -974,24 +974,6 @@ export class Pkgman {
 		return version.fullString;
 	};
 
-	/**
-	 * Whether the install directory's root holds a supported build.
-	 *
-	 * Only the pre-multiversion flat layout wrote version.json at the root; the
-	 * versioned layout keeps it under browsers/<repo>/<version>/. A missing root
-	 * version.json means "no legacy install here", so the caller should fall
-	 * through to a fetch rather than raise. The alpha.1 floor masked this: no
-	 * install was ever unsupported, so this branch was never reached.
-	 */
-	rootInstallSupported = (): boolean => {
-		try {
-			return this.isSupported(this.versionFromPath());
-		} catch (error) {
-			if (error instanceof FileNotFoundError) return false;
-			throw error;
-		}
-	};
-
 	/** What is missing -- the paired build, a pin, or a channel -- and how to get it. */
 	notInstalledError = (): BrowserNotInstalled => {
 		const config = this.multiversion.loadConfig();
@@ -1016,8 +998,6 @@ export class Pkgman {
 	 */
 	private resolveInstalledPath(downloadIfMissing: boolean): string | null {
 		const multiversion = this.multiversion;
-		multiversion.removeIncompatibleData();
-
 		const active = multiversion.getActivePath();
 		if (active) {
 			const installed = this.versionFromPath(active);
@@ -1030,14 +1010,14 @@ export class Pkgman {
 			if (this.isSupported(installed)) return active;
 		}
 
-		const installDir = this.installDir;
-		if (!fs.existsSync(installDir) || fs.readdirSync(installDir).length === 0) {
-			if (!downloadIfMissing) throw this.notInstalledError();
-		} else if (this.rootInstallSupported()) {
-			return installDir;
-		} else if (!downloadIfMissing) {
-			// Other builds are installed, but not the one this release pairs with.
-			if (this.pins.effectivePin(multiversion.loadConfig())) {
+		if (!downloadIfMissing) {
+			// Only the layout from before builds were installed side by side had
+			// a version.json at the root. Nothing launches that install.
+			const hasBuild =
+				multiversion.listInstalled().length > 0 ||
+				fs.existsSync(path.join(this.installDir, "version.json"));
+			// Under a pin, other builds may be installed, but not the paired one.
+			if (this.pins.effectivePin(multiversion.loadConfig()) || !hasBuild) {
 				throw this.notInstalledError();
 			}
 			throw new UnsupportedVersion(
@@ -1079,9 +1059,6 @@ export class Pkgman {
 		const active = this.multiversion.getActivePath();
 		if (active && this.isSupported(this.versionFromPath(active))) {
 			return active;
-		}
-		if (fs.existsSync(this.installDir) && this.rootInstallSupported()) {
-			return this.installDir;
 		}
 		const { name, title } = this.product;
 		throw new UnsupportedVersion(

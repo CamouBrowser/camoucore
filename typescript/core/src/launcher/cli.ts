@@ -708,9 +708,6 @@ export class Cli {
 
 	/** What `fetch` does: the browser (or a named fetch's build), then the GeoIP database, the BrowserForge data and any default addons. */
 	fetch = async (version?: string, namedVersion?: string): Promise<void> => {
-		// Clean up an incompatible old data directory
-		this.multiversion.removeIncompatibleData();
-
 		const named = this.hooks.fetchNamed ?? {};
 		const config = this.multiversion.loadConfig();
 		// After `fetch <name>`, a plain `fetch` follows that channel.

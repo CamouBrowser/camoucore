@@ -7,6 +7,7 @@
  * pinned build, and `repo_cache.json` what the last `<launcher> sync` found.
  * A launcher's Pkgman (./pkgman.ts) owns its Multiversion.
  */
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -26,6 +27,18 @@ import {
 	type Pkgman,
 	type Version,
 } from "./pkgman.js";
+
+/** How old an unfinished install is when its process must have been killed. */
+const ABANDONED_MS = 24 * 3600 * 1000;
+
+/** Python's shutil.rmtree(dir, ignore_errors=True). */
+function removeQuietly(dir: string): void {
+	try {
+		fs.rmSync(dir, { recursive: true, force: true });
+	} catch {
+		// Left for a later install to remove.
+	}
+}
 
 /** A launcher's config.json. */
 export interface LauncherConfig {
@@ -232,19 +245,6 @@ export class Multiversion {
 		return path.join(this.installDir, INSTALL_FLAG);
 	}
 
-	/** Delete a cache directory written before the versioned layout (no compat flag). */
-	removeIncompatibleData = (): void => {
-		const installDir = this.installDir;
-		if (
-			fs.existsSync(installDir) &&
-			fs.readdirSync(installDir).length > 0 &&
-			!fs.existsSync(this.compatFlag)
-		) {
-			rprint("Cleaning old data...", "yellow");
-			fs.rmSync(installDir, { recursive: true, force: true });
-		}
-	};
-
 	/**
 	 * Load user config from disk, or return an empty object.
 	 */
@@ -343,7 +343,9 @@ export class Multiversion {
 			for (const versionEntry of fs.readdirSync(repoDir, {
 				withFileTypes: true,
 			})) {
-				if (!versionEntry.isDirectory()) continue;
+				// A dot folder is an install still being unpacked.
+				if (!versionEntry.isDirectory() || versionEntry.name.startsWith("."))
+					continue;
 				const versionDir = path.join(repoDir, versionEntry.name);
 				const versionJson = path.join(versionDir, "version.json");
 				if (!fs.existsSync(versionJson)) continue;
@@ -468,6 +470,10 @@ export class Multiversion {
 	/**
 	 * Install to browsers/{repoName}/{version}-{build}-{sha8}; the suffix is
 	 * omitted when the release carries no sha.
+	 *
+	 * The build is unpacked into a dot folder beside that one and renamed into
+	 * place, so the folder appears whole, and installs of one build at the same
+	 * time do not touch each other's files: the first to finish stays.
 	 */
 	installVersioned = async (
 		fetcher: BrowserFetcher,
@@ -483,12 +489,11 @@ export class Multiversion {
 			fetcher.build,
 			sha8,
 		);
-		const installPath = path.join(this.browsersDir, repoName, versionFolder);
+		const repoDir = path.join(this.browsersDir, repoName);
+		const installPath = path.join(repoDir, versionFolder);
+		const versionJson = path.join(installPath, "version.json");
 
-		if (
-			fs.existsSync(installPath) &&
-			fs.existsSync(path.join(installPath, "version.json"))
-		) {
+		if (fs.existsSync(versionJson)) {
 			if (!replace) {
 				const installedV = this.findInstalledByBuild(fetcher.build, repoName);
 				let changeMsg = "";
@@ -513,14 +518,24 @@ export class Multiversion {
 				return false;
 			}
 			rprint(`Replacing: ${installPath}`, "yellow");
-			fs.rmSync(installPath, { recursive: true, force: true });
 		}
 
+		const partial = path.join(repoDir, `.${randomUUID().slice(0, 8)}`);
+		const replaced = `${partial}.old`;
 		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
 		const tempFilePath = path.join(tempDir, `${name}.zip`);
 
 		try {
-			fs.mkdirSync(installPath, { recursive: true });
+			fs.mkdirSync(partial, { recursive: true });
+			for (const entry of fs.readdirSync(repoDir)) {
+				if (!entry.startsWith(".")) continue;
+				const dir = path.join(repoDir, entry);
+				// No stat when its install finishes now.
+				const modified = fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
+				if (modified && Date.now() - modified > ABANDONED_MS) {
+					removeQuietly(dir);
+				}
+			}
 
 			const tempFileStream = fs.createWriteStream(tempFilePath);
 			// finished() listens for the stream's 'error' from the start. Without a
@@ -547,9 +562,9 @@ export class Multiversion {
 			verifySha256(tempFilePath, expectedSha, `${title} v${fetcher.verstr}`);
 
 			rprint(`Extracting ${title}: ${installPath}`);
-			unzip(tempFilePath, installPath);
+			unzip(tempFilePath, partial);
 			// A zip holding one top-level directory installs its contents.
-			flattenSingleRoot(installPath);
+			flattenSingleRoot(partial);
 
 			const metadata = fetcher._selectedVersion
 				? fetcher._selectedVersion.toMetadata()
@@ -562,11 +577,31 @@ export class Multiversion {
 						interface: fetcher.installedInterface,
 					};
 			fs.writeFileSync(
-				path.join(installPath, "version.json"),
+				path.join(partial, "version.json"),
 				JSON.stringify(metadata),
 			);
 
-			makeExecutable(installPath, this.pkgman.osName);
+			makeExecutable(partial, this.pkgman.osName);
+
+			if (replace) {
+				try {
+					fs.renameSync(installPath, replaced);
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+				}
+			}
+			try {
+				fs.renameSync(partial, installPath);
+			} catch (error) {
+				if (!fs.existsSync(installPath)) throw error;
+				// Another install of this build finished first: keep it. Without
+				// a version.json it is one an older launcher, which unpacked in
+				// place, did not finish.
+				if (!fs.existsSync(versionJson)) {
+					fs.renameSync(installPath, replaced);
+					fs.renameSync(partial, installPath);
+				}
+			}
 
 			this.setActive(`browsers/${repoName}/${versionFolder}`);
 
@@ -578,12 +613,15 @@ export class Multiversion {
 			return true;
 		} catch (error) {
 			rprint(`Error: ${error}`, "red");
-			if (fs.existsSync(installPath)) {
-				fs.rmSync(installPath, { recursive: true, force: true });
-			}
 			throw error;
 		} finally {
+			removeQuietly(partial);
 			fs.rmSync(tempDir, { recursive: true, force: true });
+			// If this fails, the old build stays where it is.
+			if (fs.existsSync(replaced) && !fs.existsSync(installPath)) {
+				fs.renameSync(replaced, installPath);
+			}
+			removeQuietly(replaced);
 		}
 	};
 
@@ -613,7 +651,9 @@ export class Multiversion {
 		}
 
 		const config = this.loadConfig();
-		const relPath = path.relative(this.installDir, versionPath);
+		const relPath = path
+			.relative(this.installDir, versionPath)
+			.replaceAll(path.sep, "/");
 		if (!relPath.startsWith("..") && config.active_version === relPath) {
 			const remaining = this.listInstalled();
 			config.active_version = remaining.length

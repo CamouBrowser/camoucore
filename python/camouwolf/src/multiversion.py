@@ -24,7 +24,6 @@ CONFIG_FILE: Path = MULTIVERSION.config_file
 REPO_CACHE_FILE: Path = MULTIVERSION.repo_cache_file
 COMPAT_FLAG: Path = MULTIVERSION.compat_flag
 
-remove_incompatible_data = MULTIVERSION.remove_incompatible_data
 load_config = MULTIVERSION.load_config
 get_default_channel = MULTIVERSION.get_default_channel
 save_config = MULTIVERSION.save_config

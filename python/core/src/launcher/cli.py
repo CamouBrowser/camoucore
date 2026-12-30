@@ -285,7 +285,6 @@ class Cli:
         What `fetch` does: the browser, then the GeoIP database, the BrowserForge
         model and any default addons
         """
-        self.multiversion.remove_incompatible_data()
         config = self.multiversion.load_config()
         channel = next((n for n in self.fetch_named if config.get("channel") == f"{n}/stable"), None)
         if version in self.fetch_named:

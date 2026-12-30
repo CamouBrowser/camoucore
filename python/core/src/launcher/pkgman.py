@@ -729,27 +729,11 @@ class Pkgman:
             self.pins.warn_if_unpaired(active.parent.name, version.version or "", version.build)
         return version.full_string
 
-    def root_install_supported(self) -> bool:
-        """
-        Whether the install directory's root holds a supported build.
-
-        Only the pre-multiversion flat layout wrote version.json at the root; the
-        versioned layout keeps it under browsers/<repo>/<version>/. A missing root
-        version.json means "no legacy install here", so the caller should fall
-        through to a fetch rather than raise. The alpha.1 floor masked this: no
-        install was ever unsupported, so this branch was never reached.
-        """
-        try:
-            return self.is_supported(self.version_from_path())
-        except FileNotFoundError:
-            return False
-
     def browser_path(self, download_if_missing: bool = True) -> Path:
         """
         Full path to the active browser folder (`<launcher>_path`)
         """
         multiversion = self.multiversion
-        multiversion.remove_incompatible_data()
         active = multiversion.get_active_path()
         if active:
             installed = self.version_from_path(active)
@@ -759,20 +743,14 @@ class Pkgman:
             if self.is_supported(installed):
                 return active
 
-        install_dir = self.install_dir
-        if not os.path.exists(install_dir) or not os.listdir(install_dir):
-            if not download_if_missing:
+        if not download_if_missing:
+            # Only the layout from before builds were installed side by side had
+            # a version.json at the root. Nothing launches that install.
+            has_build = multiversion.list_installed() or (self.install_dir / 'version.json').exists()
+            # Under a pin, other builds may be installed, but not the paired one.
+            if self.pins.effective_pin() or not has_build:
                 raise self.not_installed(self.not_installed_message())
-
-        elif os.path.exists(install_dir) and self.root_install_supported():
-            return install_dir
-
-        else:
-            if not download_if_missing:
-                # Other builds are installed, but not the one this release pairs with.
-                if self.pins.effective_pin():
-                    raise self.not_installed(self.not_installed_message())
-                raise UnsupportedVersion(f"{self.product.title} executable is outdated.")
+            raise UnsupportedVersion(f"{self.product.title} executable is outdated.")
 
         self.new_fetcher().install()
 
@@ -786,8 +764,6 @@ class Pkgman:
         active = multiversion.get_active_path()
         if active and self.is_supported(self.version_from_path(active)):
             return active
-        if os.path.exists(install_dir) and self.root_install_supported():
-            return install_dir
         raise UnsupportedVersion(
             f"No available {self.product.title} build satisfies this library's minimum "
             f"({self.constraints.MIN_VERSION}). The matching browser release may not be "

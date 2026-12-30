@@ -29,7 +29,6 @@ export const REPO_CACHE_FILE: string = MULTIVERSION.repoCacheFile;
 export const COMPAT_FLAG: string = MULTIVERSION.compatFlag;
 
 export const {
-	removeIncompatibleData,
 	loadConfig,
 	getDefaultChannel,
 	saveConfig,

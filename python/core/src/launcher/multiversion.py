@@ -13,6 +13,9 @@ import os
 import shlex
 import shutil
 import tempfile
+import time
+import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional
@@ -26,6 +29,9 @@ from .browser_pin import matches
 
 if TYPE_CHECKING:
     from .pkgman import AvailableVersion, BrowserFetcher, Pkgman, Version
+
+# How old an unfinished install is when its process must have been killed.
+ABANDONED_S = 24 * 3600
 
 
 def latest_per_build(versions: List[Dict]) -> List[Dict]:
@@ -179,13 +185,6 @@ class Multiversion:
         """Marks an install directory written in the versioned layout."""
         return self.install_dir / INSTALL_FLAG
 
-    def remove_incompatible_data(self) -> None:
-        """Delete a cache directory written before the versioned layout (no compat flag)."""
-        install_dir = self.install_dir
-        if install_dir.exists() and any(install_dir.iterdir()) and not self.compat_flag.exists():
-            rprint("Cleaning old data...", fg="yellow")
-            shutil.rmtree(install_dir)
-
     def load_config(self) -> Dict:
         """
         Load user config from disk, or return empty dict
@@ -265,7 +264,8 @@ class Multiversion:
                 continue
 
             for version_dir in repo_dir.iterdir():
-                if not version_dir.is_dir():
+                # A dot folder is an install still being unpacked.
+                if not version_dir.is_dir() or version_dir.name.startswith('.'):
                     continue
 
                 version_json = version_dir / 'version.json'
@@ -371,6 +371,10 @@ class Multiversion:
     def install_versioned(self, fetcher: 'BrowserFetcher', replace: bool = False) -> bool:
         """
         Install to browsers/{repo_name}/{version}-{build}-{sha8}, suffix omitted when no sha
+
+        The build is unpacked into a dot folder beside that one and renamed into
+        place, so the folder appears whole, and installs of one build at the same
+        time do not touch each other's files: the first to finish stays.
         """
         title = self.product.title
         repo_name = self.get_repo_name(fetcher.github_repo)
@@ -380,8 +384,9 @@ class Multiversion:
             sha8 = getattr(fetcher, "installed_sha8", "")
         version_folder = version_folder_name(fetcher.version, fetcher.build, sha8)
         install_path = self.browsers_dir / repo_name / version_folder
+        version_json = install_path / 'version.json'
 
-        if install_path.exists() and (install_path / 'version.json').exists():
+        if version_json.exists():
             if not replace:
                 installed_v = self.find_installed_by_build(fetcher.build, repo_name)
                 change_msg = ""
@@ -399,10 +404,17 @@ class Multiversion:
                     self.set_active(f"browsers/{repo_name}/{version_folder}")
                 return False
             rprint(f"Replacing: {install_path}", fg="yellow")
-            shutil.rmtree(install_path)
 
+        # Not mkdtemp(): on Windows its folder is readable by its owner alone,
+        # and stays so after the rename.
+        partial = install_path.with_name(f".{uuid.uuid4().hex[:8]}")
+        replaced = partial.with_name(f"{partial.name}.old")
         try:
-            install_path.mkdir(parents=True, exist_ok=True)
+            partial.mkdir(parents=True)
+            for entry in partial.parent.glob('.*'):
+                with suppress(FileNotFoundError):  # its install may finish now
+                    if time.time() - entry.stat().st_mtime > ABANDONED_S:
+                        shutil.rmtree(entry, ignore_errors=True)
 
             with tempfile.NamedTemporaryFile() as temp_file:
                 fetcher.download_file(temp_file, fetcher.url)
@@ -415,9 +427,9 @@ class Multiversion:
                 verify_sha256(temp_file, expected_sha, desc=f"{title} v{fetcher.verstr}")
 
                 rprint(f'Extracting {title}: {install_path}')
-                unzip(temp_file, str(install_path))
+                unzip(temp_file, str(partial))
                 # A zip holding one top-level directory installs its contents.
-                flatten_single_root(install_path)
+                flatten_single_root(partial)
 
                 if fetcher._selected_version:
                     metadata = fetcher._selected_version.to_metadata()
@@ -430,11 +442,26 @@ class Multiversion:
                         'created_at': getattr(fetcher, "installed_created_at", None),
                         'interface': getattr(fetcher, "installed_interface", 1),
                     }
-                with open(install_path / 'version.json', 'wb') as f:
+                with open(partial / 'version.json', 'wb') as f:
                     f.write(dumps(metadata).encode('utf-8'))
 
             if self.pkgman.os_name != 'win':
-                os.system(f'chmod -R 755 {shlex.quote(str(install_path))}')  # nosec
+                os.system(f'chmod -R 755 {shlex.quote(str(partial))}')  # nosec
+
+            if replace:
+                with suppress(FileNotFoundError):
+                    install_path.rename(replaced)
+            try:
+                partial.rename(install_path)
+            except OSError:
+                if not install_path.exists():
+                    raise
+                # Another install of this build finished first: keep it. Without
+                # a version.json it is one an older launcher, which unpacked in
+                # place, did not finish.
+                if not version_json.exists():
+                    install_path.rename(replaced)
+                    partial.rename(install_path)
 
             self.set_active(f"browsers/{repo_name}/{version_folder}")
 
@@ -447,9 +474,13 @@ class Multiversion:
 
         except Exception as e:
             rprint(f"Error: {e}", fg="red")
-            if install_path.exists():
-                shutil.rmtree(install_path)
             raise
+        finally:
+            shutil.rmtree(partial, ignore_errors=True)
+            # Also after a Ctrl+C. If this fails, the old build stays where it is.
+            if replaced.exists() and not install_path.exists():
+                replaced.rename(install_path)
+            shutil.rmtree(replaced, ignore_errors=True)
 
     def remove_version(self, path: Path) -> bool:
         """
@@ -470,7 +501,7 @@ class Multiversion:
 
         config = self.load_config()
         try:
-            rel_path = str(path.relative_to(self.install_dir))
+            rel_path = path.relative_to(self.install_dir).as_posix()
             if config.get('active_version') == rel_path:
                 remaining = self.list_installed()
                 config['active_version'] = remaining[0].relative_path if remaining else None
