@@ -6,9 +6,9 @@ GitHub is a table of responses here; nothing reaches the network.
 
 import base64
 import dataclasses
+import json
 from pathlib import Path
 
-import json
 import pytest
 
 from camou_browser_ci import pair
