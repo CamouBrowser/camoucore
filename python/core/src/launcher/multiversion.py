@@ -474,12 +474,13 @@ class Multiversion:
 
         except Exception as e:
             rprint(f"Error: {e}", fg="red")
-            if replaced.exists() and not install_path.exists():
-                replaced.rename(install_path)
             raise
         finally:
-            for folder in (partial, replaced):
-                shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(partial, ignore_errors=True)
+            # Also after a Ctrl+C. If this fails, the old build stays where it is.
+            if replaced.exists() and not install_path.exists():
+                replaced.rename(install_path)
+            shutil.rmtree(replaced, ignore_errors=True)
 
     def remove_version(self, path: Path) -> bool:
         """

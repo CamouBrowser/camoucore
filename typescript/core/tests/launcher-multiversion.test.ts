@@ -7,6 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { Writable } from "node:stream";
@@ -334,6 +335,36 @@ describe.each(ENGINES)("%s", (name, engine) => {
 		await fetcher.install(true);
 		expect(files(folder)).toEqual(["browser-bin", "lib.so", "version.json"]);
 		expect(files(path.dirname(folder))).toEqual([path.basename(folder)]);
+	});
+
+	it("a replace that fails at the swap, and cannot put the old build back, keeps it", async () => {
+		const [fetcher, folder] = fetcherOf(ARCHIVE);
+		await fetcher.install();
+		fs.writeFileSync(path.join(folder, "old"), "");
+		// A virus scanner on Windows holds a file, of the new build and of the old one.
+		const rename = fs.renameSync;
+		const mock = vi
+			.spyOn(fs.default, "renameSync")
+			.mockImplementation((from, to) => {
+				if (to === folder) throw new Error("EPERM");
+				rename(from, to);
+			});
+		syncBuiltinESMExports();
+		try {
+			await expect(fetcher.install(true)).rejects.toThrow("EPERM");
+		} finally {
+			mock.mockRestore();
+			syncBuiltinESMExports();
+		}
+
+		const kept = files(path.dirname(folder));
+		expect(kept).toEqual([expect.stringMatching(/\.old$/)]);
+		expect(files(path.join(path.dirname(folder), kept[0]))).toEqual([
+			"browser-bin",
+			"lib.so",
+			"old",
+			"version.json",
+		]);
 	});
 
 	it("a killed install is not an install, and is removed a day later", async () => {

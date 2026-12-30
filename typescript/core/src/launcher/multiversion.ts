@@ -613,14 +613,15 @@ export class Multiversion {
 			return true;
 		} catch (error) {
 			rprint(`Error: ${error}`, "red");
-			if (fs.existsSync(replaced) && !fs.existsSync(installPath)) {
-				fs.renameSync(replaced, installPath);
-			}
 			throw error;
 		} finally {
 			removeQuietly(partial);
-			removeQuietly(replaced);
 			fs.rmSync(tempDir, { recursive: true, force: true });
+			// If this fails, the old build stays where it is.
+			if (fs.existsSync(replaced) && !fs.existsSync(installPath)) {
+				fs.renameSync(replaced, installPath);
+			}
+			removeQuietly(replaced);
 		}
 	};
 

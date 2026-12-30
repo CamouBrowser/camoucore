@@ -8,6 +8,7 @@ import json
 import os
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -178,6 +179,33 @@ def test_replace_swaps_the_build_once_the_new_one_is_ready(launcher):
     fetcher.install(replace=True)
     assert _files(folder) == ["browser-bin", "lib.so", "version.json"]
     assert _files(folder.parent) == [folder.name]
+
+
+@pytest.mark.parametrize("failures,error,left", [
+    # A virus scanner on Windows holds a file, of the new build and then of the old one.
+    (2, PermissionError, ".old"),
+    (1, KeyboardInterrupt, ""),
+])
+def test_a_replace_that_fails_at_the_swap_keeps_the_old_build(launcher, monkeypatch, failures, error, left):
+    fetcher, folder = _fetcher(launcher, ARCHIVE)
+    fetcher.install()
+    (folder / "old").write_text("")
+    rename, failed = Path.rename, []
+
+    def failing(self, target):
+        if Path(target) == folder and len(failed) < failures:
+            failed.append(self)
+            raise error
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", failing)
+    with pytest.raises(error):
+        fetcher.install(replace=True)
+
+    # Back in its place, or beside it when even that fails.
+    [kept] = folder.parent.iterdir()
+    assert kept.name.endswith(left or folder.name)
+    assert _files(kept) == ["browser-bin", "lib.so", "old", "version.json"]
 
 
 def test_a_killed_install_is_not_an_install_and_is_removed_a_day_later(launcher):
