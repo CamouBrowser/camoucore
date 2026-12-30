@@ -1914,6 +1914,9 @@ def launch_options(
     # virtual display that owns it.
     env = dict(environ) if env is None else dict(env)
     ensure_browser_profile_dir(env)
+    # Chromium built without Google's keys says so in a bar on the startup tab,
+    # which takes its height from the page. 'no' is Chromium's own way to turn it off.
+    env.setdefault('GOOGLE_API_KEY', 'no')
 
     # ---- the binary --------------------------------------------------------
     # CAMOUWOLF_EXECUTABLE_PATH points every launch at a specific build without
