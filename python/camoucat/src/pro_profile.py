@@ -123,7 +123,7 @@ def content_key(account_id: int) -> bytes:
 
 def _transfer(method: str, url: str, what: str, *, data: Optional[bytes] = None, headers: Optional[Dict[str, str]] = None) -> bytes:
     failure = ""
-    for delay in (*pro.MINT_RETRY_S, None):
+    for delay in (*pro.core.MINT_RETRY_S, None):
         try:
             response = requests.request(method, url, data=data, headers=headers, timeout=120)
             if response.ok:
@@ -477,14 +477,14 @@ def _commit_served(
         "release": "1" if release else "0",
         "crashed": "1" if crashed else "0",
     }
-    for delay in (*pro.MINT_RETRY_S, None):
+    for delay in (*pro.core.MINT_RETRY_S, None):
         try:
             with packed.open("rb") as body:
                 answer = lease.send("PUT", section["state"]["archive"], params, data=body, content_type=ARCHIVE_TYPE).json()
             packed.unlink(missing_ok=True)
             return int(answer["version"])
         except ProError as error:
-            if delay is None or not pro._transient(error):
+            if delay is None or not pro.core.transient(error):
                 raise
             time.sleep(error.retry_after or delay)
     raise AssertionError("unreachable")

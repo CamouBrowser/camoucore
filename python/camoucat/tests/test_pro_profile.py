@@ -326,7 +326,7 @@ def cloud(monkeypatch, tmp_path):
     monkeypatch.setenv(pro.KEY_ENV, KEY)
     monkeypatch.delenv(pro.LEASE_FILE_ENV, raising=False)
     monkeypatch.delenv(pro_profile.CONTENT_KEY_ENV, raising=False)
-    monkeypatch.setattr(pro, "MINT_RETRY_S", (0, 0, 0))
+    monkeypatch.setattr(pro.core, "MINT_RETRY_S", (0, 0, 0))
     yield fake
     pro._release_all()
     server.shutdown()
@@ -790,7 +790,7 @@ def test_a_session_left_behind_on_an_older_version_is_kept_as_a_conflict(bundle)
 
 
 def test_a_held_profile_is_waited_for_until_its_session_lets_go(cloud, monkeypatch):
-    monkeypatch.setattr(pro, "PROFILE_POLL_S", 0)
+    monkeypatch.setattr(pro.core, "PROFILE_POLL_S", 0)
     held = (409, {"error": "lease_conflict", "message": "held", "retry_after": 30, "details": {"holder": {}}})
     cloud.script("/api/v1/leases", held, held)
     lease = pro.acquire(BUILD, "win", KEY, {"profile": "linkedin-01"})

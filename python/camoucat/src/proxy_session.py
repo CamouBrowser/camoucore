@@ -27,10 +27,10 @@ BYPASS = "localhost,127.0.0.1,::1,*.local"
 
 def log_notices(notices: Any) -> None:
     """Say what the API had to say about a mint or a proxy session: a replaced static IP, and the like."""
-    for notice in notices or ():
-        # A host profile's machine notices are LeakWarnings (pro.warn_host_notices), not log lines.
-        if isinstance(notice, dict) and notice.get("message") and notice.get("code") not in pro.HOST_NOTICE_LEAKS:
-            log.warning("camoucat: %s (%s)", notice["message"], notice.get("code") or "notice")
+    # A host profile's machine notices are LeakWarnings (pro.warn_host_notices), not log lines.
+    pro.PRO.log_notices(
+        [n for n in notices or () if isinstance(n, dict) and n.get("code") not in pro.HOST_NOTICE_LEAKS]
+    )
 
 
 class ProxySession:
@@ -99,14 +99,14 @@ class ProxySession:
                     f"/api/v1/proxy/sessions/{self.session_id}/heartbeat",
                     {},
                     key=self._key,
-                    timeout=pro.HEARTBEAT_TIMEOUT_S,
+                    timeout=pro.core.HEARTBEAT_TIMEOUT_S,
                     base=self._base,
                 )
             except ProError as error:
                 if self._stop.is_set():
                     return
-                if pro._transient(error) or (error.status or 0) >= 500:
-                    backoff = pro.HEARTBEAT_BACKOFF_S
+                if pro.core.transient(error) or (error.status or 0) >= 500:
+                    backoff = pro.core.HEARTBEAT_BACKOFF_S
                     wait = error.retry_after or backoff[min(failures, len(backoff) - 1)]
                     failures += 1
                     continue
@@ -138,13 +138,13 @@ class ProxySession:
                     f"/api/v1/proxy/sessions/{self.session_id}/release",
                     {"reason": reason},
                     key=self._key,
-                    timeout=pro.RELEASE_TIMEOUT_S,
+                    timeout=pro.core.RELEASE_TIMEOUT_S,
                     base=self._base,
                 )
                 done = True
                 break
             except ProError as error:
-                if attempt or not pro._transient(error):
+                if attempt or not pro.core.transient(error):
                     # It lapses by itself once its heartbeats stop.
                     log.warning("camoucat: releasing managed proxy session %s failed: %s", self.session_id, error)
                     break
