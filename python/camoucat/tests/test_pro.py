@@ -176,8 +176,8 @@ def api(monkeypatch, tmp_path):
     monkeypatch.setenv(pro.API_ENV, f"http://127.0.0.1:{server.server_address[1]}")
     monkeypatch.delenv(pro.KEY_ENV, raising=False)
     monkeypatch.delenv(pro.LEASE_FILE_ENV, raising=False)
-    monkeypatch.setattr(pro, "MINT_RETRY_S", (0, 0, 0))
-    monkeypatch.setattr(pro, "HEARTBEAT_BACKOFF_S", (0.01,))
+    monkeypatch.setattr(pro.core, "MINT_RETRY_S", (0, 0, 0))
+    monkeypatch.setattr(pro.core, "HEARTBEAT_BACKOFF_S", (0.01,))
     yield fake
     pro._release_all()
     server.shutdown()
@@ -695,14 +695,14 @@ def dev_build(api, pro_build, monkeypatch):
     monkeypatch.delenv(pro.API_ENV)
     declared = json.loads((pro_build.parent / "pro-build.json").read_text())
     (pro_build.parent / "pro-build.json").write_text(json.dumps({**declared, "api": DEV_API}))
-    called, request = [], pro.requests.request
+    called, request = [], pro.core.requests.request
 
     # The fake API speaks http, so a request addressed to DEV_API is served by it.
     def serve(method, url, **kwargs):
         called.append(url)
         return request(method, url.replace(DEV_API, fake), **kwargs)
 
-    monkeypatch.setattr(pro.requests, "request", serve)
+    monkeypatch.setattr(pro.core.requests, "request", serve)
     monkeypatch.setenv(pro.KEY_ENV, KEY)
     return SimpleNamespace(path=pro_build, called=called, fake=fake)
 

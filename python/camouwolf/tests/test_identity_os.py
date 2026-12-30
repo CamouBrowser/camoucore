@@ -1,4 +1,4 @@
-"""Which OS a launch claims: this machine's on a standard build, Windows on Linux too on a Pro one."""
+"""Which OS a launch on a standard build claims: this machine's. A Pro build's is in test_pro.py."""
 
 import warnings
 
@@ -58,11 +58,3 @@ def test_an_accepted_os_is_launched(launch):
 def test_a_list_with_this_machines_os_uses_it(launch):
     with pytest.warns(LeakWarning, match='this launch uses Linux'):
         assert launch(os=['windows', 'linux']) == 'linux'
-
-
-def test_a_pro_build_also_claims_windows(launch, bundle):
-    (bundle.parent / 'pro-build.json').write_text('{}')
-    assert launch(os='windows') == 'windows'
-    assert {launch() for _ in range(20)} == {'linux', 'windows'}
-    with pytest.raises(UnsupportedOSSpoof):
-        launch(os='macos')

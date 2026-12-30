@@ -26,8 +26,10 @@ import {
 	BUNDLE_EXE,
 	configOf,
 	HOME,
+	PRO_EXE,
 	quietly,
 	restoreDeps,
+	stubFarm,
 	stubHost,
 	utils,
 	warnings,
@@ -874,17 +876,10 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 			return value;
 		};
 		// A Pro build claims Windows on Linux without the option that silences the warning.
-		const pro = fs.mkdtempSync(path.join(os.tmpdir(), "camouwolf-pro-"));
-		try {
-			fs.cpSync(path.dirname(BUNDLE_EXE), pro, { recursive: true });
-			fs.writeFileSync(path.join(pro, "pro-build.json"), "{}");
-			const executable_path = path.join(pro, path.basename(BUNDLE_EXE));
-			expect(await token({ os: "windows", executable_path })).toBe(
-				"ab".repeat(16),
-			);
-		} finally {
-			fs.rmSync(pro, { recursive: true });
-		}
+		stubFarm(chromeGpus("win").map(([, renderer]) => renderer));
+		expect(await token({ os: "windows", executable_path: PRO_EXE })).toBe(
+			"ab".repeat(16),
+		);
 		expect(await token({})).toBeUndefined();
 		expect(await token({ cpu: { manufacturer: "amd" } })).toBeUndefined();
 		const display = new VirtualDisplay(PRODUCT);

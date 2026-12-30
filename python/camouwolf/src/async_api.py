@@ -11,9 +11,11 @@ from typing_extensions import Literal
 
 from camoucore.launcher.async_api import AsyncBrowserManager
 from camoucore.launcher.async_api import pin_lock as _pin_lock
+from camoucore.launcher.pro import Lease
 from camoucore.virtdisplay import VirtualDisplay
 
 from . import _humanize_playwright, driver_defaults
+from .pro import PRO
 from .utils import (
     async_attach_vd,
     attach_context_defaults,
@@ -169,14 +171,34 @@ async def _launch(
     virtual_display: Optional[VirtualDisplay],
     telemetry: Optional[bool],
 ) -> Union[Browser, BrowserContext]:
+    lease = PRO.claim(from_options)
+    try:
+        return await _launch_browser(playwright, from_options, persistent_context, virtual_display, telemetry, lease)
+    except BaseException as error:
+        PRO.launch_failed(lease, error)
+        raise
+
+
+async def _launch_browser(
+    playwright: Playwright,
+    from_options: Dict[str, Any],
+    persistent_context: bool,
+    virtual_display: Optional[VirtualDisplay],
+    telemetry: Optional[bool],
+    lease: Optional[Lease],
+) -> Union[Browser, BrowserContext]:
     if persistent_context:
         context = await playwright.chromium.launch_persistent_context(**persistent_context_options(from_options))
+        if lease:
+            PRO.attach_lease(lease, context, 'close', is_async=True)
         driver_defaults.mark(context)
         start_telemetry(context, from_options, telemetry, persistent=True)
         return await async_attach_vd(context, virtual_display)
 
     warn_addons_without_profile(from_options)
     browser = await playwright.chromium.launch(**from_options)
+    if lease:
+        PRO.attach_lease(lease, browser, 'disconnected', is_async=True)
     attach_context_defaults(browser, from_options)
     start_telemetry(browser, from_options, telemetry, persistent=False)
     return await async_attach_vd(browser, virtual_display)

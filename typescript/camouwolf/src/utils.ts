@@ -68,6 +68,7 @@ import {
 	RuntimeError,
 	UnknownIPLocation,
 	UnknownProperty,
+	UnsupportedOSSpoof,
 	ValueError,
 } from "./exceptions.js";
 import {
@@ -96,6 +97,7 @@ import {
 import { GPU_SWITCHES, GpuDisplay, selectGpu } from "./gpudisplay.js";
 import { hostGpu, rendersOnHardware } from "./host_rendering.js";
 import { type HumanizeSetting, normalize } from "./humanize.js";
+import { getActivePath } from "./multiversion.js";
 import { DEFAULTS_FILE, INSTALL_DIR, loadDataFile, OS_NAME } from "./paths.js";
 import {
 	buildFile,
@@ -106,6 +108,14 @@ import {
 	selectedLaunchPath,
 	warnIfPackageOutdated,
 } from "./pkgman.js";
+import {
+	checkServed,
+	RENDER_FILE_ENV,
+	readBuild,
+	refuseLocalRendering,
+	servedGpus,
+	takeLease,
+} from "./pro.js";
 import { PRODUCT } from "./product.js";
 import {
 	comparePyStr,
@@ -188,6 +198,7 @@ export const utilsDeps = {
 	warnIfPackageOutdated,
 	addDefaultAddons,
 	confirmPaths,
+	getActivePath,
 	installedVerStr: (): string => installedVerStr(),
 	launchPath,
 	selectedLaunchPath,
@@ -599,12 +610,39 @@ function setDefault(target: Config, key: string, value: unknown): void {
 	if (!(key in target)) target[key] = value;
 }
 
+const PRO_NOT_AVAILABLE =
+	"rendering='pro' draws on a real GPU in the render farm, which needs Camouwolf Pro. Camouwolf Pro " +
+	"is not out yet; it will need a subscription. Until then use rendering='host' (this machine's own " +
+	"GPU, or software rendering) or rendering='spoofed' (another GPU's name, which a page can disprove).";
+
+/**
+ * Refuse an identity Camouwolf Pro does not draw, whoever names it: `os`, the
+ * fingerprint or the user agent in `config`. Accepting the leaks does not help,
+ * since the browser has nothing else to draw it with.
+ */
+function checkProIdentity(
+	os: ListOrString,
+	config: Config,
+	fingerprint: Record<string, any> | null | undefined,
+): void {
+	const claimed: unknown[] = [os].flat().map((name) => OS_KEYS[name]);
+	if (fingerprint != null) claimed.push(fingerprintOs(fingerprint));
+	if (config["navigator.userAgent"]) claimed.push(getTargetOs(config));
+	if (utilsDeps.osName() !== "lin" || claimed.some((key) => key !== "win")) {
+		throw new UnsupportedOSSpoof(
+			"Camouwolf Pro draws a Windows identity on a Linux machine, and no other. " +
+				"Leave `os` out, or launch a standard build.",
+		);
+	}
+}
+
 /**
  * Warns for each coherence violation the launch left in place because the
  * caller set the values involved. Camouwolf does not overwrite what the caller
  * passed, but an identity no real machine presents is detectable.
  */
-/** Refuse a `rendering` this build or this launch's other options rule out. */
+/** Refuse a `rendering` this launch's other options rule out. Whether the build
+ * has it is launchOptions' to say, once it knows the build. */
 function checkRendering(
 	rendering: string | null | undefined,
 	passthrough: boolean,
@@ -616,13 +654,7 @@ function checkRendering(
 			`rendering=${pyRepr(rendering)}: expected 'host', 'spoofed' or 'pro'`,
 		);
 	}
-	if (rendering === "pro") {
-		throw new ProNotAvailable(
-			"rendering='pro' draws on a real GPU in the render farm, which needs Camouwolf Pro. Camouwolf Pro " +
-				"is not out yet; it will need a subscription. Until then use rendering='host' (this machine's own " +
-				"GPU, or software rendering) or rendering='spoofed' (another GPU's name, which a page can disprove).",
-		);
-	}
+	if (rendering === "pro") return;
 	if (passthrough) {
 		throw new ValueError(
 			`rendering=${pyRepr(rendering)} sets an identity, which passthrough=True launches without`,
@@ -1287,8 +1319,10 @@ export async function contextIdentity(
 		launch["webGl:vendor"],
 		launch["webGl:renderer"],
 	];
+	// A Pro browser draws every context on the GPU its lease names.
+	const leased = Boolean(fromOptions.env?.[RENDER_FILE_ENV]);
 	if (
-		!canvasNoise &&
+		(leased || !canvasNoise) &&
 		!pyTruthy(webgl_config) &&
 		(fingerprint === undefined || fingerprint === null) &&
 		utilsDeps
@@ -1315,6 +1349,16 @@ export async function contextIdentity(
 		canvas_noise: canvasNoise,
 		rendering: launchGpu.every(Boolean) ? "spoofed" : null,
 	});
+	if (
+		leased &&
+		(config["webGl:vendor"] !== launchGpu[0] ||
+			config["webGl:renderer"] !== launchGpu[1])
+	) {
+		throw new ValueError(
+			`NewContext: this browser draws every context on its lease's GPU, ${launchGpu[1]}, and this ` +
+				`identity claims ${config["webGl:renderer"]}. Launch another browser for another GPU.`,
+		);
+	}
 	for (const key of BROWSER_KEYS) {
 		if (key in launch) config[key] = launch[key];
 	}
@@ -1863,7 +1907,8 @@ function noRecordedMachine(err: unknown): boolean {
 /**
  * Draw an fpgen Chrome fingerprint whose GPU the identity may claim.
  *
- * Without `webglConfig`, any recorded hardware GPU on a backend its OS uses.
+ * Without `webglConfig`, any recorded hardware GPU on a backend its OS uses, and
+ * with `served` one of those renderers.
  * With it, a record of exactly that device: its limits, screen and fonts are
  * then the ones a machine with that GPU reported.
  *
@@ -1885,6 +1930,7 @@ export async function drawFingerprint(
 	cpu?: Record<string, string> | null,
 	cores?: ((drawn: unknown) => number | null) | null,
 	fixedCores?: number | null,
+	served?: ReadonlySet<string> | null,
 ): Promise<Config> {
 	await utilsDeps.ensureModel();
 	const names: string[] = typeof os === "string" ? [os] : [...(os ?? [])];
@@ -1911,6 +1957,12 @@ export async function drawFingerprint(
 			isPlainObject(value) &&
 			pyStr(value.vendor ?? null).toLowerCase() === wantedVendor &&
 			pyStr(value.renderer ?? null).toLowerCase() === wantedRenderer;
+	} else if (served) {
+		// fpgen hands a predicate the recorded value lowercased.
+		const renderers = new Set([...served].map((name) => name.toLowerCase()));
+		gpu = (value) =>
+			usableGpu(value) &&
+			renderers.has(pyStr((value as Config).renderer ?? null).toLowerCase());
 	} else {
 		gpu = (value) => usableGpu(value);
 	}
@@ -2057,10 +2109,11 @@ export interface LaunchOptions {
 	 * key throws UnknownProperty (see data/properties.json). */
 	config?: Record<string, any>;
 	/** Operating system of the identity: "windows", "macos", "linux", or a list
-	 * to choose from. Defaults to this machine's own OS; a Pro build on Linux
-	 * also draws Windows. Another OS needs Camouwolf Pro, which renders it: a
-	 * standard build throws UnsupportedOSSpoof unless `i_know_what_im_doing`
-	 * is true, and takes this machine's OS from a list that names it. */
+	 * to choose from. Defaults to this machine's own OS; a Pro build claims
+	 * Windows, on a Linux machine, and no other. Another OS needs Camouwolf
+	 * Pro, which renders it: a standard build throws UnsupportedOSSpoof unless
+	 * `i_know_what_im_doing` is true, and takes this machine's OS from a list
+	 * that names it. */
 	os?: string | string[];
 	/** Whether to block all images. */
 	block_images?: boolean;
@@ -2192,9 +2245,10 @@ export interface LaunchOptions {
 	 * under its real name. Needs an identity on this host's OS. "spoofed":
 	 * rendered the same way, but named as a GPU recorded from another machine; a
 	 * page that tests that GPU's limits or speed can tell. "pro": a real GPU in
-	 * the render farm; Camouwolf Pro only, so it throws ProNotAvailable. Unset, it
-	 * is "host" for an identity on this host's OS that names no GPU or CPU, else
-	 * "spoofed".
+	 * the render farm, settled before the browser starts; the one rendering a
+	 * Camouwolf Pro build has, and its default. A standard build throws
+	 * ProNotAvailable. Unset on one, it is "host" for an identity on this
+	 * host's OS that names no GPU or CPU, else "spoofed".
 	 */
 	rendering?: Rendering | null;
 	/** Launch with this machine's own fingerprint: no identity is drawn and no
@@ -2246,6 +2300,8 @@ export interface DrawIdentityOptions {
 	/** Farble the canvas; null decides by whether the canvas is the host's. */
 	canvas_noise?: boolean | null;
 	rendering?: Rendering | null;
+	/** The renderers a drawn GPU may have (servedGpus); null for any. */
+	served?: ReadonlySet<string> | null;
 }
 
 /** What draws WebGL, WebGPU and canvas (LaunchOptions.rendering). */
@@ -2264,7 +2320,8 @@ export type Rendering = "host" | "spoofed" | "pro";
  * `rendering` is launchOptions'. An identity on the host's OS whose hardware
  * the caller left open claims no GPU: the browser reports the one it renders
  * on, which its pixels, limits and speed match by construction. "spoofed"
- * claims a recorded GPU there too.
+ * claims a recorded GPU there too. `served` holds the renderers a drawn GPU
+ * may have.
  */
 export async function drawIdentity(
 	config: Config,
@@ -2292,6 +2349,7 @@ export async function drawIdentity(
 		recorded,
 		canvas_noise,
 		rendering,
+		served,
 	}: DrawIdentityOptions,
 ): Promise<{ languages: string[] | null; targetOs: clienthints.OsKey }> {
 	const callerKeys = new Set(Object.keys(config));
@@ -2399,6 +2457,7 @@ export async function drawIdentity(
 				typeof fixedCores === "number" && Number.isInteger(fixedCores)
 					? fixedCores
 					: null,
+				served,
 			);
 		try {
 			fingerprint = await draw(screen ?? displayBound);
@@ -2805,11 +2864,18 @@ async function buildLaunchOptions({
 	if (executable_path != null) {
 		browserBinary = path.resolve(String(executable_path));
 	} else {
+		if (rendering === "pro" && !utilsDeps.getActivePath()) {
+			// What would be downloaded is a standard build.
+			throw new ProNotAvailable(PRO_NOT_AVAILABLE);
+		}
 		// Python's launch_path() downloads the browser when none is installed;
 		// here that download is async, so it is awaited first.
 		await utilsDeps.ensureCamouwolfInstalled();
 		browserBinary = utilsDeps.launchPath();
 	}
+	const proBuild = readBuild(browserBinary);
+	if (proBuild) refuseLocalRendering(rendering, passthrough, virtual_display);
+	else if (rendering === "pro") throw new ProNotAvailable(PRO_NOT_AVAILABLE);
 	const [browserProxy, proxyCredentials] = splitProxyCredentials(
 		proxy,
 		browserInterface(browserBinary),
@@ -2820,8 +2886,10 @@ async function buildLaunchOptions({
 	// Headed renders on the host's GPU where it has one; so does headless, when a
 	// launch through EGL reads a hardware renderer. Without one, Chrome turns
 	// WebGL off on EGL rather than fall back, so headless keeps SwiftShader.
+	// A Pro build renders on neither, and the host's GPU is not asked.
 	if (
 		headless === true &&
+		!proBuild &&
 		utilsDeps.osName() === "lin" &&
 		!args.some(
 			(a) => a.startsWith("--use-angle=") || a.startsWith("--use-gl="),
@@ -2876,6 +2944,7 @@ async function buildLaunchOptions({
 			webgl_config = preset.webglConfig;
 		}
 		const host = OS_NAMES[utilsDeps.osName()];
+		if (proBuild && !pyTruthy(osOption)) osOption = "windows";
 		if (pyTruthy(osOption)) {
 			checkValidOs(osOption as ListOrString);
 		} else if (pyTruthy(webgl_config) && (cpu === undefined || cpu === null)) {
@@ -2899,13 +2968,11 @@ async function buildLaunchOptions({
 				osAsked ? (osOption as ListOrString) : proRenders(host),
 			);
 		}
-		if (isProBuild(browserBinary)) {
-			if (!pyTruthy(osOption)) osOption = proRenders(host);
-			checkOsPolicy(
-				typeof osOption === "string" ? [osOption] : [...(osOption as string[])],
-				i_know_what_im_doing,
-				browserBinary,
-			);
+		let served: Set<string> | null = null;
+		if (proBuild) {
+			checkProIdentity(osOption as ListOrString, config, fingerprint);
+			served = await servedGpus(proBuild);
+			if (webgl_config?.length) checkServed(webgl_config[1], served);
 		} else {
 			osOption = standardIdentityOs(
 				osOption,
@@ -2970,7 +3037,10 @@ async function buildLaunchOptions({
 			recorded: preset?.config,
 			canvas_noise,
 			rendering,
+			served,
 		}));
+		// A GPU the caller's fingerprint or config names is not drawn from them.
+		if (served) checkServed(config["webGl:renderer"], served);
 	}
 
 	// ---- browser behaviour ------------------------------------------------
@@ -3131,6 +3201,9 @@ async function buildLaunchOptions({
 
 	// The opt-out travels with the options, so NewBrowser({ from_options }) keeps it.
 	if (telemetry === false) env[TELEMETRY_ENV] = "0";
+
+	// Last, so nothing that can still fail runs while the lease is held.
+	if (proBuild) Object.assign(env, await takeLease(proBuild, config));
 
 	return {
 		executablePath: browserBinary,

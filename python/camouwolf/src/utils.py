@@ -18,7 +18,7 @@ from typing import AbstractSet, Any, Callable, Dict, List, Literal, NamedTuple, 
 
 
 from camoucore.compact_json import dumps
-from . import clienthints, coherence, driver_defaults
+from . import clienthints, coherence, driver_defaults, pro
 from ._warnings import WARNINGS_DATA, LeakWarning, _warn_from_caller
 from .addons import DefaultAddons, add_default_addons, confirm_paths
 from camoucore.display import has_display, largest_display
@@ -30,6 +30,7 @@ from .exceptions import (
     NonChromeFingerprint,
     ProNotAvailable,
     UnknownProperty,
+    UnsupportedOSSpoof,
 )
 from .fingerprints import (
     DEFAULT_MEDIA_DEVICES,
@@ -76,6 +77,7 @@ from camoucore.launcher.utils import (  # noqa: F401 -- part of this module's AP
 )
 from camoucore.launcher.utils import wrap_context_factories as _wrap_context_factories
 
+from .multiversion import get_active_path
 from .product import PRODUCT
 from .pkgman import (
     INSTALL_DIR,
@@ -376,18 +378,36 @@ def check_os_policy(names: List[str], accepted: Optional[bool], browser_binary: 
     refuse_other_os([name for name in names if name not in rendered], host, WARNINGS_DATA)
 
 
-def check_rendering(rendering: Optional[str], passthrough: bool, names_hardware: Dict[str, Any]) -> None:
-    """Refuse a `rendering` this build or this launch's other options rule out."""
-    if rendering is None:
-        return
-    if rendering not in ('host', 'spoofed', 'pro'):
-        raise ValueError(f"rendering={rendering!r}: expected 'host', 'spoofed' or 'pro'")
-    if rendering == 'pro':
-        raise ProNotAvailable(
-            "rendering='pro' draws on a real GPU in the render farm, which needs Camouwolf Pro. Camouwolf Pro "
-            "is not out yet; it will need a subscription. Until then use rendering='host' (this machine's own "
-            "GPU, or software rendering) or rendering='spoofed' (another GPU's name, which a page can disprove)."
+PRO_NOT_AVAILABLE = (
+    "rendering='pro' draws on a real GPU in the render farm, which needs Camouwolf Pro. Camouwolf Pro "
+    "is not out yet; it will need a subscription. Until then use rendering='host' (this machine's own "
+    "GPU, or software rendering) or rendering='spoofed' (another GPU's name, which a page can disprove)."
+)
+
+
+def check_pro_identity(os: ListOrString, config: Dict[str, Any], fingerprint: Optional[Dict[str, Any]]) -> None:
+    """Refuse an identity Camouwolf Pro does not draw, whoever names it: `os`,
+    the fingerprint or the user agent in `config`. Accepting the leaks does not
+    help, since the browser has nothing else to draw it with."""
+    claimed = {OS_KEYS[name] for name in ([os] if isinstance(os, str) else os)}
+    if fingerprint is not None:
+        claimed.add(fingerprint_os(fingerprint))
+    if config.get('navigator.userAgent'):
+        claimed.add(get_target_os(config))
+    if OS_NAME != 'lin' or claimed != {'win'}:
+        raise UnsupportedOSSpoof(
+            'Camouwolf Pro draws a Windows identity on a Linux machine, and no other. '
+            'Leave `os` out, or launch a standard build.'
         )
+
+
+def check_rendering(rendering: Optional[str], passthrough: bool, names_hardware: Dict[str, Any]) -> None:
+    """Refuse a `rendering` this launch's other options rule out. Whether the build has it is
+    launch_options' to say, once it knows the build."""
+    if rendering not in (None, 'host', 'spoofed', 'pro'):
+        raise ValueError(f"rendering={rendering!r}: expected 'host', 'spoofed' or 'pro'")
+    if rendering in (None, 'pro'):
+        return
     if passthrough:
         raise ValueError(f'rendering={rendering!r} sets an identity, which passthrough=True launches without')
     named = [name for name, value in names_hardware.items() if value]
@@ -826,7 +846,9 @@ def context_identity(
     # A context renders as its browser does: natively where the launch claims no
     # GPU, and beside an unfarbled canvas as the GPU the launch claims.
     launch_gpu = (launch.get('webGl:vendor'), launch.get('webGl:renderer'))
-    if not canvas_noise and fingerprint is None and launch_gpu in chrome_gpus(target_os):
+    # A Pro browser draws every context on the GPU its lease names.
+    leased = pro.RENDER_FILE_ENV in (from_options.get('env') or {})
+    if (leased or not canvas_noise) and fingerprint is None and launch_gpu in chrome_gpus(target_os):
         webgl_config = webgl_config or launch_gpu
     identity, languages, _ = draw_identity(
         config,
@@ -850,6 +872,11 @@ def context_identity(
         canvas_noise=canvas_noise,
         rendering='spoofed' if all(launch_gpu) else None,
     )
+    if leased and (identity.get('webGl:vendor'), identity.get('webGl:renderer')) != launch_gpu:
+        raise ValueError(
+            f"NewContext: this browser draws every context on its lease's GPU, {launch_gpu[1]}, and this "
+            f"identity claims {identity.get('webGl:renderer')}. Launch another browser for another GPU."
+        )
     identity.update({k: launch[k] for k in BROWSER_KEYS if k in launch})
     # The browser serves navigator.languages from the context's language pref.
     identity.pop('navigator.languages', None)
@@ -1226,6 +1253,7 @@ def draw_fingerprint(
     cpu: Optional[Dict[str, str]] = None,
     cores: Optional[Callable[[Any], Optional[int]]] = None,
     fixed_cores: Optional[int] = None,
+    served: Optional[AbstractSet[str]] = None,
 ) -> Dict[str, Any]:
     """Draw an fpgen Chrome fingerprint whose GPU the identity may claim.
 
@@ -1234,7 +1262,8 @@ def draw_fingerprint(
     With `language`, a record of Chrome in that language where fpgen has one:
     a machine's voices and fonts follow the language its OS was installed in.
 
-    Without `webgl_config`, any recorded hardware GPU on a backend its OS uses.
+    Without `webgl_config`, any recorded hardware GPU on a backend its OS uses,
+    and with `served` one of those renderers.
     With it, a record of exactly that device: its limits, screen and fonts are
     then the ones a machine with that GPU reported.
 
@@ -1261,6 +1290,13 @@ def draw_fingerprint(
             return isinstance(value, dict) and (
                 str(value.get('vendor')).lower(), str(value.get('renderer')).lower()
             ) == wanted
+
+    elif served is not None:
+        # fpgen hands a predicate the recorded value lowercased.
+        renderers = {renderer.lower() for renderer in served}
+
+        def gpu(value: Any) -> bool:
+            return usable_gpu(value) and str(value.get('renderer')).lower() in renderers
 
     else:
         gpu = usable_gpu
@@ -1378,6 +1414,7 @@ def draw_identity(
     recorded: Optional[Dict[str, Any]] = None,
     canvas_noise: Optional[bool] = None,
     rendering: Optional[str] = None,
+    served: Optional[AbstractSet[str]] = None,
 ) -> Tuple[Dict[str, Any], Optional[List[str]], str]:
     """A whole identity: the config, its language list, and its OS.
 
@@ -1393,7 +1430,8 @@ def draw_identity(
     `rendering` is launch_options'. An identity on the host's OS whose hardware
     the caller left open claims no GPU: the browser reports the one it renders
     on, which its pixels, limits and speed match by construction. 'spoofed'
-    claims a recorded GPU there too.
+    claims a recorded GPU there too. `served` holds the renderers a drawn GPU
+    may have.
     """
     _caller_keys = frozenset(config)
     _user_set_screen_window = is_domain_set(config, 'screen.', 'window.')
@@ -1477,6 +1515,7 @@ def draw_identity(
             draw_fingerprint, os, window=window, webgl_config=webgl_config,
             language=languages[0] if languages else None, cpu=cpu, cores=final_cores,
             fixed_cores=fixed_cores if isinstance(fixed_cores, int) and not isinstance(fixed_cores, bool) else None,
+            served=served,
         )
         try:
             fingerprint = draw(screen or display_bound)
@@ -1707,11 +1746,11 @@ def launch_options(
             unknown key raises UnknownProperty (see data/properties.json).
         os (Optional[ListOrString]):
             Operating system of the identity: "windows", "macos", "linux", or a
-            list to choose from. Defaults to this machine's own OS; a Pro build on
-            Linux also draws Windows. Another OS needs Camouwolf Pro, which renders
-            it: a standard build raises UnsupportedOSSpoof unless
-            `i_know_what_im_doing=True`, and takes this machine's OS from a list
-            that names it.
+            list to choose from. Defaults to this machine's own OS; a Pro build
+            claims Windows, on a Linux machine, and no other. Another OS needs
+            Camouwolf Pro, which renders it: a standard build raises
+            UnsupportedOSSpoof unless `i_know_what_im_doing=True`, and takes this
+            machine's OS from a list that names it.
         block_images (Optional[bool]):
             Whether to block all images.
         block_webrtc (Optional[bool]):
@@ -1852,9 +1891,11 @@ def launch_options(
             none, under its real name. Needs an identity on this host's OS.
             'spoofed': rendered the same way, but named as a GPU recorded from
             another machine; a page that tests that GPU's limits or speed can
-            tell. 'pro': a real GPU in the render farm; Camouwolf Pro only, so
-            it raises ProNotAvailable. Left None, it is 'host' for an identity
-            on this host's OS that names no GPU or CPU, else 'spoofed'.
+            tell. 'pro': a real GPU in the render farm, settled before the browser
+            starts; the one rendering a Camouwolf Pro build has, and its default.
+            A standard build raises ProNotAvailable. Left None on one, it is
+            'host' for an identity on this host's OS that names no GPU or CPU,
+            else 'spoofed'.
         i_know_what_im_doing (Optional[bool]):
             Silence warnings, and drop conflicting switches instead of refusing them.
             Also accepts an identity on another OS than this machine's.
@@ -1934,8 +1975,16 @@ def launch_options(
         executable_path = _env_executable
     if executable_path is not None:
         executable_path = Path(abspath(str(executable_path)))
+    elif rendering == 'pro' and not get_active_path():
+        # What would be downloaded is a standard build.
+        raise ProNotAvailable(PRO_NOT_AVAILABLE)
     # launch_path() downloads the browser when none is installed.
     browser_binary = str(executable_path) if executable_path else launch_path()
+    pro_build = pro.read_build(browser_binary)
+    if pro_build:
+        pro.refuse_local_rendering(rendering, passthrough, virtual_display)
+    elif rendering == 'pro':
+        raise ProNotAvailable(PRO_NOT_AVAILABLE)
     browser_proxy, proxy_credentials = split_proxy_credentials(proxy, browser_interface(browser_binary))
     warn_if_package_outdated()
 
@@ -1943,8 +1992,10 @@ def launch_options(
     # Headed renders on the host's GPU where it has one; so does headless, when a
     # launch through EGL reads a hardware renderer. Without one, Chrome turns
     # WebGL off on EGL rather than fall back, so headless keeps SwiftShader.
+    # A Pro build renders on neither, and the host's GPU is not asked.
     if (
         headless is True
+        and not pro_build
         and OS_NAME == 'lin'
         and not any(a.startswith(('--use-angle=', '--use-gl=')) for a in args)
         and renders_on_hardware(host_gpu(browser_binary, True, env, [HEADLESS_GPU_SWITCH, *args]))
@@ -1977,7 +2028,9 @@ def launch_options(
                 raise ValueError('fingerprint_preset names the OS and GPU; it cannot be combined with os, '
                                  'webgl_config or fingerprint')
             os, webgl_config = preset.os, preset.webgl_config
-        host, pro_build = OS_NAMES[OS_NAME], is_pro_build(browser_binary)
+        host = OS_NAMES[OS_NAME]
+        if pro_build:
+            os = os or 'windows'
         if os:
             check_valid_os(os)
         elif webgl_config and cpu is None:
@@ -1991,9 +2044,12 @@ def launch_options(
         os_asked = bool(os)
         if cpu is not None:
             os = oses_for_cpu(cpu, os or pro_renders(host))
+        served = None
         if pro_build:
-            os = os or pro_renders(host)
-            check_os_policy([os] if isinstance(os, str) else list(os), i_know_what_im_doing, browser_binary)
+            check_pro_identity(os, config, fingerprint)
+            served = pro.served_gpus(pro_build)
+            if webgl_config:
+                pro.check_served(webgl_config[1], served)
         else:
             os = standard_identity_os(os, host, WARNINGS_DATA, i_know_what_im_doing, asked=os_asked)
 
@@ -2039,7 +2095,11 @@ def launch_options(
             recorded=preset.config if preset else None,
             canvas_noise=canvas_noise,
             rendering=rendering,
+            served=served,
         )
+        if served is not None:
+            # A GPU the caller's fingerprint or config names is not drawn from them.
+            pro.check_served(config.get('webGl:renderer'), served)
 
     # ---- browser behaviour ------------------------------------------------
     config.setdefault('allowAddonNewtab', bool(allow_addon_new_tab))
@@ -2155,6 +2215,10 @@ def launch_options(
     if telemetry is False:
         # The opt-out travels with the options, so NewBrowser(from_options=...) keeps it.
         env[TELEMETRY_ENV] = '0'
+
+    if pro_build:
+        # Last, so nothing that can still fail runs while the lease is held.
+        env.update(pro.take_lease(pro_build, config))
 
     return {
         'executable_path': browser_binary,

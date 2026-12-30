@@ -223,7 +223,7 @@ def test_a_standby_key_the_launcher_ships_signs_after_a_rotation(gate, monkeypat
 @pytest.fixture
 def default_api(api, monkeypatch):  # noqa: F811
     """The fake API is the one the launcher asks by default, as api.camoubrowser.com is."""
-    monkeypatch.setattr(pro, "DEFAULT_API", pro.api_base())
+    monkeypatch.setattr(pro.core, "DEFAULT_API", pro.api_base())
     monkeypatch.delenv(pro.API_ENV)
 
 

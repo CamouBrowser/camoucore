@@ -63,7 +63,7 @@ instance you own, and `launch_options(...)` returns the options for
 
 | Option | What it does |
 |---|---|
-| `os` | `"windows"`, `"macos"`, `"linux"`, or a list. Default: this machine's own; set another default for yourself with `camouwolf defaults`. Another OS needs Camouwolf Pro, which renders Windows on a Linux machine (its default there is either). A standard build raises `UnsupportedOSSpoof` unless `i_know_what_im_doing=True`; from a list that names this machine's OS it uses that one, with a `LeakWarning`. |
+| `os` | `"windows"`, `"macos"`, `"linux"`, or a list. Default: this machine's own; set another default for yourself with `camouwolf defaults`. Another OS needs Camouwolf Pro, which renders Windows on a Linux machine, and nothing else. A standard build raises `UnsupportedOSSpoof` unless `i_know_what_im_doing=True`; from a list that names this machine's OS it uses that one, with a `LeakWarning`. |
 | `screen`, `window` | Constrain the drawn screen (`camouwolf.fingerprints.Screen`); fix the outer window size. |
 | `fingerprint` | An fpgen Chrome fingerprint to use instead of drawing one. |
 | `webgl_config` | A `(vendor, renderer)` pair fpgen has recorded from Chrome on `os`; the identity is drawn from a machine with that GPU. |
@@ -83,7 +83,7 @@ instance you own, and `launch_options(...)` returns the options for
 | `chromium_prefs` | Merged into the profile's `Preferences`; needs `persistent_context=True` and `user_data_dir`. |
 | `chrome_version` | Claim another Chromium milestone than the browser's (warns). |
 | `canvas_noise` | Brave's canvas farbling. Unset, it is on (with a warning) when the identity is on another OS than this host. `True` or `False` forces it. |
-| `rendering` | What draws WebGL, WebGPU and canvas, and which GPU a page is told of. `"host"`: this machine's own GPU, or software rendering where it has none, under its real name. `"spoofed"`: rendered the same way, but named as a GPU recorded from another machine; a page that tests that GPU's limits or speed can tell, so it warns. `"pro"`: a real GPU in the render farm; Camouwolf Pro only, which is not released yet, so it raises `ProNotAvailable`. Unset, it is `"host"` for an identity on this host's OS that names no GPU or CPU, else `"spoofed"`. |
+| `rendering` | What draws WebGL, WebGPU and canvas, and which GPU a page is told of. `"host"`: this machine's own GPU, or software rendering where it has none, under its real name. `"spoofed"`: rendered the same way, but named as a GPU recorded from another machine; a page that tests that GPU's limits or speed can tell, so it warns. `"pro"`: a real GPU in the render farm; Camouwolf Pro only, which is not released yet, so a standard build raises `ProNotAvailable`. Unset, it is `"host"` for an identity on this host's OS that names no GPU or CPU, else `"spoofed"`. |
 | `pin_cpu_cores` | Pin the browser to as many cores as the identity reports. A pin the OS refuses (a restricted container) is a `LeakWarning`. |
 | `args`, `env` | Extra switches and environment. |
 | `executable_path` | A specific build; `CAMOUWOLF_EXECUTABLE_PATH` does the same. |

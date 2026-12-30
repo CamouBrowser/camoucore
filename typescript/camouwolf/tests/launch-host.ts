@@ -15,6 +15,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const FIXTURES = path.join(HERE, "fixtures", "launch");
 export const BUNDLE = path.join(FIXTURES, "bundle");
 export const BUNDLE_EXE = path.join(BUNDLE, "camouwolf");
+/** The same bundle as a Pro build. */
+export const PRO_EXE = path.join(FIXTURES, "pro-bundle", "camouwolf");
 
 // Keep reading the installed BrowserForge data package. A caller can point
 // BROWSERFORGE_DATA at a local release for model-backed tests.
@@ -39,6 +41,7 @@ export const utils = await import("../src/utils.js");
 export const fingerprints = await import("../src/fingerprints.js");
 export const warnings = await import("../src/warnings.js");
 export const addons = await import("../src/addons.js");
+const { PRO } = await import("../src/pro.js");
 const { Geolocation, Locale } = await import("../../core/src/locales.js");
 
 /** Reassemble the chunked CAMOU_CONFIG_<n> env vars into the config. */
@@ -58,11 +61,26 @@ const deps = utils.utilsDeps;
 deps.hostCpu = () => ({ cpuCount: DEFAULT_CPU_COUNT });
 const ORIGINAL = { ...deps };
 const ORIGINAL_ADDONS = { ...addons.addonsDeps };
+const { servedGpus, acquire } = PRO;
 
 /** Put every injection point back. */
 export function restoreDeps(): void {
 	Object.assign(deps, ORIGINAL);
 	Object.assign(addons.addonsDeps, ORIGINAL_ADDONS);
+	Object.assign(PRO, { servedGpus, acquire });
+}
+
+/** A Pro build's render farm serving `served`, and the lease it grants, with no
+ * API: what scripts/golden/launch_golden.py records the Pro cases with. */
+export function stubFarm(served: readonly string[]): void {
+	PRO.servedGpus = async () => new Set(served);
+	PRO.acquire = async (_build, _os, _key, request) =>
+		({
+			request,
+			path: "/run/lease.json",
+			renderPath: "/run/lease.render.json",
+			grants: { gpu: { renderer: request?.persona[1] } },
+		}) as any;
 }
 
 /** The `host` object of tests/golden/launch.json. */

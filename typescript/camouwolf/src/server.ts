@@ -6,6 +6,7 @@
 import { Server } from "../../core/src/launcher/server.js";
 import { GpuDisplay, proveGpu } from "./gpudisplay.js";
 import { drivenChannels } from "./humanize.js";
+import { PRO } from "./pro.js";
 import { PRODUCT } from "./product.js";
 import {
 	type GpuDisplayOptions,
@@ -39,6 +40,8 @@ export const SERVER = new Server<LaunchServerOptions>(PRODUCT, {
 	drivenChannels,
 	GpuDisplay,
 	proveGpu,
+	// A Pro build's lease lives as long as the server.
+	claim: async (options) => PRO.claim(options),
 });
 
 /** Launch a Playwright server. Takes the same options as `Camouwolf()`. */

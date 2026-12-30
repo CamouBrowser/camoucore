@@ -12,6 +12,7 @@ from camoucore.launcher.sync_api import BrowserManager
 from camoucore.virtdisplay import VirtualDisplay
 
 from . import _humanize_playwright, driver_defaults
+from .pro import PRO
 from .utils import (
     attach_context_defaults,
     launch_defaults,
@@ -134,21 +135,29 @@ def _launch(
     from camoucore import cpu_affinity
     from .utils import driver_pid, pinned_core_count
 
+    lease = PRO.claim(from_options)
     pin_to = pinned_core_count(from_options) if kwargs.get('pin_cpu_cores') else None
     pid = driver_pid(playwright) if pin_to else None
     previous = cpu_affinity.pin_driver(pid, pin_to) if pin_to else None
     try:
         if persistent_context:
             context = playwright.chromium.launch_persistent_context(**persistent_context_options(from_options))
+            if lease:
+                PRO.attach_lease(lease, context, 'close')
             driver_defaults.mark(context)
             start_telemetry(context, from_options, kwargs.get('telemetry'), persistent=True)
             return sync_attach_vd(context, virtual_display), launch_os(from_options)
 
         warn_addons_without_profile(from_options)
         browser = playwright.chromium.launch(**from_options)
+        if lease:
+            PRO.attach_lease(lease, browser, 'disconnected')
         attach_context_defaults(browser, from_options)
         start_telemetry(browser, from_options, kwargs.get('telemetry'), persistent=False)
         return sync_attach_vd(browser, virtual_display), launch_os(from_options)
+    except BaseException as error:
+        PRO.launch_failed(lease, error)
+        raise
     finally:
         if pid:
             cpu_affinity.restore(pid, previous)
