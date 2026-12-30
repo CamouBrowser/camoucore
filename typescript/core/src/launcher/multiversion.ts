@@ -537,6 +537,12 @@ export class Multiversion {
 				}
 			}
 
+			const pinnedSha = this.pkgman.pins.expectedSha256(
+				repoName,
+				fetcher.version,
+				fetcher.build,
+				fetcher.url,
+			);
 			const tempFileStream = fs.createWriteStream(tempFilePath);
 			// finished() listens for the stream's 'error' from the start. Without a
 			// listener, a failed write (disk full) is an uncaught 'error' event that
@@ -556,9 +562,11 @@ export class Multiversion {
 			}
 			await written;
 
-			const expectedSha = fetcher._selectedVersion
-				? fetcher._selectedVersion.sha256
-				: fetcher.installedSha256;
+			const expectedSha =
+				pinnedSha ??
+				(fetcher._selectedVersion
+					? fetcher._selectedVersion.sha256
+					: fetcher.installedSha256);
 			verifySha256(tempFilePath, expectedSha, `${title} v${fetcher.verstr}`);
 
 			rprint(`Extracting ${title}: ${installPath}`);

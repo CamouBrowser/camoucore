@@ -125,6 +125,15 @@ def resolve(launcher: str) -> dict:
     return found
 
 
+def release_sha256(repo: str, tag: str) -> dict:
+    """The sha256 of each browser archive of a release. The launcher refuses one it has no sha256 for."""
+    sums = {a['name']: (a.get('digest') or '').removeprefix('sha256:')
+            for a in github(f'repos/{repo}/releases/tags/{tag}')['assets'] if a['name'].endswith('.zip')}
+    if not sums or not all(re.fullmatch('[0-9a-f]{64}', s) for s in sums.values()):
+        sys.exit(f'{repo} {tag}: GitHub names no sha256 for every browser archive ({sorted(sums) or "it has none"})')
+    return dict(sorted(sums.items()))
+
+
 def stamp(launcher: str, repo: str, tag: str) -> Path:
     blocker = pair.release_blocker(ROOT, (launcher,))
     if blocker:
@@ -133,7 +142,7 @@ def stamp(launcher: str, repo: str, tag: str) -> Path:
     if not match:
         sys.exit(f'{tag!r} is not a browser release tag like v158.0.8127.36-1 or v158.0.8127.36-alpha.1')
     pin = {'tag': tag, 'repo': repo, 'repo_name': REPO_NAME, 'version': match['version'],
-           'build': match['build']}
+           'build': match['build'], 'sha256': release_sha256(repo, tag)}
     path = package_dir(launcher) / 'browser-pin.json'
     path.write_text(json.dumps(pin, indent=2) + '\n')
     return path

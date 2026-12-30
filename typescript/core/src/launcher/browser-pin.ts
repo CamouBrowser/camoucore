@@ -19,6 +19,7 @@
 
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
+import { CorruptedDownload } from "../exceptions.js";
 import type { Product } from "../product.js";
 import { warn } from "../warnings.js";
 
@@ -28,6 +29,8 @@ export interface BrowserPin {
 	repoName: string;
 	version: string;
 	build: string;
+	/** Release file name: its sha256, taken when the package was released. */
+	sha256?: Record<string, string>;
 }
 
 /** `<browser version>-<build>`, the form `<launcher> set` and the cache use. */
@@ -37,7 +40,8 @@ export function pinSpec(pin: BrowserPin): string {
 
 /** The pin in `file`, or null for an empty, unreadable or missing one. */
 export function readPin(file: string): BrowserPin | null {
-	let data: Record<string, string | null>;
+	// biome-ignore lint/suspicious/noExplicitAny: parsed JSON
+	let data: any;
 	try {
 		data = JSON.parse(fs.readFileSync(file, "utf-8"));
 	} catch {
@@ -50,6 +54,7 @@ export function readPin(file: string): BrowserPin | null {
 		repoName: String(data.repo_name).toLowerCase(),
 		version: String(data.version),
 		build: String(data.build),
+		sha256: data.sha256 ?? undefined,
 	};
 }
 
@@ -138,6 +143,32 @@ export class BrowserPins {
 	}): BrowserPin | null => {
 		const pin = this.loadPin();
 		return pin && !isExplicitChoice(config) ? pin : null;
+	};
+
+	/**
+	 * The sha256 the paired build's download at `url` must have, or null for a
+	 * build this package is not paired with.
+	 *
+	 * GitHub's own digest follows the file, so it cannot tell that a release
+	 * file was replaced. The pin can, and a pin without it is refused.
+	 */
+	expectedSha256 = (
+		repoName: string,
+		version: string,
+		build: string,
+		url: string,
+	): string | null => {
+		const pin = this.loadPin();
+		if (pin === null || !pinMatches(pin, repoName, version, build)) return null;
+		const name = new URL(url).pathname.split("/").pop() as string;
+		const sha256 = pin.sha256?.[name];
+		if (!sha256) {
+			throw new CorruptedDownload(
+				`This ${this.product.name} package carries no sha256 for ${name}, so the download ` +
+					"cannot be checked. Installation aborted.",
+			);
+		}
+		return sha256;
 	};
 
 	/** Warn once when an explicitly chosen build is not the one this library pairs with. */

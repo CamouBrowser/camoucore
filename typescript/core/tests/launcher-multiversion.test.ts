@@ -388,4 +388,41 @@ describe.each(ENGINES)("%s", (name, engine) => {
 		]);
 		expect(l.multiversion.listInstalled().map((v) => v.path)).toEqual([folder]);
 	});
+
+	const PIN = {
+		tag: "v152.0.4-beta.30",
+		repo: "o/r",
+		repo_name: "Official",
+		version: "152.0.4",
+		build: "beta.30",
+	};
+	const pin = (data: object) =>
+		fs.writeFileSync(l.pinFile, JSON.stringify(data));
+
+	it("the paired build installs with the sha256 its package was released with", async () => {
+		const sha256 = createHash("sha256").update(ARCHIVE).digest("hex");
+		pin({ ...PIN, sha256: { "browser.zip": sha256 } });
+		const [fetcher, folder] = fetcherOf(ARCHIVE);
+		await fetcher.install();
+		expect(files(folder)).toEqual(["browser-bin", "lib.so", "version.json"]);
+	});
+
+	it.each([
+		// The release file was replaced: GitHub names the new file's digest, which matches it.
+		["another", { "browser.zip": "0".repeat(64) }, "Checksum mismatch"],
+		["no", { "another-system.zip": "0".repeat(64) }, "carries no sha256"],
+		["not any", undefined, "carries no sha256"],
+	])("the paired build is refused when its package has %s sha256 for it", async (_which, sha256, refused) => {
+		pin({ ...PIN, sha256 });
+		const [fetcher] = fetcherOf(ARCHIVE);
+		await expect(fetcher.install()).rejects.toThrow(refused);
+		expect(l.multiversion.listInstalled()).toEqual([]);
+	});
+
+	it("a build the package is not paired with needs no pinned sha256", async () => {
+		pin({ ...PIN, tag: "v152.0.4-beta.31", build: "beta.31" });
+		const [fetcher, folder] = fetcherOf(ARCHIVE);
+		await fetcher.install();
+		expect(fs.existsSync(folder)).toBe(true);
+	});
 });
