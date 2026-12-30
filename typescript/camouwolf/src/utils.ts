@@ -2781,6 +2781,9 @@ async function buildLaunchOptions({
 	const environ = utilsDeps.environ();
 	env = env == null ? ({ ...environ } as EnvVars) : { ...env };
 	utilsDeps.ensureBrowserProfileDir(env);
+	// Chromium built without Google's keys says so in a bar on the startup tab,
+	// which takes its height from the page. "no" is Chromium's own way to turn it off.
+	env.GOOGLE_API_KEY ??= "no";
 
 	// ---- the binary --------------------------------------------------------
 	// CAMOUWOLF_EXECUTABLE_PATH points every launch at a specific build without

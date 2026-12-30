@@ -464,6 +464,11 @@ def test_a_virtual_display_bounds_the_screen_and_takes_the_window_off_wayland(op
     assert config['screen.width'] <= 1600 and config['screen.height'] <= 900
 
 
+def test_no_launch_shows_the_missing_api_keys_bar(options):
+    assert options(os='linux', env={})['env']['GOOGLE_API_KEY'] == 'no'
+    assert options(os='linux', env={'GOOGLE_API_KEY': 'mine'})['env']['GOOGLE_API_KEY'] == 'mine'
+
+
 # ---- locale ----------------------------------------------------------------
 
 

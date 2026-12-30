@@ -528,6 +528,16 @@ describe.skipIf(!MODEL.ok)("launchOptions", () => {
 		]);
 	});
 
+	it("shows no missing API keys bar", async () => {
+		const launch = await utils.launchOptions({ ...base(), env: { HOME } });
+		expect(launch.env.GOOGLE_API_KEY).toBe("no");
+		const own = await utils.launchOptions({
+			...base(),
+			env: { HOME, GOOGLE_API_KEY: "mine" },
+		});
+		expect(own.env.GOOGLE_API_KEY).toBe("mine");
+	});
+
 	it("takes the binary from CAMOUWOLF_EXECUTABLE_PATH", async () => {
 		utils.utilsDeps.environ = () => ({
 			CAMOUWOLF_EXECUTABLE_PATH: ` ${BUNDLE_EXE} `,
