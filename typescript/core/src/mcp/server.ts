@@ -978,10 +978,38 @@ export function createServer(
 		session: Session,
 		target: Locator | { x: number; y: number },
 	): Promise<void> {
-		if ("x" in target) await session.page.mouse.click(target.x, target.y);
-		else await target.click();
+		const { mouse } = session.page;
+		await pressing(session, () =>
+			"x" in target ? mouse.click(target.x, target.y) : target.click(),
+		);
 		view?.press(session.id);
 	}
+
+	/**
+	 * A press that closes its own tab, as a popup's last button does, rejects
+	 * although it landed. It did not fail while the session has a tab left.
+	 */
+	async function pressing(
+		session: Session,
+		press: () => Promise<void>,
+	): Promise<void> {
+		const { page } = session;
+		try {
+			await press();
+		} catch (error) {
+			if (!page.isClosed() || session.page === page) throw error;
+		}
+	}
+
+	/** Where the tools act after a press on `page`, which may have closed it. */
+	const whereNow = (session: Session, page: Page) => ({
+		url: session.page.url(),
+		...(session.page === page
+			? {}
+			: {
+					tab_closed: `This closed its tab. The tools now act on tab ${session.pages.indexOf(session.page)}.`,
+				}),
+	});
 
 	const isPasswordField = async (target: Locator, timeout?: number) =>
 		(await target.getAttribute("type", timeout ? { timeout } : {})) ===
@@ -1326,9 +1354,10 @@ export function createServer(
 			annotations: { title: "Click", openWorldHint: true },
 		},
 		onSession(async (session, args: { session_id: string; ref: string }) => {
+			const { page } = session;
 			const target = await locate(session, args.ref);
-			await settled(session.page, () => click(session, target));
-			return answer({ clicked: args.ref, url: session.page.url() });
+			await settled(page, () => click(session, target));
+			return answer({ clicked: args.ref, ...whereNow(session, page) });
 		}),
 	);
 
@@ -1349,7 +1378,8 @@ export function createServer(
 		},
 		onSession(
 			async (session, args: { session_id: string; x: number; y: number }) => {
-				const { width, height } = await session.page.evaluate(() => ({
+				const { page } = session;
+				const { width, height } = await page.evaluate(() => ({
 					width: innerWidth,
 					height: innerHeight,
 				}));
@@ -1359,10 +1389,10 @@ export function createServer(
 						`(${args.x}, ${args.y}) is outside the ${width}x${height} viewport, so nothing was clicked. Scroll it into view.`,
 					);
 				}
-				await settled(session.page, () => click(session, args));
+				await settled(page, () => click(session, args));
 				return answer({
 					clicked: { x: args.x, y: args.y },
-					url: session.page.url(),
+					...whereNow(session, page),
 				});
 			},
 		),
@@ -1760,8 +1790,11 @@ export function createServer(
 			annotations: { title: "Press a key", openWorldHint: true },
 		},
 		onSession(async (session, args: { session_id: string; key: string }) => {
-			await settled(session.page, () => session.page.keyboard.press(args.key));
-			return answer({ pressed: args.key, url: session.page.url() });
+			const { page } = session;
+			await settled(page, () =>
+				pressing(session, () => page.keyboard.press(args.key)),
+			);
+			return answer({ pressed: args.key, ...whereNow(session, page) });
 		}),
 	);
 

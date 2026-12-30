@@ -783,6 +783,15 @@ def test_the_default_addon_is_loaded_when_installed_and_warned_about_when_not(op
     assert f'--load-extension={installed}' in launch['args']
 
 
+@pytest.mark.parametrize('named', [DefaultAddons.UBO, 'UBO'])
+def test_the_default_addon_is_left_out_by_member_or_name(options, tmp_path, named):
+    _extension(tmp_path / 'cache' / 'addons' / 'UBO')
+    launch = options(os='linux', exclude_addons=[named])
+    assert not [a for a in launch['args'] if a.startswith('--load-extension')]
+    with pytest.raises(ValueError, match='UBOL'):
+        options(os='linux', exclude_addons=['UBOL'])
+
+
 def test_the_default_addon_is_pinned_by_version_url_and_sha256():
     pin = addons.addon_pin(DefaultAddons.UBO)
     assert pin['name'] == 'uBlock Origin Lite'
