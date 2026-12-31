@@ -15,7 +15,11 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+	McpServer,
+	type ToolCallback,
+} from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type {
 	Browser,
 	BrowserContext,
@@ -1060,7 +1064,28 @@ export function createServer(
 		},
 	);
 
-	server.registerTool(
+	/**
+	 * Registers a tool that refuses an argument it does not take. Given the bare
+	 * shape, the SDK drops one without a word, so a misspelled option would
+	 * change what the call does.
+	 */
+	const registerTool = <Shape extends z.ZodRawShape>(
+		name: string,
+		config: {
+			title: string;
+			description: string;
+			inputSchema: Shape;
+			annotations: ToolAnnotations;
+		},
+		call: ToolCallback<z.ZodObject<Shape, "strict">>,
+	) =>
+		server.registerTool(
+			name,
+			{ ...config, inputSchema: z.strictObject(config.inputSchema) },
+			call,
+		);
+
+	registerTool(
 		"session_open",
 		{
 			title: "Open a browser session",
@@ -1087,14 +1112,7 @@ export function createServer(
 			},
 			annotations: { title: "Open a browser session", openWorldHint: true },
 		},
-		async (args: {
-			os?: "windows" | "macos" | "linux" | undefined;
-			i_know_what_im_doing?: boolean | undefined;
-			visible?: boolean | undefined;
-			humanize?: boolean | undefined;
-			passthrough?: boolean | undefined;
-			profile?: boolean | undefined;
-		}) => {
+		async (args) => {
 			const {
 				os: identityOs,
 				visible = false,
@@ -1222,7 +1240,7 @@ export function createServer(
 			message: "navigate takes an http or https URL",
 		});
 
-	server.registerTool(
+	registerTool(
 		"navigate",
 		{
 			title: "Navigate",
@@ -1245,7 +1263,7 @@ export function createServer(
 		}),
 	);
 
-	server.registerTool(
+	registerTool(
 		"snapshot",
 		{
 			title: "Snapshot",
@@ -1317,7 +1335,7 @@ export function createServer(
 		),
 	);
 
-	server.registerTool(
+	registerTool(
 		"click",
 		{
 			title: "Click",
@@ -1332,7 +1350,7 @@ export function createServer(
 		}),
 	);
 
-	server.registerTool(
+	registerTool(
 		"click_at",
 		{
 			title: "Click at a point",
@@ -1368,7 +1386,7 @@ export function createServer(
 		),
 	);
 
-	server.registerTool(
+	registerTool(
 		"type",
 		{
 			title: "Type",
@@ -1405,7 +1423,7 @@ export function createServer(
 	);
 
 	if (!secrets.empty) {
-		server.registerTool(
+		registerTool(
 			"type_secret",
 			{
 				title: "Type a secret",
@@ -1447,7 +1465,7 @@ export function createServer(
 	}
 
 	if (profile && savedLogins) {
-		server.registerTool(
+		registerTool(
 			"fill_saved_login",
 			{
 				title: "Fill a saved login",
@@ -1568,7 +1586,7 @@ export function createServer(
 	}
 
 	if (vault) {
-		server.registerTool(
+		registerTool(
 			"fill_vault_login",
 			{
 				title: "Fill a login from the password manager",
@@ -1723,7 +1741,7 @@ export function createServer(
 		return false;
 	}
 
-	server.registerTool(
+	registerTool(
 		"select_option",
 		{
 			title: "Select an option",
@@ -1750,7 +1768,7 @@ export function createServer(
 		),
 	);
 
-	server.registerTool(
+	registerTool(
 		"press_key",
 		{
 			title: "Press a key",
@@ -1765,7 +1783,7 @@ export function createServer(
 		}),
 	);
 
-	server.registerTool(
+	registerTool(
 		"go_back",
 		{
 			title: "Go back",
@@ -1782,7 +1800,7 @@ export function createServer(
 		}),
 	);
 
-	server.registerTool(
+	registerTool(
 		"tabs",
 		{
 			title: "List tabs",
@@ -1805,7 +1823,7 @@ export function createServer(
 		),
 	);
 
-	server.registerTool(
+	registerTool(
 		"switch_tab",
 		{
 			title: "Switch tab",
@@ -1841,7 +1859,7 @@ export function createServer(
 		),
 	);
 
-	server.registerTool(
+	registerTool(
 		"scroll",
 		{
 			title: "Scroll",
@@ -1871,7 +1889,7 @@ export function createServer(
 		),
 	);
 
-	server.registerTool(
+	registerTool(
 		"hover",
 		{
 			title: "Hover",
@@ -1885,7 +1903,7 @@ export function createServer(
 		}),
 	);
 
-	server.registerTool(
+	registerTool(
 		"screenshot",
 		{
 			title: "Screenshot",
@@ -1921,7 +1939,7 @@ export function createServer(
 	);
 
 	if (uploads) {
-		server.registerTool(
+		registerTool(
 			"upload_file",
 			{
 				title: "Upload files",
@@ -1965,7 +1983,7 @@ export function createServer(
 		);
 	}
 
-	server.registerTool(
+	registerTool(
 		"hand_off",
 		{
 			title: "Hand the window to the person",
@@ -1990,7 +2008,7 @@ export function createServer(
 		}),
 	);
 
-	server.registerTool(
+	registerTool(
 		"session_close",
 		{
 			title: "Close a browser session",

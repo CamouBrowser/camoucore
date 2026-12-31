@@ -153,6 +153,47 @@ describe("camoucore-mcp tools", () => {
 		);
 	});
 
+	it("refuses an argument a tool does not take, by name", async () => {
+		// Every option that adds a tool, so that all of them are asked.
+		const mcp = await connect(
+			{},
+			{
+				secrets: new Secrets({ "example.com": { password: "hunter22" } }),
+				uploads: os.tmpdir(),
+				profile: makeProfile(),
+				vault: {
+					title: "TestVault",
+					logins: async () => [],
+					credentials: async () => ({}),
+				},
+			},
+		);
+		const names = await mcp.toolNames();
+		expect(names).toEqual(
+			expect.arrayContaining([
+				"fill_saved_login",
+				"fill_vault_login",
+				"type_secret",
+				"upload_file",
+			]),
+		);
+		for (const name of names) {
+			const { isError, text } = await mcp.tool(name, { fnd: "Go" });
+			expect(isError, name).toBe(true);
+			expect(text, name).toContain("Unrecognized key(s) in object: 'fnd'");
+		}
+		expect(calls).toEqual([]);
+
+		// Misspelled, `find` would have answered with the whole page.
+		const session_id = await open(mcp);
+		const misspelled = await mcp.tool("snapshot", { session_id, fnd: "Go" });
+		expect(misspelled.isError).toBe(true);
+		expect(misspelled.text).toContain("'fnd'");
+		expect(
+			(await mcp.tool("snapshot", { session_id, find: "Go" })).isError,
+		).toBe(false);
+	});
+
 	it("launches headless and humanized unless asked otherwise", async () => {
 		const mcp = await connect();
 		await open(mcp);
@@ -662,9 +703,11 @@ describe("camoucore-mcp tools", () => {
 		};
 		const without = await connect();
 		expect(await schemaOf()).not.toContain("profile");
-		// An unknown argument is dropped by the schema, so nothing runs on a profile.
-		await open(without, { profile: true });
-		expect(pageCalls("launch")[0].options.user_data_dir).toBeUndefined();
+		// An unknown argument is refused by the schema, so nothing launches.
+		const refused = await without.tool("session_open", { profile: true });
+		expect(refused.isError).toBe(true);
+		expect(refused.text).toContain("'profile'");
+		expect(pageCalls("launch")).toEqual([]);
 		await client?.close();
 
 		const withProfile = await connect({}, { profile: makeProfile() });
