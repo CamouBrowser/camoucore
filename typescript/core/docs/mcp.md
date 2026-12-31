@@ -68,6 +68,9 @@ the server at a build of your own. Node.js 20 or newer.
 | `hand_off { session_id, reason }` | Brings a visible session's window to the front. The agent stops and waits for the person. |
 | `session_close { session_id }` | Closes the browser. |
 
+A tool refuses an argument it does not take, naming it, so a misspelled option
+is an error rather than a call that ignores it.
+
 One session is one browser and one identity: sessions never share cookies or a
 fingerprint. Closing the client closes every browser it opened.
 
