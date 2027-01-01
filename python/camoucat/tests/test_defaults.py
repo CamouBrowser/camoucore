@@ -41,8 +41,11 @@ def test_every_launch_option_has_a_default_and_says_what_it_does():
 
 def test_the_telemetry_entry_says_what_is_sent_and_how_to_stop_it():
     about = entries()['telemetry']['about']
-    for words in ('Collected', 'Never sent', 'rate-limit key', 'Used for', 'CAMOUCAT_TELEMETRY=0', 'DO_NOT_TRACK=1',
-                  'success', 'challenge', 'block', 'unknown', 'domain only'):
+    for words in (
+        'Collected', 'Never included in the report payload', 'connection source address',
+        'off by default', 'telemetry=True', 'Used for', 'CAMOUCAT_TELEMETRY=0', 'DO_NOT_TRACK=1',
+        'success', 'challenge', 'block', 'unknown', 'domain only',
+    ):
         assert words in about
 
 
@@ -99,3 +102,8 @@ def test_the_cli_writes_the_users_copy_once(user_file):
     user_file.write_text('{"telemetry": false}')
     CliRunner().invoke(cli, ['defaults'])
     assert user_file.read_text() == '{"telemetry": false}'
+
+
+def test_packaged_defaults_require_telemetry_opt_in(user_file):
+    assert defaults.with_defaults({})['telemetry'] is False
+    assert defaults.with_defaults({'telemetry': True})['telemetry'] is True

@@ -15,7 +15,7 @@ from .product import PRODUCT
 
 def start(from_options: Dict[str, Any], setting: Optional[bool], passthrough: bool) -> Optional[Telemetry]:
     """The reporter for a launch with these options, or None when telemetry is off."""
-    if not telemetry_enabled(PRODUCT, setting):
+    if setting is not True or not telemetry_enabled(PRODUCT, setting):
         return None
     from .utils import OS_NAMES, _firefox_version, _host_os_key, launch_os
 
