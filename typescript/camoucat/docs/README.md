@@ -716,3 +716,12 @@ The browser itself is MPL-2.0. camoucore carries a port of NumPy's pairwise
 summation, with its notice, and depends on `browserforge-js` and
 [`python-random`](https://www.npmjs.com/package/python-random), a bit-exact port
 of CPython's `random`, so seeded draws match the Python launcher.
+
+## Telemetry
+
+The TypeScript Camoucat launcher does not attach an anti-bot telemetry reporter.
+The Python Camoucat launcher has optional reporting, disabled by default; see
+[its telemetry documentation](../../../python/camoucat/docs/README.md#telemetry)
+for the opt-in, report contents, network metadata, and opt-outs. Browser-owned
+network requests, such as media component downloads, are separate from launcher
+telemetry.

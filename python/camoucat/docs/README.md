@@ -580,7 +580,12 @@ caller that brings its own `CAMOU_LEASE_FILE` keeps it, and no lease is minted.
 
 ### Telemetry
 
-Camoucat counts how often anti-bot providers let the browser through, so that
+Camoucat's Python launcher reports nothing by default. To opt in, pass
+`telemetry=True` or set `"telemetry": true` in your [defaults file](#defaults-file).
+An existing user defaults file that explicitly enables telemetry keeps doing so
+after an upgrade; set it to `false` to opt out.
+
+When enabled, Camoucat counts how often anti-bot providers let the browser through, so that
 the success rates of proxy providers can be published, against no proxy, on the
 Camoucat website. Every 10 minutes and when the browser closes, it sends:
 
@@ -593,12 +598,20 @@ Camoucat website. Every 10 minutes and when the browser closes, it sends:
   one, and the proxy provider's domain only
   (`example.com`, or `none`).
 
-It never sends URLs, sites, page content, cookies, IP addresses, the proxy's
-username, password, host or port, or anything that identifies you or this
-machine. To turn it off, pass `telemetry=False`, set it to `false` in your
-defaults file, or set `CAMOUCAT_TELEMETRY=0` or `DO_NOT_TRACK=1`. A failure
-to report never affects the browser. `launch_server()` reports nothing: the
-client drives the pages.
+The report payload excludes URLs, sites, page content, cookies, IP addresses,
+the proxy's username, password, host or port, and explicit user or machine
+identifiers. This does not hide network metadata: the receiving service sees
+the connection's source address and timing. Reports use the Python launcher's
+HTTP client, not the browser's configured proxy; system or environment proxy
+settings may affect their route. Payload exclusions are not an anonymity
+guarantee or a verification of the service's retention practices.
+
+To turn reporting off, pass `telemetry=False`, set it to `false` in your
+defaults file, or set `CAMOUCAT_TELEMETRY=0` or `DO_NOT_TRACK=1`. Environment
+opt-outs also override an explicit `telemetry=True`. A failure to report never
+affects the browser. `launch_server()` reports nothing: the client drives the
+pages. The TypeScript Camoucat launcher does not currently attach a telemetry
+reporter.
 
 ## Launch options
 
@@ -610,7 +623,7 @@ passed to Playwright's `firefox.launch()` (or `launch_persistent_context()`).
 | Option | Type | Default | Effect |
 |---|---|---|---|
 | `passthrough` | `bool` | `False` | Present this machine: no identity is drawn or injected. See [Passthrough](#passthrough). |
-| `telemetry` | `bool` | `True` | Report anti-bot outcomes. See [Telemetry](#telemetry). Not taken by `launch_options` or `launch_server`. |
+| `telemetry` | `bool` | `False` | Report anti-bot outcomes. See [Telemetry](#telemetry). Not taken by `launch_options` or `launch_server`. |
 | `os` | `str` or `list[str]` | this machine's | `"windows"`, `"macos"`, `"linux"`, or a list to pick from. Another OS than this machine's needs Camoucat Pro, or `i_know_what_im_doing=True` to accept its leaks (see [Another OS than this machine's](#another-os-than-this-machines)). |
 | `headless` | `bool`, `"virtual"` or `"virtual-gpu"` | `False` | See [Headless modes](#headless-modes). |
 | `gpu` | `str` or `int` | `CAMOUCAT_GPU`, or the only GPU | The card for `headless=True` on Linux (there, unset, also the one the host booted on) and `headless="virtual-gpu"`. See [The GPU display](#the-gpu-display). Not taken by `launch_options`. |

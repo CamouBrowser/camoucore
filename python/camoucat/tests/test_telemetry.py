@@ -1,7 +1,8 @@
-"""Anti-bot telemetry: on unless turned off, reports what the defaults file says
+"""Anti-bot telemetry: off unless explicitly enabled, reports what the defaults file says
 it does, watches every context of a launch, and never breaks one."""
 
 import asyncio
+import json
 from types import SimpleNamespace
 from importlib.metadata import version as package_version
 
@@ -64,7 +65,7 @@ class FakeAsyncBrowser(FakeBrowser):
 
 @pytest.fixture
 def sent(monkeypatch):
-    """Turn telemetry on, as it is outside this suite, and keep what it sends."""
+    """Remove environment opt-outs and capture any reports without network access."""
     monkeypatch.delenv('CAMOUCAT_TELEMETRY')
     monkeypatch.delenv('DO_NOT_TRACK', raising=False)
     payloads, built = [], []
@@ -88,7 +89,7 @@ OPTIONS = {
 
 def test_its_dimensions(sent, monkeypatch):
     monkeypatch.setattr(utils, '_host_os_key', lambda: 'lin')
-    reporter = telemetry.start(OPTIONS, None, passthrough=False)
+    reporter = telemetry.start(OPTIONS, True, passthrough=False)
     assert reporter.dimensions == {
         'product': 'camoucat', 'version': package_version('camoucore'), 'browser_version': '150.0.2',
         'pro': False, 'cross_os': True, 'passthrough': False, 'proxy_provider': 'example.co.uk',
@@ -97,7 +98,7 @@ def test_its_dimensions(sent, monkeypatch):
 
 
 @pytest.mark.parametrize('setting, env', [
-    (False, {}), (None, {'CAMOUCAT_TELEMETRY': '0'}), (None, {'DO_NOT_TRACK': '1'}),
+    (None, {}), (False, {}), (True, {'CAMOUCAT_TELEMETRY': '0'}), (True, {'DO_NOT_TRACK': '1'}),
 ])
 def test_each_way_to_turn_it_off(sent, monkeypatch, setting, env):
     for name, value in env.items():
@@ -107,11 +108,11 @@ def test_each_way_to_turn_it_off(sent, monkeypatch, setting, env):
 
 def test_a_failure_to_set_it_up_leaves_the_launch_without_it(sent, monkeypatch):
     monkeypatch.setattr(utils, '_firefox_version', lambda path: 1 / 0)
-    assert telemetry.start(OPTIONS, None, passthrough=False) is None
+    assert telemetry.start(OPTIONS, True, passthrough=False) is None
 
 
 def test_the_suite_runs_with_it_off():
-    assert telemetry.start(OPTIONS, None, passthrough=False) is None
+    assert telemetry.start(OPTIONS, True, passthrough=False) is None
 
 
 def watched(context):
@@ -120,7 +121,7 @@ def watched(context):
 
 def test_a_browser_has_every_context_watched_and_sends_at_close(sent):
     browser = FakeBrowser()
-    reporter = telemetry.start(OPTIONS, None, passthrough=False)
+    reporter = telemetry.start(OPTIONS, True, passthrough=False)
     telemetry.attach(browser, reporter, is_async=False)
     assert watched(browser.new_context()) and watched(browser.new_page().context)
 
@@ -131,7 +132,7 @@ def test_a_browser_has_every_context_watched_and_sends_at_close(sent):
 
 def test_an_async_browser_has_every_context_watched(sent):
     browser = FakeAsyncBrowser()
-    telemetry.attach(browser, telemetry.start(OPTIONS, None, passthrough=False), is_async=True)
+    telemetry.attach(browser, telemetry.start(OPTIONS, True, passthrough=False), is_async=True)
 
     async def contexts():
         return await browser.new_context(), (await browser.new_page()).context
@@ -141,7 +142,7 @@ def test_an_async_browser_has_every_context_watched(sent):
 
 def test_a_persistent_context_is_watched_and_sends_at_close(sent):
     context = FakeContext()
-    reporter = telemetry.start(OPTIONS, None, passthrough=False)
+    reporter = telemetry.start(OPTIONS, True, passthrough=False)
     telemetry.attach(context, reporter, is_async=False)
     assert watched(context)
     context.emit('close')
@@ -149,7 +150,7 @@ def test_a_persistent_context_is_watched_and_sends_at_close(sent):
 
 
 def test_an_error_while_attaching_does_not_break_the_launch(sent):
-    reporter = telemetry.start(OPTIONS, None, passthrough=False)
+    reporter = telemetry.start(OPTIONS, True, passthrough=False)
     telemetry.attach(object(), reporter, is_async=False)
     assert reporter._closed
 
@@ -180,7 +181,7 @@ def launched(monkeypatch, browser):
 def test_new_browser_reports_on_its_browser(sent, monkeypatch):
     browser = FakeBrowser()
     playwright, _ = launched(monkeypatch, browser)
-    sync_api.NewBrowser(playwright, headless=True, passthrough=True)
+    sync_api.NewBrowser(playwright, headless=True, passthrough=True, telemetry=True)
     assert 'disconnected' in browser.handlers
     assert sent.built[0].dimensions['passthrough'] is True
     assert browser._camoucat_passthrough is True
@@ -189,7 +190,7 @@ def test_new_browser_reports_on_its_browser(sent, monkeypatch):
 def test_async_new_browser_reports_on_its_browser(sent, monkeypatch):
     browser = FakeAsyncBrowser()
     _, playwright = launched(monkeypatch, browser)
-    asyncio.run(async_api.AsyncNewBrowser(playwright, headless=True))
+    asyncio.run(async_api.AsyncNewBrowser(playwright, headless=True, telemetry=True))
     assert 'disconnected' in browser.handlers
     assert sent.built[0].dimensions['passthrough'] is False
 
@@ -199,3 +200,27 @@ def test_telemetry_false_launches_without_it(sent, monkeypatch):
     playwright, _ = launched(monkeypatch, browser)
     sync_api.NewBrowser(playwright, headless=True, telemetry=False)
     assert not sent.built and 'disconnected' not in browser.handlers
+
+
+@pytest.mark.parametrize('async_launch', [False, True])
+@pytest.mark.parametrize('use_from_options', [False, True])
+def test_a_launch_without_consent_creates_no_reporter(sent, monkeypatch, async_launch, use_from_options):
+    browser = FakeAsyncBrowser() if async_launch else FakeBrowser()
+    sync_playwright, async_playwright = launched(monkeypatch, browser)
+    options = {'from_options': OPTIONS} if use_from_options else {'headless': True}
+    if async_launch:
+        asyncio.run(async_api.AsyncNewBrowser(async_playwright, **options))
+    else:
+        sync_api.NewBrowser(sync_playwright, **options)
+    assert not sent.built and 'disconnected' not in browser.handlers
+
+
+def test_an_explicit_user_default_can_enable_reporting(sent, monkeypatch, tmp_path):
+    user_defaults = tmp_path / 'defaults.json'
+    user_defaults.write_text(json.dumps({'telemetry': True}))
+    monkeypatch.setenv('CAMOUCAT_DEFAULTS', str(user_defaults))
+    browser = FakeBrowser()
+    playwright, _ = launched(monkeypatch, browser)
+    sync_api.NewBrowser(playwright, headless=True)
+    assert len(sent.built) == 1
+    browser.close()

@@ -21,6 +21,16 @@ so the import package and CLI are named after the launcher
 ([RELEASING.md](RELEASING.md), "The wrapper packages").
 [AGENTS.md](AGENTS.md) has the rules for changing anything here.
 
+## Camoucat telemetry consent
+
+Camoucat's Python launcher now defaults to `telemetry=False`. Reporting requires
+an explicit launch option or user default. Existing defaults files that contain
+`"telemetry": true` remain enabled; change that value to `false` to opt out.
+Reports exclude page contents and credentials, but their connection still
+exposes network metadata to the receiver and does not inherit the browser's
+proxy. See [telemetry](python/camoucat/docs/README.md#telemetry) for the payload,
+routing, and environment opt-outs. This change does not alter Camouwolf's defaults.
+
 ## Issues
 
 A bug in a launch option, the identity a launcher draws, or the Python or npm
