@@ -293,7 +293,7 @@ export async function downloadMmdb(
 				// short would leave half a database where the lookups read it.
 				let staged: string | null;
 				if (extract) {
-					unzip(buffer, tmpDir, exDesc, progressCallback === undefined);
+					await unzip(buffer, tmpDir, exDesc, progressCallback === undefined);
 					staged = findFirstMmdb(tmpDir);
 					if (!staged) {
 						throw new Error("No .mmdb file found in archive");

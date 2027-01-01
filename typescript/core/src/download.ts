@@ -8,10 +8,11 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { Writable } from "node:stream";
-import AdmZip from "adm-zip";
+import { Transform, type Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import cliProgress, { type Options as BarOptions } from "cli-progress";
 import prettyBytes from "pretty-bytes";
+import yauzl, { type Entry } from "yauzl";
 import { CorruptedDownload } from "./exceptions.js";
 
 /** GITHUB_TOKEN, as the Python twin reads it: once, at import. */
@@ -271,34 +272,74 @@ export function verifySha256(
 	}
 }
 
+/** CRC-32 of each byte value. zlib.crc32() needs Node 20.15, above our floor. */
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+	let crc = n;
+	for (let bit = 0; bit < 8; bit++) {
+		crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+	}
+	return crc;
+});
+
+/** Passes an entry's data on, and fails at its end if its CRC-32 is wrong. */
+function checkCrc(entry: Entry): Transform {
+	let crc = 0xffffffff;
+	return new Transform({
+		transform(chunk: Buffer, _encoding, done) {
+			for (let i = 0; i < chunk.length; i++) {
+				crc = CRC_TABLE[(crc ^ chunk[i]) & 0xff] ^ (crc >>> 8);
+			}
+			done(null, chunk);
+		},
+		flush(done) {
+			const ok = (crc ^ 0xffffffff) >>> 0 === entry.crc32;
+			done(
+				ok ? null : new CorruptedDownload(`Bad CRC-32 for ${entry.fileName}.`),
+			);
+		},
+	});
+}
+
 /**
  * Extract a zip file to the given path.
+ *
+ * Streams each entry to disk, as Python's ZipFile.extract() does: a browser's
+ * zip is over 1.5 GB, too much to hold in memory on a small server.
  */
-export function unzip(
+export async function unzip(
 	zipFile: Buffer | string,
 	extractPath: string,
 	desc?: string,
 	bar: boolean = true,
-): void {
-	const zip = new AdmZip(zipFile);
-	const entries = zip.getEntries();
+): Promise<void> {
+	const options = { lazyEntries: true };
+	const zip =
+		typeof zipFile === "string"
+			? await yauzl.openPromise(zipFile, options)
+			: await yauzl.fromBufferPromise(zipFile, options);
 
-	if (bar) {
-		rprint(desc || "Extracting");
-		for (const entry of entries) {
-			zip.extractEntryTo(entry, extractPath, true, true);
+	if (bar) rprint(desc || "Extracting");
+	let done = 0;
+	// yauzl refuses an entry whose name is absolute or holds "..".
+	for await (const entry of zip.eachEntry()) {
+		const target = path.join(extractPath, entry.fileName);
+		if (entry.fileName.endsWith("/")) {
+			fs.mkdirSync(target, { recursive: true });
+		} else {
+			fs.mkdirSync(path.dirname(target), { recursive: true });
+			await pipeline(
+				await zip.openReadStreamPromise(entry),
+				checkCrc(entry),
+				fs.createWriteStream(target),
+			);
 		}
-		return;
-	}
-
-	entries.forEach((entry, i) => {
-		zip.extractEntryTo(entry, extractPath, true, true);
-		if (desc) {
-			const pct = ((i + 1) / entries.length) * 100;
+		done++;
+		if (!bar && desc) {
+			const pct = (done / zip.entryCount) * 100;
 			process.stdout.write(`\r${desc}: ${pct.toFixed(0)}%`);
 		}
-	});
-	if (desc) process.stdout.write(`\r${desc}: Complete\n`);
+	}
+	if (!bar && desc) process.stdout.write(`\r${desc}: Complete\n`);
 }
 
 /**

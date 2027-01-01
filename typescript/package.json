@@ -73,7 +73,6 @@
     "@jwriter20/myuri": "5.1.5",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@noble/ciphers": "2.4.0",
-    "adm-zip": "^0.6.1",
     "browserforge-js": "2.0.1",
     "cli-progress": "^3.12.0",
     "commander": "^14.0.0",
@@ -86,6 +85,7 @@
     "ua-parser-js": "^2.0.2",
     "xml2js": "^0.6.2",
     "yaml": "^2.9.1",
+    "yauzl": "^3.4.0",
     "zod": "3.25.76"
   },
   "devDependencies": {
@@ -94,6 +94,8 @@
     "@types/language-tags": "^1.0.4",
     "@types/node": "^24.0.0",
     "@types/xml2js": "^0.4.14",
+    "@types/yauzl": "^3.4.0",
+    "adm-zip": "^0.6.1",
     "playwright-core": "1.62.0",
     "rimraf": "^6.0.1",
     "typescript": "^5.8.3",

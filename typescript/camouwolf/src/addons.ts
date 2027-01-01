@@ -152,7 +152,7 @@ export async function fetchDefaultAddons(replace = false): Promise<string[]> {
 			fs.rmSync(staging, { recursive: true, force: true });
 			fs.mkdirSync(staging, { recursive: true });
 			// Verified against the pinned sha256.
-			unzip(archive, staging, undefined, false);
+			await unzip(archive, staging, undefined, false);
 			dropPageVisibleRules(staging);
 			fs.writeFileSync(
 				path.join(staging, ".camouwolf-addon.json"),
