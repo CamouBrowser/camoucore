@@ -100,7 +100,7 @@ it("unpacks the archive beside the database, not in os.tmpdir()", async () => {
 	vi.doMock("../src/download.js", async (importOriginal) => ({
 		...(await importOriginal<typeof import("../src/download.js")>()),
 		webdl: async () => Buffer.from("zip"),
-		unzip: (_buffer: Buffer, dir: string) => {
+		unzip: async (_buffer: Buffer, dir: string) => {
 			unpackedIn = dir;
 			fs.writeFileSync(path.join(dir, "geoip.mmdb"), "db");
 		},

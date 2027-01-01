@@ -562,7 +562,7 @@ export class Multiversion {
 			verifySha256(tempFilePath, expectedSha, `${title} v${fetcher.verstr}`);
 
 			rprint(`Extracting ${title}: ${installPath}`);
-			unzip(tempFilePath, partial);
+			await unzip(tempFilePath, partial);
 			// A zip holding one top-level directory installs its contents.
 			flattenSingleRoot(partial);
 
